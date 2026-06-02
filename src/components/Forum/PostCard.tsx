@@ -1,0 +1,214 @@
+import { useState } from "react";
+import { trpc } from "@/providers/trpc";
+import { motion, AnimatePresence } from "framer-motion";
+import { MessageCircle, Send } from "lucide-react";
+import { formatDistanceToNow } from "date-fns";
+import { useAuth } from "@/hooks/useAuth";
+
+export function PostCard({ post, onError }: { post: any; onError?: (msg: string) => void }) {
+  const [isExpanded, setIsExpanded] = useState(false);
+  const [commentText, setCommentText] = useState("");
+  const { user } = useAuth();
+  const utils = trpc.useUtils();
+
+  const commentMutation = trpc.forum.comment.useMutation({
+    onSuccess: () => {
+      utils.forum.invalidate();
+      setCommentText("");
+    },
+    onError: (err) => {
+      if (onError) onError(err.message);
+    },
+  });
+
+  const voteMutation = trpc.forum.votePoll.useMutation({
+    onSuccess: () => {
+      utils.forum.invalidate();
+    },
+    onError: (err) => {
+      if (onError) onError(err.message);
+    },
+  });
+
+  return (
+    <motion.div
+      initial={{ opacity: 0, y: 20 }}
+      animate={{ opacity: 1, y: 0 }}
+      className="bg-gradient-to-br from-slate-800/80 to-slate-900/90 backdrop-blur-xl border border-white/5 shadow-2xl rounded-2xl overflow-hidden transition-all hover:border-white/10 p-6"
+    >
+      {/* Author header */}
+      <div className="flex items-center gap-3 mb-3">
+        {post.user?.avatarUrl ? (
+          <div className="w-10 h-10 rounded-full overflow-hidden border border-slate-700 flex-shrink-0">
+            <img src={post.user.avatarUrl} alt={post.user.login || "Avatar"} className="w-full h-full object-cover" />
+          </div>
+        ) : (
+          <div className="w-10 h-10 rounded-full flex-shrink-0 flex items-center justify-center font-bold text-lg bg-purple-500/20 text-purple-400 border border-slate-700/50">
+            {post.user?.login?.[0]?.toUpperCase() || "?"}
+          </div>
+        )}
+        <div>
+          <div className="text-slate-100 font-semibold text-sm">{post.user?.login || "Anonymous"}</div>
+          <div className="text-slate-400 text-xs">
+            @{post.user?.email?.split("@")[0] || "user"} · {formatDistanceToNow(new Date(post.createdAt), { addSuffix: true })}
+          </div>
+        </div>
+        <span
+          className={`ml-auto px-3 py-1 rounded-full text-xs font-semibold tracking-wide border ${
+            post.type === "poll"
+              ? "bg-teal-500/10 text-teal-400 border-teal-500/20"
+              : post.type === "Post"
+                ? "bg-purple-500/10 text-purple-400 border-purple-500/20"
+                : "bg-indigo-500/10 text-indigo-400 border-indigo-500/20"
+          }`}
+        >
+          {post.type === "Post" ? "Post" : post.type === "poll" ? "Poll" : "Discussion"}
+        </span>
+      </div>
+
+      {/* Content */}
+      <h3 className="text-xl font-bold text-white tracking-tight mt-2 mb-2">{post.title}</h3>
+      <p className="text-slate-300 leading-relaxed mt-2 text-[15px] mb-3">{post.content}</p>
+
+      {/* Post image */}
+      {post.imageUrl && (
+        <div className="mt-4 w-full overflow-hidden rounded-xl border border-slate-700/50 bg-slate-800/20">
+          <img src={post.imageUrl} alt="Post image" className="w-full max-h-[500px] object-contain" loading="lazy" />
+        </div>
+      )}
+
+      {/* Poll widget */}
+      {post.type === "poll" && post.poll && (
+        <div className="mb-4 p-5 rounded-2xl bg-slate-900/40 border border-slate-800/80 backdrop-blur-md">
+          <p className="text-sm font-semibold text-slate-100 mb-4">{post.poll.question}</p>
+          <div className="flex flex-col gap-3">
+            {(() => {
+              const maxVotes = Math.max(...post.poll.options.map((o: any) => o.voteCount || 0));
+              return post.poll.options.map((option: any) => {
+                const percentage = post.poll!.totalVotes > 0
+                  ? Math.round((option.voteCount / post.poll!.totalVotes) * 100) : 0;
+                const isHighest = post.poll!.hasVoted && option.voteCount === maxVotes && maxVotes > 0;
+                const isMyVote = option.votes?.some((v: any) => v.userId === user?.id);
+                return (
+                  <button key={option.id}
+                    onClick={() => {
+                      if (!isMyVote) {
+                        voteMutation.mutate({ pollId: post.poll!.id, optionId: option.id });
+                      }
+                    }}
+                    disabled={voteMutation.isPending}
+                    className={`relative overflow-hidden rounded-xl border text-left transition-all duration-300 w-full disabled:cursor-default ${
+                      post.poll!.hasVoted
+                        ? isMyVote
+                          ? "border-teal-500 bg-slate-900/40 shadow-[0_0_12px_rgba(20,184,166,0.05)] cursor-default"
+                          : isHighest
+                            ? "border-teal-500/40 bg-slate-900/30"
+                            : "border-slate-800 bg-slate-950/20 opacity-75 hover:border-slate-700/60 hover:opacity-100 cursor-pointer"
+                        : "border-slate-700/60 bg-slate-900/40 hover:border-slate-500/60 hover:bg-slate-800/50 cursor-pointer active:scale-[0.99]"
+                    }`}
+                  >
+                    {post.poll!.hasVoted && (
+                      <div
+                        className={`absolute top-0 left-0 h-full transition-all duration-500 ease-out border-r ${
+                          isHighest
+                            ? "bg-gradient-to-r from-teal-500/20 to-emerald-500/20 border-teal-400/20"
+                            : "bg-slate-800/30 border-slate-700/10"
+                        }`}
+                        style={{ width: `${percentage}%` }}
+                      />
+                    )}
+                    <div className="relative z-10 p-4 flex justify-between items-center w-full">
+                      <span className={`font-medium transition-colors flex items-center gap-2 ${
+                        isMyVote ? "text-teal-300 font-bold" : isHighest ? "text-teal-300 font-semibold" : "text-slate-200"
+                      }`}>
+                        {option.optionText}
+                        {isMyVote && <span className="text-[10px] px-1.5 py-0.5 rounded bg-teal-500/20 text-teal-400 font-semibold">My Vote</span>}
+                      </span>
+                      {post.poll!.hasVoted && (
+                        <span className={`text-sm font-semibold ${
+                          isMyVote || isHighest ? "text-teal-400" : "text-slate-400"
+                        }`}>{percentage}%</span>
+                      )}
+                    </div>
+                  </button>
+                );
+              });
+            })()}
+          </div>
+          <div className="flex items-center justify-between mt-3 text-xs text-slate-400/80 px-1">
+            <span>
+              {post.poll.totalVotes} vote{post.poll.totalVotes !== 1 ? "s" : ""}
+            </span>
+            <span>
+              {post.poll.hasVoted ? "✓ Voted (Click another to change)" : "Click an option to vote"}
+            </span>
+          </div>
+        </div>
+      )}
+
+      {/* Actions */}
+      <div className="flex items-center gap-4 border-t border-slate-700/50 mt-4 pt-4">
+        <button onClick={() => setIsExpanded(!isExpanded)}
+          className="flex items-center gap-2 text-slate-400 hover:text-indigo-400 transition-colors cursor-pointer text-sm font-medium"
+        >
+          <MessageCircle size={16} />
+          <span>{post._count?.comments || 0} comment{post._count?.comments !== 1 ? "s" : ""}</span>
+        </button>
+      </div>
+
+      {/* Comments section */}
+      <AnimatePresence>
+        {isExpanded && (
+          <motion.div initial={{ height: 0, opacity: 0 }} animate={{ height: "auto", opacity: 1 }} exit={{ height: 0, opacity: 0 }} className="overflow-hidden">
+            <div className="mt-4 pt-4 border-t border-slate-800/80">
+              {/* Comment input */}
+              <div className="flex gap-2 mb-4">
+                <input type="text" value={commentText} onChange={(e) => setCommentText(e.target.value)}
+                  onKeyDown={(e) => {
+                    if (e.key === "Enter" && commentText.trim()) {
+                      commentMutation.mutate({ postId: post.id, content: commentText.trim() });
+                    }
+                  }}
+                  className="flex-1 h-9 rounded-lg px-3 text-sm text-foreground outline-none"
+                  style={{ background: "hsl(var(--foreground) / 0.06)", border: "1px solid hsl(var(--foreground) / 0.08)" }}
+                  placeholder="Add a comment..." />
+                <button onClick={() => {
+                  if (commentText.trim()) commentMutation.mutate({ postId: post.id, content: commentText.trim() });
+                }} disabled={!commentText.trim() || commentMutation.isPending}
+                  className="h-9 px-3 rounded-lg transition-all disabled:opacity-40"
+                  style={{ background: "#A29BFE", color: "#0A0A0F" }}>
+                  <Send size={14} />
+                </button>
+              </div>
+              {/* Comments list */}
+              <div className="flex flex-col gap-3">
+                {post.comments?.map((comment: any) => (
+                  <div key={comment.id} className="flex gap-2">
+                    {comment.user?.avatarUrl ? (
+                      <div className="w-8 h-8 rounded-full overflow-hidden border border-slate-700 flex-shrink-0">
+                        <img src={comment.user.avatarUrl} alt={comment.user.login || "Avatar"} className="w-full h-full object-cover" />
+                      </div>
+                    ) : (
+                      <div className="w-8 h-8 rounded-full flex-shrink-0 flex items-center justify-center font-bold text-sm bg-purple-500/20 text-purple-400 border border-slate-700/50">
+                        {comment.user?.login?.[0]?.toUpperCase() || "?"}
+                      </div>
+                    )}
+                    <div className="flex-1 min-w-0">
+                      <div className="flex items-center gap-2">
+                        <span className="text-sm font-medium text-foreground">{comment.user?.login}</span>
+                        <span className="text-xs" style={{ color: "hsl(var(--foreground) / 0.3)" }}>
+                          {formatDistanceToNow(new Date(comment.createdAt), { addSuffix: true })}
+                        </span>
+                      </div>
+                      <p className="text-sm" style={{ color: "hsl(var(--foreground) / 0.7)" }}>{comment.content}</p>
+                    </div>
+                  </div>
+                ))}
+              </div>
+            </div>
+          </motion.div>
+        )}
+      </AnimatePresence>
+    </motion.div>
+  );
+}

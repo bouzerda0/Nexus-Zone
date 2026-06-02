@@ -16,7 +16,7 @@ export const forumRouter = createRouter({
     .input(
       z
         .object({
-          type: z.enum(["meme", "poll", "discussion"]).optional(),
+          type: z.enum(["Post", "poll", "discussion"]).optional(),
           sort: z.enum(["newest", "popular"]).default("newest"),
         })
         .optional()
@@ -58,7 +58,7 @@ export const forumRouter = createRouter({
         : [];
 
       const pollIds = polls.map((p) => p.id);
-      
+
       const pollOptions = pollIds.length > 0
         ? await db.select().from(forumPollOptions).where(inArray(forumPollOptions.pollId, pollIds))
         : [];
@@ -82,15 +82,15 @@ export const forumRouter = createRouter({
           });
 
         const postPoll = polls.find((p) => p.postId === post.id);
-        
+
         let formattedPoll = null;
         if (postPoll) {
           const optionsForPoll = pollOptions.filter((o) => o.pollId === postPoll.id);
           const votesForPoll = pollVotes.filter((v) => v.pollId === postPoll.id);
-          
+
           const hasVoted = votesForPoll.some((v) => v.userId === ctx.user.id);
           const totalVotes = votesForPoll.length;
-          
+
           formattedPoll = {
             ...postPoll,
             hasVoted,
@@ -132,10 +132,10 @@ export const forumRouter = createRouter({
         : [];
 
       const [postPoll] = await db.select().from(forumPolls).where(eq(forumPolls.postId, post.id));
-      
+
       let pollOptions: any[] = [];
       let pollVotes: any[] = [];
-      
+
       if (postPoll) {
         pollOptions = await db.select().from(forumPollOptions).where(eq(forumPollOptions.pollId, postPoll.id));
         pollVotes = await db.select().from(forumPollVotes).where(eq(forumPollVotes.pollId, postPoll.id));
@@ -155,7 +155,7 @@ export const forumRouter = createRouter({
       if (postPoll) {
         const hasVoted = pollVotes.some((v) => v.userId === ctx.user.id);
         const totalVotes = pollVotes.length;
-        
+
         formattedPoll = {
           ...postPoll,
           hasVoted,
@@ -185,7 +185,7 @@ export const forumRouter = createRouter({
       z.object({
         title: z.string().min(1),
         content: z.string().min(1),
-        type: z.enum(["meme", "poll", "discussion"]),
+        type: z.enum(["Post", "poll", "discussion"]),
         imageUrl: z.string().optional(),
         poll: z
           .object({
@@ -248,7 +248,7 @@ export const forumRouter = createRouter({
 
       const commentId = Number(result[0]?.insertId ?? 0);
       const [comment] = await db.select().from(forumComments).where(eq(forumComments.id, commentId));
-      
+
       let commentUser = null;
       if (comment) {
         const [u] = await db.select().from(users).where(eq(users.id, comment.userId));
@@ -278,18 +278,30 @@ export const forumRouter = createRouter({
           )
         );
 
-      if (existing.length > 0) throw new Error("You have already voted");
-
-      await db.insert(forumPollVotes).values({
-        pollId: input.pollId,
-        optionId: input.optionId,
-        userId: ctx.user.id,
-      });
+      if (existing.length > 0) {
+        if (existing[0].optionId !== input.optionId) {
+          await db
+            .update(forumPollVotes)
+            .set({ optionId: input.optionId })
+            .where(
+              and(
+                eq(forumPollVotes.pollId, input.pollId),
+                eq(forumPollVotes.userId, ctx.user.id)
+              )
+            );
+        }
+      } else {
+        await db.insert(forumPollVotes).values({
+          pollId: input.pollId,
+          optionId: input.optionId,
+          userId: ctx.user.id,
+        });
+      }
 
       const options = await db.select().from(forumPollOptions).where(eq(forumPollOptions.pollId, input.pollId));
       const optionIds = options.map(o => o.id);
-      
-      const votes = optionIds.length > 0 
+
+      const votes = optionIds.length > 0
         ? await db.select().from(forumPollVotes).where(inArray(forumPollVotes.optionId, optionIds))
         : [];
 

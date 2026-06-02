@@ -1,118 +1,19 @@
 import { useState, useMemo } from "react";
 import { MatchCard } from "@/components/MatchCard";
+import { PostCard } from "@/components/Forum/PostCard";
 import { trpc } from "@/providers/trpc";
 import { useNavigate } from "react-router";
 import { useAuth } from "@/hooks/useAuth";
 import { motion } from "framer-motion";
 import { Car, Home, Utensils, MessageSquare, Activity, GraduationCap, Trophy, BarChart, Loader2 } from "lucide-react";
 
-type ActivityItem = {
-  id: string;
-  type: 'match' | 'poll';
-  date: Date;
-  matchType?: string;
-  location?: string;
-  teamA?: string;
-  teamB?: string;
-  currentPlayers?: number;
-  maxPlayers?: number;
-  description?: string;
-  question?: string;
-  category?: string;
-  options?: { id: string; text: string; votes: number }[];
-  totalVotes?: number;
-};
 
-const pollsData: ActivityItem[] = [
-  {
-    id: "p1",
-    type: "poll",
-    date: new Date(Date.now() - 1000 * 60 * 30),
-    category: "Campus Life",
-    question: "What should be the theme for next week's hackathon?",
-    totalVotes: 124,
-    options: [
-      { id: "o1", text: "AI Agents", votes: 65 },
-      { id: "o2", text: "Web3/Crypto", votes: 20 },
-      { id: "o3", text: "Green Tech", votes: 39 },
-    ]
-  },
-  {
-    id: "p2",
-    type: "poll",
-    date: new Date(Date.now() - 1000 * 60 * 60 * 5),
-    category: "Food & Pulse",
-    question: "Vote for Friday's special menu!",
-    totalVotes: 89,
-    options: [
-      { id: "o4", text: "Pizza Party", votes: 42 },
-      { id: "o5", text: "Tacos", votes: 47 },
-    ]
-  }
-];
-
-function PollCard({ item }: { item: ActivityItem }) {
-  const [selectedOption, setSelectedOption] = useState<string | null>(null);
-
-  return (
-    <div className="bg-white dark:bg-slate-800/20 border border-slate-200 dark:border-slate-700/50 shadow-sm hover:shadow-md hover:bg-slate-50 dark:hover:bg-slate-800/50 hover:border-slate-300 dark:hover:border-slate-600 transition-all cursor-pointer rounded-xl p-4 mb-3">
-      <div className="flex justify-between items-start mb-3">
-        <span className="text-xs md:text-sm font-medium px-2 py-1 rounded-md bg-[#A29BFE]/10 text-[#A29BFE]">
-          {item.category}
-        </span>
-        <span className="text-xs text-slate-500 dark:text-slate-400">{item.totalVotes! + (selectedOption ? 1 : 0)} votes</span>
-      </div>
-      <h3 className="text-sm md:text-base font-medium mb-3 text-slate-800 dark:text-white">
-        {item.question}
-      </h3>
-      <div className="flex flex-col gap-2">
-        {item.options?.map(opt => {
-          const isSelected = selectedOption === opt.id;
-          const hasVoted = selectedOption !== null;
-          const currentVotes = opt.votes + (isSelected ? 1 : 0);
-          const totalVotes = item.totalVotes! + (hasVoted ? 1 : 0);
-          const percent = Math.round((currentVotes / totalVotes) * 100);
-
-          return (
-            <button
-              key={opt.id}
-              onClick={(e) => { e.stopPropagation(); if (!hasVoted) setSelectedOption(opt.id); }}
-              disabled={hasVoted}
-              className={`relative overflow-hidden w-full text-left px-4 py-2.5 rounded-lg border transition-all ${
-                isSelected 
-                  ? "border-[#A29BFE] bg-[#A29BFE]/10" 
-                  : "border-slate-200 dark:border-slate-700/50 bg-slate-100 hover:bg-slate-200 dark:bg-slate-800/40 dark:hover:bg-slate-800/80"
-              } ${hasVoted && !isSelected ? "opacity-60" : ""}`}
-            >
-              {hasVoted && (
-                <div 
-                  className="absolute top-0 left-0 bottom-0 bg-[#A29BFE]/20 transition-all duration-500"
-                  style={{ width: `${percent}%` }}
-                />
-              )}
-              <div className="relative z-10 flex justify-between items-center w-full">
-                <span className={`text-sm ${isSelected ? 'text-[#A29BFE] font-medium' : 'text-slate-700 dark:text-slate-300'}`}>
-                  {opt.text}
-                </span>
-                {hasVoted && (
-                  <span className={`text-xs ${isSelected ? 'text-[#A29BFE] font-bold' : 'text-slate-500 dark:text-slate-400'}`}>
-                    {percent}%
-                  </span>
-                )}
-              </div>
-            </button>
-          )
-        })}
-      </div>
-    </div>
-  );
-}
 
 const modules = [
   {
     id: "forum",
     name: "Nexus Forum",
-    description: "Memes, polls & culture",
+    description: "Post, polls & culture",
     icon: MessageSquare,
     accent: "#A29BFE",
     path: "/forum",
@@ -164,14 +65,17 @@ export default function Hub() {
   const navigate = useNavigate();
 
   const { data: upcomingMatches, isLoading: matchesLoading } = trpc.spirit.matchUpcoming.useQuery();
+  const { data: forumPosts, isLoading: postsLoading } = trpc.forum.list.useQuery();
 
   const combinedFeed = useMemo(() => {
-    const feed: any[] = [...pollsData];
+    const feed: any[] = [];
+    
     if (upcomingMatches) {
       const liveMatches = upcomingMatches.map(m => ({
+        ...m,
         id: m.id,
-        type: "match" as const,
-        date: new Date(m.matchDate),
+        feedType: "MATCH" as const,
+        sortDate: new Date(m.matchDate),
         matchType: m.matchType,
         location: m.location,
         teamA: (m as any).teamA,
@@ -182,8 +86,20 @@ export default function Hub() {
       }));
       feed.push(...liveMatches);
     }
-    return feed.sort((a, b) => b.date.getTime() - a.date.getTime());
-  }, [upcomingMatches]);
+    
+    if (forumPosts) {
+      const livePosts = forumPosts
+        .filter(p => p.type === "poll" || p.type === "discussion")
+        .map(p => ({
+          ...p,
+          feedType: "FORUM" as const,
+          sortDate: new Date(p.createdAt),
+        }));
+      feed.push(...livePosts);
+    }
+    
+    return feed.sort((a, b) => b.sortDate.getTime() - a.sortDate.getTime());
+  }, [upcomingMatches, forumPosts]);
 
   return (
     <div className="min-h-screen flex flex-col items-center justify-center px-6 py-12">
@@ -256,7 +172,7 @@ export default function Hub() {
 
       {/* Unified Activity Feed Section */}
       <div className="w-full max-w-[800px] mt-12">
-        <motion.div 
+        <motion.div
           initial={{ opacity: 0, y: 20 }}
           animate={{ opacity: 1, y: 0 }}
           transition={{ duration: 0.5, delay: 0.2 }}
@@ -272,7 +188,7 @@ export default function Hub() {
           </div>
 
           <div className="flex flex-col gap-1">
-            {matchesLoading && combinedFeed.length === pollsData.length ? (
+            {matchesLoading && postsLoading && combinedFeed.length === 0 ? (
               <div className="flex justify-center p-8">
                 <Loader2 className="w-8 h-8 animate-spin text-teal-500" />
               </div>
@@ -280,17 +196,13 @@ export default function Hub() {
               <p className="text-center text-slate-500 py-8">No recent activity.</p>
             ) : (
               combinedFeed.map((item) => {
-                if (item.type === "poll") {
-                  return <PollCard key={item.id} item={item} />;
-                }
-                
-                if (item.type === "match") {
+                if (item.feedType === "MATCH") {
                   return (
                     <MatchCard
                       key={item.id}
                       id={item.id}
                       matchType={item.matchType!}
-                      matchDate={item.date}
+                      matchDate={item.sortDate}
                       location={item.location!}
                       teamA={item.teamA}
                       teamB={item.teamB}
@@ -300,6 +212,11 @@ export default function Hub() {
                     />
                   );
                 }
+
+                if (item.feedType === "FORUM") {
+                  return <PostCard key={item.id} post={item} />;
+                }
+                
                 return null;
               })
             )}

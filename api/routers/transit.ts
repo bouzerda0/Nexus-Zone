@@ -123,6 +123,8 @@ export const transitRouter = createRouter({
         departureTime: z.string().min(1),
         meetingPoint: z.string().min(1),
         notes: z.string().optional(),
+        vehicleType: z.enum(["car", "moto"]),
+        seats: z.number().min(1).max(4),
       })
     )
     .mutation(async ({ ctx, input }) => {
@@ -135,6 +137,8 @@ export const transitRouter = createRouter({
         departureTime: new Date(input.departureTime),
         meetingPoint: input.meetingPoint,
         notes: input.notes || null,
+        vehicleType: input.vehicleType,
+        seats: input.seats,
       });
       const insertedId = Number(result[0]?.insertId ?? 0);
       return { id: insertedId };
@@ -178,7 +182,7 @@ export const transitRouter = createRouter({
           .where(eq(transitBookings.postId, input.postId));
         const bookingCount = Number(currentBookings[0].count);
 
-        if (bookingCount >= 4) {
+        if (bookingCount >= post.seats) {
           throw new Error("This ride is already full");
         }
 
@@ -187,7 +191,7 @@ export const transitRouter = createRouter({
           userId: ctx.user.id,
         });
 
-        if (bookingCount + 1 >= 4) {
+        if (bookingCount + 1 >= post.seats) {
           await tx
             .update(transitPosts)
             .set({ status: "full" })

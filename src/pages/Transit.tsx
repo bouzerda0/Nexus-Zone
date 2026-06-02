@@ -3,13 +3,22 @@ import { Link } from "react-router";
 import { trpc } from "@/providers/trpc";
 import { useAuth } from "@/hooks/useAuth";
 import { motion, AnimatePresence } from "framer-motion";
-import { Car, ArrowRight, Clock, MapPin, Plus, X, CircleCheck as CheckCircle2, Users, CircleAlert as AlertCircle } from "lucide-react";
+import { Car, ArrowRight, Clock, MapPin, Plus, Minus, X, CircleCheck as CheckCircle2, Users, CircleAlert as AlertCircle, Bike } from "lucide-react";
 import { format } from "date-fns";
 import { useTheme } from "@/components/ThemeProvider";
+import { ErrorBoundary } from "@/components/ErrorBoundary";
 
 type FilterType = "all" | "aller" | "retour" | "mine";
 
 export default function Transit() {
+  return (
+    <ErrorBoundary>
+      <TransitComponent />
+    </ErrorBoundary>
+  );
+}
+
+function TransitComponent() {
   const { user } = useAuth();
   const { theme } = useTheme();
   const [filter, setFilter] = useState<FilterType>("all");
@@ -41,15 +50,29 @@ export default function Transit() {
     },
   });
 
+  const formatDepartureTime = (time: any) => {
+    if (!time) return "Invalid Date";
+    try {
+      const d = new Date(time);
+      if (isNaN(d.getTime())) return "Invalid Date";
+      return format(d, "MMM d, yyyy h:mm a");
+    } catch {
+      return "Invalid Date";
+    }
+  };
+
   const getSeatCount = (post: typeof posts extends (infer T)[] | undefined ? T : never) => {
+    if (!post) return 0;
     return post._count?.bookings ?? post.bookings?.length ?? 0;
   };
 
   const hasBooked = (post: typeof posts extends (infer T)[] | undefined ? T : never) => {
-    return post.bookings?.some((b) => b.userId === user?.id);
+    if (!post) return false;
+    return post.bookings?.some((b) => b.userId === user?.id) ?? false;
   };
 
   const isOwner = (post: typeof posts extends (infer T)[] | undefined ? T : never) => {
+    if (!post) return false;
     return post.userId === user?.id;
   };
 
@@ -127,10 +150,13 @@ export default function Transit() {
         <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-6">
           {posts.map((post) => {
             const seatCount = getSeatCount(post);
-            const seatsLeft = 4 - seatCount;
-            const isFull = post.status === "full";
+            const seatsLeft = (post.seats ?? 4) - seatCount;
+            const isFull = post.status === "full" || seatsLeft <= 0;
             const isCancelled = post.status === "cancelled";
-            const isPast = new Date(post.departureTime) < new Date();
+            
+            const departureDate = post.departureTime ? new Date(post.departureTime) : null;
+            const isPast = departureDate && !isNaN(departureDate.getTime()) ? departureDate < new Date() : false;
+            
             const userBooked = hasBooked(post);
             const userIsOwner = isOwner(post);
 
@@ -165,7 +191,7 @@ export default function Transit() {
                 <div className="flex flex-col gap-2" style={{ color: "hsl(var(--foreground) / 0.6)" }}>
                   <div className="flex items-center gap-2 text-sm">
                     <Clock size={14} />
-                    <span>{format(new Date(post.departureTime), "MMM d, yyyy h:mm a")}</span>
+                    <span>{formatDepartureTime(post.departureTime)}</span>
                   </div>
                   <div className="flex items-center gap-2 text-sm">
                     <MapPin size={14} />
@@ -192,7 +218,7 @@ export default function Transit() {
                 <div className="flex items-center gap-2">
                   <Users size={14} color="hsl(var(--foreground) / 0.5)" />
                   <div className="flex -space-x-2">
-                    {Array.from({ length: 4 }).map((_, i) => {
+                    {Array.from({ length: post.seats ?? 4 }).map((_, i) => {
                       const b = post.bookings?.[i];
                       if (b) {
                         return b.user?.avatarUrl ? (
@@ -212,7 +238,7 @@ export default function Transit() {
                     })}
                   </div>
                   <span className="text-xs ml-1" style={{ color: "hsl(var(--foreground) / 0.5)" }}>
-                    {seatCount}/4
+                    {seatCount}/{post.seats ?? 4}
                   </span>
                 </div>
 
@@ -290,6 +316,7 @@ function EmptyState({ onCreate }: { onCreate: () => void }) {
 function CreateRideModal({ onClose, activeFilterInput }: { onClose: () => void, activeFilterInput: any }) {
   const utils = trpc.useUtils();
   const { user } = useAuth();
+  const { theme } = useTheme();
   const [formError, setFormError] = useState<string | null>(null);
   const [form, setForm] = useState({
     direction: "aller" as "aller" | "retour",
@@ -298,6 +325,8 @@ function CreateRideModal({ onClose, activeFilterInput }: { onClose: () => void, 
     departureTime: "",
     meetingPoint: "",
     notes: "",
+    vehicleType: "car" as "car" | "moto",
+    seats: 4,
   });
 
   const createMutation = trpc.transit.create.useMutation({
@@ -308,23 +337,26 @@ function CreateRideModal({ onClose, activeFilterInput }: { onClose: () => void, 
       if (previousPosts && user) {
         const matchesFilter =
           !activeFilterInput ||
+          Object.keys(activeFilterInput).length === 0 ||
           (activeFilterInput.mine === true) ||
           (activeFilterInput.direction === newRide.direction);
 
         if (matchesFilter) {
           const optimisticPost = {
             id: Date.now(),
-            userId: user.id,
+            userId: user?.id,
             direction: newRide.direction,
             fromLocation: newRide.fromLocation,
             toLocation: newRide.toLocation,
             departureTime: new Date(newRide.departureTime),
             meetingPoint: newRide.meetingPoint,
             notes: newRide.notes || null,
+            vehicleType: newRide.vehicleType,
+            seats: newRide.seats,
             status: "open" as const,
             createdAt: new Date(),
             updatedAt: new Date(),
-            user,
+            user: user ? { ...user, avatarUrl: user.avatarUrl || null } : null,
             bookings: [],
             _count: { bookings: 0 },
           };
@@ -355,8 +387,20 @@ function CreateRideModal({ onClose, activeFilterInput }: { onClose: () => void, 
       setFormError("Please fill in all required fields.");
       return;
     }
-    // Convert datetime-local value to ISO string for the backend
-    const isoTime = new Date(form.departureTime).toISOString();
+    
+    let isoTime: string;
+    try {
+      const parsedDate = new Date(form.departureTime);
+      if (isNaN(parsedDate.getTime())) {
+        setFormError("Please enter a valid departure time.");
+        return;
+      }
+      isoTime = parsedDate.toISOString();
+    } catch {
+      setFormError("Please enter a valid departure time.");
+      return;
+    }
+    
     createMutation.mutate({ ...form, departureTime: isoTime });
   };
 
@@ -373,17 +417,18 @@ function CreateRideModal({ onClose, activeFilterInput }: { onClose: () => void, 
         initial={{ scale: 0.95, opacity: 0 }}
         animate={{ scale: 1, opacity: 1 }}
         exit={{ scale: 0.95, opacity: 0 }}
-        className="glass-modal w-full max-w-md p-6"
+        className="glass-modal relative w-full max-w-lg flex flex-col max-h-[85vh] sm:max-h-[90vh]"
         onClick={(e) => e.stopPropagation()}
       >
-        <div className="flex items-center justify-between mb-6">
+        <div className="flex items-center justify-between p-4 sm:p-6 border-b border-slate-700/50 shrink-0">
           <h2 className="text-xl font-semibold text-foreground">Offer a Ride</h2>
           <button onClick={onClose} className="text-foreground/40 hover:text-foreground transition-colors">
             <X size={20} />
           </button>
         </div>
 
-        <form onSubmit={handleSubmit} className="flex flex-col gap-4">
+        <form onSubmit={handleSubmit} className="flex flex-col flex-1 overflow-hidden">
+          <div className="flex-1 overflow-y-auto p-4 sm:p-6 custom-scrollbar flex flex-col gap-4">
           <div>
             <label className="text-sm font-medium mb-2 block" style={{ color: "hsl(var(--foreground) / 0.7)" }}>Direction</label>
             <div className="flex gap-2">
@@ -463,22 +508,96 @@ function CreateRideModal({ onClose, activeFilterInput }: { onClose: () => void, 
             />
           </div>
 
-          {formError && (
-            <div className="flex items-center gap-2 px-3 py-2 rounded-lg text-sm"
-              style={{ background: "rgba(225, 112, 85, 0.12)", border: "1px solid rgba(225, 112, 85, 0.3)", color: "#E17055" }}>
-              <AlertCircle size={14} />
-              <span>{formError}</span>
+          <div className="flex gap-4">
+            <div className="flex-1">
+              <label className="text-sm font-medium mb-2 block" style={{ color: "hsl(var(--foreground) / 0.7)" }}>Vehicle Type</label>
+              <div className="flex gap-2">
+                {(["car", "moto"] as const).map((v) => (
+                  <button
+                    key={v}
+                    type="button"
+                    onClick={() => {
+                      setForm(prev => ({
+                        ...prev,
+                        vehicleType: v,
+                        seats: v === "moto" ? 1 : (prev.vehicleType === "moto" ? 4 : prev.seats)
+                      }));
+                    }}
+                    className="flex-1 h-10 flex items-center justify-center gap-2 rounded-lg text-sm font-medium transition-all"
+                    style={{
+                      background: form.vehicleType === v ? "rgba(0,206,201,0.2)" : "hsl(var(--foreground) / 0.06)",
+                      border: `1px solid ${form.vehicleType === v ? "rgba(0,206,201,0.4)" : "hsl(var(--foreground) / 0.08)"}`,
+                      color: form.vehicleType === v ? "#00CEC9" : "hsl(var(--foreground) / 0.6)",
+                    }}
+                  >
+                    {v === "car" ? <Car size={16} /> : <Bike size={16} />}
+                    <span className="capitalize">{v}</span>
+                  </button>
+                ))}
+              </div>
             </div>
+
+            <div className="w-32">
+              <label className="text-sm font-medium mb-2 flex items-center gap-1" style={{ color: "hsl(var(--foreground) / 0.7)" }}>
+                <Users size={14} /> Seats
+              </label>
+              <div 
+                className="flex items-center justify-between h-10 rounded-lg px-1 transition-all"
+                style={{ 
+                  background: form.vehicleType === "moto" ? "transparent" : "hsl(var(--foreground) / 0.04)", 
+                  border: "1px solid hsl(var(--foreground) / 0.08)",
+                  opacity: form.vehicleType === "moto" ? 0.6 : 1
+                }}
+              >
+                <button
+                  type="button"
+                  disabled={form.vehicleType === "moto" || form.seats <= 1}
+                  onClick={() => setForm({ ...form, seats: Math.max(1, form.seats - 1) })}
+                  className="w-8 h-8 flex items-center justify-center rounded-md transition-colors disabled:cursor-not-allowed"
+                  style={{ background: form.vehicleType === "moto" || form.seats <= 1 ? "transparent" : "hsl(var(--foreground) / 0.05)" }}
+                >
+                  <Minus size={14} style={{ opacity: form.vehicleType === "moto" || form.seats <= 1 ? 0.3 : 0.8 }} />
+                </button>
+                
+                <span className="text-sm font-semibold w-6 text-center" style={{ color: "hsl(var(--foreground))" }}>
+                  {form.seats}
+                </span>
+                
+                <button
+                  type="button"
+                  disabled={form.vehicleType === "moto" || form.seats >= 4}
+                  onClick={() => setForm({ ...form, seats: Math.min(4, form.seats + 1) })}
+                  className="w-8 h-8 flex items-center justify-center rounded-md transition-colors disabled:cursor-not-allowed"
+                  style={{ background: form.vehicleType === "moto" || form.seats >= 4 ? "transparent" : "hsl(var(--foreground) / 0.05)" }}
+                >
+                  <Plus size={14} style={{ opacity: form.vehicleType === "moto" || form.seats >= 4 ? 0.3 : 0.8 }} />
+                </button>
+              </div>
+            </div>
+          </div>
+          {form.vehicleType === "moto" && (
+            <span className="text-xs -mt-2 block" style={{ color: "#E17055" }}>Moto limited to 1 passenger</span>
           )}
 
-          <button
-            type="submit"
-            disabled={createMutation.isPending || !form.fromLocation || !form.toLocation || !form.departureTime || !form.meetingPoint}
-            className="w-full h-11 rounded-xl text-sm font-medium transition-all hover:shadow-lg disabled:opacity-40"
-            style={{ background: "#00CEC9", color: "#0A0A0F" }}
-          >
-            {createMutation.isPending ? "Creating..." : "Create Ride"}
-          </button>
+          </div>
+
+          <div className="p-4 sm:p-6 border-t border-slate-700/50 shrink-0 mt-auto">
+            {formError && (
+              <div className="flex items-center gap-2 px-3 py-2 rounded-lg text-sm mb-4"
+                style={{ background: "rgba(225, 112, 85, 0.12)", border: "1px solid rgba(225, 112, 85, 0.3)", color: "#E17055" }}>
+                <AlertCircle size={14} />
+                <span>{formError}</span>
+              </div>
+            )}
+            <button
+              type="submit"
+              disabled={createMutation.isPending || !form.fromLocation || !form.toLocation || !form.departureTime || !form.meetingPoint}
+              className="w-full h-11 rounded-xl text-sm font-medium transition-all hover:shadow-lg disabled:opacity-40"
+              style={{ background: "#00CEC9", color: "#0A0A0F" }}
+            >
+              {createMutation.isPending ? "Creating..." : "Create Ride"}
+            </button>
+          </div>
         </form>
       </motion.div>
     </motion.div>
