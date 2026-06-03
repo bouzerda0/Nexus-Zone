@@ -189,14 +189,14 @@ export const prayerTimesCache = mysqlTable("prayer_times_cache", {
 
 export type PrayerTimesCache = typeof prayerTimesCache.$inferSelect;
 
-export const arenaMatches = mysqlTable("arena_matches", {
+export const arenaMatches = mysqlTable('arena_matches', {
   id: bigint("id", { mode: "number", unsigned: true }).autoincrement().primaryKey(),
   userId: bigint("userId", { mode: "number", unsigned: true }).notNull(),
   matchType: mysqlEnum("matchType", ["football", "basketball"]).notNull(),
   teamA: varchar("teamA", { length: 255 }),
   teamB: varchar("teamB", { length: 255 }),
   location: varchar("location", { length: 255 }).notNull(),
-  matchDate: timestamp("matchDate").notNull(),
+  matchDay: mysqlEnum("matchDay", ["FRIDAY", "SATURDAY"]).notNull(),
   maxPlayers: int("maxPlayers").notNull().default(10),
   notes: text("notes"),
   status: mysqlEnum("status", ["scheduled", "cancelled"]).default("scheduled").notNull(),

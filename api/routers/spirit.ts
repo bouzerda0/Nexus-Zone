@@ -72,12 +72,8 @@ export const spiritRouter = createRouter({
     endOfDay.setDate(endOfDay.getDate() + 1);
 
     const [match] = await db.select().from(arenaMatches).where(
-      and(
-        gte(arenaMatches.matchDate, startOfDay),
-        lt(arenaMatches.matchDate, endOfDay),
-        eq(arenaMatches.status, "scheduled")
-      )
-    ).orderBy(asc(arenaMatches.matchDate)).limit(1);
+      eq(arenaMatches.status, "scheduled")
+    ).orderBy(asc(arenaMatches.id)).limit(1);
 
     if (!match) return null;
 
@@ -112,12 +108,8 @@ export const spiritRouter = createRouter({
     threeDaysLater.setDate(threeDaysLater.getDate() + 3);
 
     const matches = await db.select().from(arenaMatches).where(
-      and(
-        gte(arenaMatches.matchDate, tomorrow),
-        lt(arenaMatches.matchDate, threeDaysLater),
-        eq(arenaMatches.status, "scheduled")
-      )
-    ).orderBy(asc(arenaMatches.matchDate));
+      eq(arenaMatches.status, "scheduled")
+    ).orderBy(asc(arenaMatches.id));
 
     if (matches.length === 0) return [];
 
@@ -165,7 +157,7 @@ export const spiritRouter = createRouter({
       z.object({
         matchType: z.enum(["football", "basketball"]),
         location: z.string().min(1),
-        matchDate: z.string().datetime(),
+        matchDay: z.enum(["FRIDAY", "SATURDAY"]),
         maxPlayers: z.number().min(2).max(22),
         notes: z.string().optional(),
         teamA: z.string().min(1),
@@ -175,37 +167,11 @@ export const spiritRouter = createRouter({
     .mutation(async ({ ctx, input }) => {
       const db = getDb();
 
-      const matchDateObj = new Date(input.matchDate);
-      const dateStart = new Date(
-        matchDateObj.getFullYear(),
-        matchDateObj.getMonth(),
-        matchDateObj.getDate()
-      );
-      const dateEnd = new Date(dateStart);
-      dateEnd.setDate(dateEnd.getDate() + 1);
-
-      const existingMatch = await db
-        .select()
-        .from(arenaMatches)
-        .where(
-          and(
-            gte(arenaMatches.matchDate, dateStart),
-            lt(arenaMatches.matchDate, dateEnd),
-            eq(arenaMatches.status, "scheduled")
-          )
-        );
-
-      if (existingMatch.length > 0) {
-        throw new Error(
-          "A match is already scheduled for this day. Only one match per day is allowed."
-        );
-      }
-
       const result = await db.insert(arenaMatches).values({
         userId: ctx.user.id,
         matchType: input.matchType,
         location: input.location,
-        matchDate: matchDateObj,
+        matchDay: input.matchDay,
         maxPlayers: input.maxPlayers,
         notes: input.notes || null,
         teamA: input.teamA,

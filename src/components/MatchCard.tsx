@@ -3,7 +3,7 @@ import { format } from "date-fns";
 export interface MatchCardProps {
   id: string;
   matchType: string;
-  matchDate: string | Date;
+  matchDay: "FRIDAY" | "SATURDAY";
   location: string;
   teamA?: string;
   teamB?: string;
@@ -15,7 +15,7 @@ export interface MatchCardProps {
 
 export function MatchCard({
   matchType,
-  matchDate,
+  matchDay,
   location,
   teamA,
   teamB,
@@ -28,7 +28,7 @@ export function MatchCard({
   const bgAccent = isFootball ? "bg-[#55EFC4]/10" : "bg-[#A29BFE]/10";
   const textAccent = isFootball ? "text-[#55EFC4]" : "text-[#A29BFE]";
 
-  const formattedDate = format(new Date(matchDate), "MMM d, h:mm a");
+  const formattedDate = matchDay === "FRIDAY" ? "Friday Match" : "Saturday Match";
 
   return (
     <div

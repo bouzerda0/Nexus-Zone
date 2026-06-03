@@ -75,7 +75,7 @@ export default function Hub() {
         ...m,
         id: m.id,
         feedType: "MATCH" as const,
-        sortDate: new Date(m.matchDate),
+        sortDate: new Date(m.createdAt),
         matchType: m.matchType,
         location: m.location,
         teamA: (m as any).teamA,
@@ -83,6 +83,7 @@ export default function Hub() {
         currentPlayers: m._count?.players ?? m.players?.length ?? 0,
         maxPlayers: m.maxPlayers,
         description: m.notes,
+        matchDay: (m as any).matchDay,
       }));
       feed.push(...liveMatches);
     }
@@ -202,7 +203,7 @@ export default function Hub() {
                       key={item.id}
                       id={item.id}
                       matchType={item.matchType!}
-                      matchDate={item.sortDate}
+                      matchDay={item.matchDay!}
                       location={item.location!}
                       teamA={item.teamA}
                       teamB={item.teamB}

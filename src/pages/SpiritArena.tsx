@@ -216,7 +216,10 @@ export default function SpiritArena() {
               {/* MATCH DETAILS ROW */}
               <div className="flex flex-wrap items-center gap-4 md:gap-6 text-sm text-slate-600 dark:text-slate-400 justify-center bg-slate-100 dark:bg-slate-800/30 py-3 px-4 rounded-xl mt-2 border border-slate-200 dark:border-slate-700/50">
                 <div className="flex items-center gap-2"><MapPin size={16} className="text-slate-500" />{todayMatch.location}</div>
-                <div className="flex items-center gap-2"><Clock size={16} className="text-slate-500" />{format(new Date(todayMatch.matchDate), "h:mm a")}</div>
+                <div className="flex items-center gap-2">
+                  <Clock size={16} className="text-slate-500" />
+                  {(todayMatch as any).matchDay === "FRIDAY" ? "Friday" : "Saturday"}
+                </div>
                 <div className="flex items-center gap-2">
                   <Users size={16} className="text-slate-500" />
                   {todayMatch._count?.players ?? todayMatch.players?.length ?? 0}/{todayMatch.maxPlayers} players
@@ -279,7 +282,7 @@ export default function SpiritArena() {
                 key={match.id}
                 id={match.id}
                 matchType={match.matchType}
-                matchDate={match.matchDate}
+                matchDay={(match as any).matchDay as "FRIDAY" | "SATURDAY"}
                 location={match.location}
                 teamA={(match as any).teamA}
                 teamB={(match as any).teamB}
@@ -307,7 +310,7 @@ function CreateMatchModal({ onClose, setToast }: { onClose: () => void; setToast
     teamA: "",
     teamB: "",
     location: "",
-    matchDate: "",
+    matchDay: "FRIDAY" as "FRIDAY" | "SATURDAY",
     maxPlayers: "10",
     notes: "",
   });
@@ -325,11 +328,11 @@ function CreateMatchModal({ onClose, setToast }: { onClose: () => void; setToast
 
   const handleSubmit = (e: React.FormEvent) => {
     e.preventDefault();
-    if (!form.location || !form.matchDate || !form.teamA || !form.teamB) return;
+    if (!form.location || !form.matchDay || !form.teamA || !form.teamB) return;
     createMutation.mutate({
       matchType: form.matchType,
       location: form.location,
-      matchDate: new Date(form.matchDate).toISOString(),
+      matchDay: form.matchDay,
       maxPlayers: Number(form.maxPlayers) || 10,
       notes: form.notes || undefined,
       // @ts-expect-error adding team fields to backend later
@@ -356,11 +359,6 @@ function CreateMatchModal({ onClose, setToast }: { onClose: () => void; setToast
           <button onClick={onClose} className="text-slate-500 hover:text-slate-700 dark:text-slate-400 dark:hover:text-slate-200 transition-colors">
             <X size={20} />
           </button>
-        </div>
-
-        <div className="mb-6 bg-blue-50 dark:bg-blue-500/10 text-blue-600 dark:text-blue-400 p-3 rounded-lg flex gap-3 text-sm border border-blue-100 dark:border-blue-500/20">
-          <Info className="w-5 h-5 shrink-0 mt-0.5" />
-          <p>Only one match per day is allowed. If a match already exists for the selected date, you won't be able to create a new one.</p>
         </div>
 
         <form onSubmit={handleSubmit} className="flex flex-col gap-5">
@@ -399,8 +397,23 @@ function CreateMatchModal({ onClose, setToast }: { onClose: () => void; setToast
 
           <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
             <div>
-              <label className="text-sm font-medium mb-2 block text-slate-700 dark:text-slate-300">Match Date & Time</label>
-              <input type="datetime-local" value={form.matchDate} onChange={(e) => setForm({ ...form, matchDate: e.target.value })} className={`${inputClass} min-h-[42px]`} style={{ colorScheme: theme === "dark" ? "dark" : "light" }} />
+              <label className="text-sm font-medium mb-2 block text-slate-700 dark:text-slate-300">Match Day</label>
+              <div className="flex p-1 gap-1 bg-slate-100 dark:bg-slate-800/50 border border-slate-200 dark:border-slate-700 rounded-xl">
+                {(["FRIDAY", "SATURDAY"] as const).map((day) => (
+                  <button
+                    key={day}
+                    type="button"
+                    onClick={() => setForm({ ...form, matchDay: day })}
+                    className={`flex-1 h-9 rounded-lg text-sm font-medium transition-all ${
+                      form.matchDay === day 
+                      ? "bg-white dark:bg-slate-700 shadow-sm text-teal-600 dark:text-teal-400 border border-slate-200 dark:border-slate-600" 
+                      : "text-slate-500 dark:text-slate-400 hover:text-slate-700 dark:hover:text-slate-300 border border-transparent"
+                    }`}
+                  >
+                    {day === "FRIDAY" ? "Friday" : "Saturday"}
+                  </button>
+                ))}
+              </div>
             </div>
             <div>
               <label className="text-sm font-medium mb-2 block text-slate-700 dark:text-slate-300">Max Players</label>
@@ -413,7 +426,7 @@ function CreateMatchModal({ onClose, setToast }: { onClose: () => void; setToast
             <textarea value={form.notes} onChange={(e) => setForm({ ...form, notes: e.target.value })} className={`${inputClass} h-24 resize-none`} placeholder="Any additional info..." />
           </div>
 
-          <button type="submit" disabled={createMutation.isPending || !form.location || !form.matchDate || !form.teamA || !form.teamB}
+          <button type="submit" disabled={createMutation.isPending || !form.location || !form.matchDay || !form.teamA || !form.teamB}
             className="w-full bg-teal-500 hover:bg-teal-600 text-white font-medium py-2.5 rounded-lg transition-colors flex items-center justify-center gap-2 disabled:opacity-50 disabled:cursor-not-allowed mt-2">
             {createMutation.isPending && <Loader2 className="w-4 h-4 animate-spin" />}
             {createMutation.isPending ? "Creating Match..." : "Create Match"}
