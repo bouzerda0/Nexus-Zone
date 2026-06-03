@@ -32,6 +32,24 @@ function getDateStr(date: Date): string {
   return date.toISOString().split("T")[0];
 }
 
+function getMatchDate(createdAt: Date, matchDay: "FRIDAY" | "SATURDAY"): Date {
+  const date = new Date(createdAt);
+  const currentDay = date.getDay();
+  const targetDay = matchDay === "FRIDAY" ? 5 : 6;
+  const diff = targetDay - currentDay;
+  const targetDate = new Date(date);
+  targetDate.setDate(date.getDate() + diff);
+  return targetDate;
+}
+
+function isExpired(createdAt: Date, matchDay: "FRIDAY" | "SATURDAY"): boolean {
+  const matchDate = getMatchDate(createdAt, matchDay);
+  const expiryDate = new Date(matchDate);
+  expiryDate.setHours(23, 59, 59, 999);
+  expiryDate.setDate(expiryDate.getDate() + 1);
+  return new Date() > expiryDate;
+}
+
 export const spiritRouter = createRouter({
   prayerTimes: authedQuery.query(async () => {
     const db = getDb();
@@ -71,9 +89,12 @@ export const spiritRouter = createRouter({
     const endOfDay = new Date(startOfDay);
     endOfDay.setDate(endOfDay.getDate() + 1);
 
-    const [match] = await db.select().from(arenaMatches).where(
+    const matches = await db.select().from(arenaMatches).where(
       eq(arenaMatches.status, "scheduled")
-    ).orderBy(asc(arenaMatches.id)).limit(1);
+    ).orderBy(asc(arenaMatches.id));
+
+    const activeMatches = matches.filter(m => !isExpired(m.createdAt, m.matchDay));
+    const match = activeMatches[0];
 
     if (!match) return null;
 
@@ -88,12 +109,24 @@ export const spiritRouter = createRouter({
 
     return {
       ...match,
-      user: matchUser ? { ...matchUser, avatarUrl: matchUser.avatarUrl || null } : null,
+      user: matchUser ? { 
+        ...matchUser, 
+        name: matchUser.login,
+        username: matchUser.login,
+        image: matchUser.avatarUrl || null,
+        avatarUrl: matchUser.avatarUrl || null 
+      } : null,
       players: players.map((p) => {
         const u = userMap.get(p.userId);
         return {
           ...p,
-          user: u ? { ...u, avatarUrl: u.avatarUrl || null } : null,
+          user: u ? { 
+            ...u, 
+            name: u.login,
+            username: u.login,
+            image: u.avatarUrl || null,
+            avatarUrl: u.avatarUrl || null 
+          } : null,
         };
       }),
       _count: { players: players.length },
@@ -111,10 +144,12 @@ export const spiritRouter = createRouter({
       eq(arenaMatches.status, "scheduled")
     ).orderBy(asc(arenaMatches.id));
 
-    if (matches.length === 0) return [];
+    const activeMatches = matches.filter(m => !isExpired(m.createdAt, m.matchDay));
 
-    const matchIds = matches.map(m => m.id);
-    const matchUserIds = [...new Set(matches.map(m => m.userId))];
+    if (activeMatches.length === 0) return [];
+
+    const matchIds = activeMatches.map(m => m.id);
+    const matchUserIds = [...new Set(activeMatches.map(m => m.userId))];
 
     const matchUsers = matchUserIds.length > 0
       ? await db.select().from(users).where(inArray(users.id, matchUserIds))
@@ -131,7 +166,7 @@ export const spiritRouter = createRouter({
 
     const userMap = new Map(matchUsers.concat(playerUsers).map((u) => [u.id, u]));
 
-    return matches.map((match) => {
+    return activeMatches.map((match) => {
       const matchUser = userMap.get(match.userId);
       const matchPlayers = allPlayers
         .filter((p) => p.matchId === match.id)
@@ -139,13 +174,25 @@ export const spiritRouter = createRouter({
           const u = userMap.get(p.userId);
           return {
             ...p,
-            user: u ? { ...u, avatarUrl: u.avatarUrl || null } : null,
+            user: u ? { 
+              ...u, 
+              name: u.login,
+              username: u.login,
+              image: u.avatarUrl || null,
+              avatarUrl: u.avatarUrl || null 
+            } : null,
           };
         });
 
       return {
         ...match,
-        user: matchUser ? { ...matchUser, avatarUrl: matchUser.avatarUrl || null } : null,
+        user: matchUser ? { 
+          ...matchUser, 
+          name: matchUser.login,
+          username: matchUser.login,
+          image: matchUser.avatarUrl || null,
+          avatarUrl: matchUser.avatarUrl || null 
+        } : null,
         players: matchPlayers,
         _count: { players: matchPlayers.length },
       };
@@ -270,5 +317,46 @@ export const spiritRouter = createRouter({
         .where(eq(arenaMatches.id, input.matchId));
 
       return { success: true, message: "Match cancelled" };
+    }),
+
+  updateMatch: authedQuery
+    .input(
+      z.object({
+        matchId: z.number(),
+        matchType: z.enum(["football", "basketball"]),
+        location: z.string().min(1),
+        matchDay: z.enum(["FRIDAY", "SATURDAY"]),
+        maxPlayers: z.number().min(2).max(22),
+        notes: z.string().optional(),
+        teamA: z.string().min(1),
+        teamB: z.string().min(1),
+      })
+    )
+    .mutation(async ({ ctx, input }) => {
+      const db = getDb();
+
+      const [match] = await db
+        .select()
+        .from(arenaMatches)
+        .where(eq(arenaMatches.id, input.matchId));
+
+      if (!match) throw new Error("Match not found");
+      if (match.userId !== ctx.user.id)
+        throw new Error("Only the organizer can update this match");
+
+      await db
+        .update(arenaMatches)
+        .set({
+          matchType: input.matchType,
+          location: input.location,
+          matchDay: input.matchDay,
+          maxPlayers: input.maxPlayers,
+          notes: input.notes || null,
+          teamA: input.teamA,
+          teamB: input.teamB,
+        })
+        .where(eq(arenaMatches.id, input.matchId));
+
+      return { success: true };
     }),
 });
