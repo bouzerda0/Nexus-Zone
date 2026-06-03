@@ -5,10 +5,6 @@ import {
   transitBookings,
   habitatPosts,
   habitatRequests,
-  pulseFoodPosts,
-  pulseFoodBookings,
-  pulseEvents,
-  pulseEventAttendees,
   forumPosts,
   forumComments,
   forumPolls,
@@ -23,10 +19,6 @@ export const usersRelations = relations(users, ({ many }) => ({
   transitBookings: many(transitBookings),
   habitatPosts: many(habitatPosts),
   habitatRequests: many(habitatRequests),
-  pulseFoodPosts: many(pulseFoodPosts),
-  pulseFoodBookings: many(pulseFoodBookings),
-  pulseEvents: many(pulseEvents),
-  pulseEventAttendees: many(pulseEventAttendees),
   forumPosts: many(forumPosts),
   forumComments: many(forumComments),
   forumPollVotes: many(forumPollVotes),
@@ -56,30 +48,6 @@ export const habitatPostsRelations = relations(habitatPosts, ({ one, many }) => 
 export const habitatRequestsRelations = relations(habitatRequests, ({ one }) => ({
   post: one(habitatPosts, { fields: [habitatRequests.postId], references: [habitatPosts.id] }),
   user: one(users, { fields: [habitatRequests.userId], references: [users.id] }),
-}));
-
-// ─── Pulse Food ──────────────────────────────────────────────────────
-
-export const pulseFoodPostsRelations = relations(pulseFoodPosts, ({ one, many }) => ({
-  user: one(users, { fields: [pulseFoodPosts.userId], references: [users.id] }),
-  bookings: many(pulseFoodBookings),
-}));
-
-export const pulseFoodBookingsRelations = relations(pulseFoodBookings, ({ one }) => ({
-  post: one(pulseFoodPosts, { fields: [pulseFoodBookings.postId], references: [pulseFoodPosts.id] }),
-  user: one(users, { fields: [pulseFoodBookings.userId], references: [users.id] }),
-}));
-
-// ─── Pulse Events ────────────────────────────────────────────────────
-
-export const pulseEventsRelations = relations(pulseEvents, ({ one, many }) => ({
-  user: one(users, { fields: [pulseEvents.userId], references: [users.id] }),
-  attendees: many(pulseEventAttendees),
-}));
-
-export const pulseEventAttendeesRelations = relations(pulseEventAttendees, ({ one }) => ({
-  event: one(pulseEvents, { fields: [pulseEventAttendees.eventId], references: [pulseEvents.id] }),
-  user: one(users, { fields: [pulseEventAttendees.userId], references: [users.id] }),
 }));
 
 // ─── Forum ───────────────────────────────────────────────────────────

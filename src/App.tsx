@@ -10,10 +10,10 @@ import NotFound from "@/pages/NotFound";
 const Hub = lazy(() => import("@/pages/Hub"));
 const Transit = lazy(() => import("@/pages/Transit"));
 const Habitat = lazy(() => import("@/pages/Habitat"));
-const Pulse = lazy(() => import("@/pages/Pulse"));
 const Forum = lazy(() => import("@/pages/Forum"));
 const SpiritArena = lazy(() => import("@/pages/SpiritArena"));
 const Zone01Profile = lazy(() => import("@/pages/Zone01Profile"));
+const Eats = lazy(() => import("@/pages/Eats"));
 
 function ProtectedRoute({ children }: { children: React.ReactNode }) {
   const { isAuthenticated, isLoading } = useAuth();
@@ -81,16 +81,6 @@ export default function App() {
         }
       />
       <Route
-        path="/pulse"
-        element={
-          <ProtectedRoute>
-            <Suspense fallback={<div className="min-h-screen flex items-center justify-center"><div className="w-10 h-10 rounded-full border-2 border-transparent animate-spin" style={{ borderTopColor: "#E17055" }} /></div>}>
-              <Pulse />
-            </Suspense>
-          </ProtectedRoute>
-        }
-      />
-      <Route
         path="/forum"
         element={
           <ProtectedRoute>
@@ -116,6 +106,16 @@ export default function App() {
           <ProtectedRoute>
             <Suspense fallback={<div className="min-h-screen flex items-center justify-center"><div className="w-10 h-10 rounded-full border-2 border-transparent animate-spin" style={{ borderTopColor: "#00B4D8" }} /></div>}>
               <Zone01Profile />
+            </Suspense>
+          </ProtectedRoute>
+        }
+      />
+      <Route
+        path="/eats"
+        element={
+          <ProtectedRoute>
+            <Suspense fallback={<div className="min-h-screen flex items-center justify-center"><div className="w-10 h-10 rounded-full border-2 border-transparent animate-spin" style={{ borderTopColor: "#F97316" }} /></div>}>
+              <Eats />
             </Suspense>
           </ProtectedRoute>
         }

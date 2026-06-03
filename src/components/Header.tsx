@@ -25,7 +25,7 @@ export default function Header() {
   const navItems = [
     { name: "Forum", path: "/forum", icon: MessageSquare, color: "#A29BFE" },
     { name: "Transit", path: "/transit", icon: Car, color: "#00CEC9" },
-    { name: "Pulse", path: "/pulse", icon: Utensils, color: "#E17055" },
+    { name: "Eats", path: "/eats", icon: Utensils, color: "#F97316" },
     { name: "Habitat", path: "/habitat", icon: Home, color: "#FDCB6E" },
     { name: "Spirit", path: "/spirit-arena", icon: Activity, color: "#55EFC4" },
   ];

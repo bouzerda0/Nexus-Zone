@@ -3,7 +3,7 @@ import { TRPCError } from "@trpc/server";
 import { createRouter, authedQuery } from "../middleware";
 import { getDb } from "../queries/connection";
 import { transitPosts, transitBookings, users } from "@db/schema";
-import { eq, and, desc, sql, inArray } from "drizzle-orm";
+import { eq, and, desc, sql, inArray, lt } from "drizzle-orm";
 
 export const transitRouter = createRouter({
   list: authedQuery
@@ -17,6 +17,10 @@ export const transitRouter = createRouter({
     .query(async ({ ctx, input }) => {
       try {
         const db = getDb();
+
+        const oneHourAgo = new Date(Date.now() - 60 * 60 * 1000);
+        await db.delete(transitPosts).where(lt(transitPosts.departureTime, oneHourAgo));
+
         const conditions = [];
 
         if (input?.direction) {

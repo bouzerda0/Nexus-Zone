@@ -101,10 +101,6 @@
     border-left: 4px solid #FDCB6E;
   }
 
-  .module-header-border-pulse {
-    border-left: 4px solid #E17055;
-  }
-
   .module-header-border-forum {
     border-left: 4px solid #A29BFE;
   }
@@ -140,12 +136,6 @@
     color: #FDCB6E;
   }
 
-  .filter-pill.active-pulse {
-    background: rgba(225, 112, 85, 0.15);
-    border-color: rgba(225, 112, 85, 0.4);
-    color: #E17055;
-  }
-
   .filter-pill.active-forum {
     background: rgba(162, 155, 254, 0.15);
     border-color: rgba(162, 155, 254, 0.4);
@@ -156,6 +146,16 @@
     background: rgba(85, 239, 196, 0.15);
     border-color: rgba(85, 239, 196, 0.4);
     color: #55EFC4;
+  }
+
+  .filter-pill.active-eats {
+    background: rgba(249, 115, 22, 0.15);
+    border-color: rgba(249, 115, 22, 0.4);
+    color: #F97316;
+  }
+
+  .module-header-border-eats {
+    border-left: 4px solid #F97316;
   }
 }
 

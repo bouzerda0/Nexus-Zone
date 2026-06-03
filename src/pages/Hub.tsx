@@ -27,12 +27,12 @@ const modules = [
     path: "/transit",
   },
   {
-    id: "pulse",
-    name: "Nexus Pulse",
-    description: "Food orders & events",
+    id: "eats",
+    name: "Nexus Eats",
+    description: "Group orders & bill split",
     icon: Utensils,
-    accent: "#E17055",
-    path: "/pulse",
+    accent: "#F97316",
+    path: "/eats",
   },
   {
     id: "habitat",

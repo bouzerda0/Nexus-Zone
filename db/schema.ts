@@ -9,6 +9,7 @@ import {
   bigint,
   int,
   uniqueIndex,
+  decimal,
 } from "drizzle-orm/mysql-core";
 
 // ─── Users (Auth) ────────────────────────────────────────────────────
@@ -112,69 +113,6 @@ export const habitatRequests = mysqlTable(
 );
 
 export type HabitatRequest = typeof habitatRequests.$inferSelect;
-
-// ─── Module 3: Nexus Pulse (Food + Events) ──────────────────────────
-
-export const pulseFoodPosts = mysqlTable("pulse_food_posts", {
-  id: bigint("id", { mode: "number", unsigned: true }).autoincrement().primaryKey(),
-  userId: bigint("userId", { mode: "number", unsigned: true }).notNull(),
-  restaurantName: varchar("restaurantName", { length: 255 }).notNull(),
-  menuItems: text("menuItems").notNull(),
-  deliveryFee: int("deliveryFee").notNull(),
-  maxPeople: int("maxPeople").notNull().default(5),
-  orderDeadline: timestamp("orderDeadline").notNull(),
-  status: mysqlEnum("status", ["open", "locked", "ordered"]).default("open").notNull(),
-  createdAt: timestamp("createdAt").defaultNow().notNull(),
-  updatedAt: timestamp("updatedAt").defaultNow().notNull(),
-});
-
-export type PulseFoodPost = typeof pulseFoodPosts.$inferSelect;
-
-export const pulseFoodBookings = mysqlTable(
-  "pulse_food_bookings",
-  {
-    id: bigint("id", { mode: "number", unsigned: true }).autoincrement().primaryKey(),
-    postId: bigint("postId", { mode: "number", unsigned: true }).notNull(),
-    userId: bigint("userId", { mode: "number", unsigned: true }).notNull(),
-    createdAt: timestamp("createdAt").defaultNow().notNull(),
-  },
-  (table) => [
-    uniqueIndex("pulse_food_booking_unique").on(table.postId, table.userId),
-  ]
-);
-
-export type PulseFoodBooking = typeof pulseFoodBookings.$inferSelect;
-
-export const pulseEvents = mysqlTable("pulse_events", {
-  id: bigint("id", { mode: "number", unsigned: true }).autoincrement().primaryKey(),
-  userId: bigint("userId", { mode: "number", unsigned: true }).notNull(),
-  title: varchar("title", { length: 255 }).notNull(),
-  description: text("description").notNull(),
-  eventType: mysqlEnum("eventType", ["movie", "board_games", "study", "other"]).notNull(),
-  location: varchar("location", { length: 255 }).notNull(),
-  eventDate: timestamp("eventDate").notNull(),
-  maxAttendees: int("maxAttendees"),
-  status: mysqlEnum("status", ["upcoming", "ongoing", "completed", "cancelled"]).default("upcoming").notNull(),
-  createdAt: timestamp("createdAt").defaultNow().notNull(),
-  updatedAt: timestamp("updatedAt").defaultNow().notNull(),
-});
-
-export type PulseEvent = typeof pulseEvents.$inferSelect;
-
-export const pulseEventAttendees = mysqlTable(
-  "pulse_event_attendees",
-  {
-    id: bigint("id", { mode: "number", unsigned: true }).autoincrement().primaryKey(),
-    eventId: bigint("eventId", { mode: "number", unsigned: true }).notNull(),
-    userId: bigint("userId", { mode: "number", unsigned: true }).notNull(),
-    createdAt: timestamp("createdAt").defaultNow().notNull(),
-  },
-  (table) => [
-    uniqueIndex("pulse_event_attendee_unique").on(table.eventId, table.userId),
-  ]
-);
-
-export type PulseEventAttendee = typeof pulseEventAttendees.$inferSelect;
 
 // ─── Module 4: Nexus Forum ──────────────────────────────────────────
 
@@ -281,3 +219,32 @@ export const arenaMatchPlayers = mysqlTable(
 );
 
 export type ArenaMatchPlayer = typeof arenaMatchPlayers.$inferSelect;
+
+// ─── Module 6: Nexus Eats ───────────────────────────────────────────
+
+export const eatsOrderSessions = mysqlTable("eats_order_sessions", {
+  id: bigint("id", { mode: "number", unsigned: true }).autoincrement().primaryKey(),
+  hostId: bigint("hostId", { mode: "number", unsigned: true }).notNull(),
+  restaurantName: varchar("restaurantName", { length: 255 }).notNull(),
+  menuUrl: text("menuUrl"),
+  deliveryFee: int("deliveryFee").notNull().default(0),
+  status: mysqlEnum("status", ["OPEN", "LOCKED", "ARRIVED", "COMPLETED"]).default("OPEN").notNull(),
+  closesAt: timestamp("closesAt").notNull(),
+  createdAt: timestamp("createdAt").defaultNow().notNull(),
+});
+
+export type EatsOrderSession = typeof eatsOrderSessions.$inferSelect;
+export type InsertEatsOrderSession = typeof eatsOrderSessions.$inferInsert;
+
+export const eatsOrderItems = mysqlTable("eats_order_items", {
+  id: bigint("id", { mode: "number", unsigned: true }).autoincrement().primaryKey(),
+  sessionId: bigint("sessionId", { mode: "number", unsigned: true }).notNull(),
+  userId: bigint("userId", { mode: "number", unsigned: true }).notNull(),
+  itemName: varchar("itemName", { length: 255 }).notNull(),
+  price: decimal("price", { precision: 10, scale: 2 }).notNull(),
+  notes: text("notes"),
+  createdAt: timestamp("createdAt").defaultNow().notNull(),
+});
+
+export type EatsOrderItem = typeof eatsOrderItems.$inferSelect;
+export type InsertEatsOrderItem = typeof eatsOrderItems.$inferInsert;
