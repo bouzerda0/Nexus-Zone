@@ -32,6 +32,48 @@ async function main() {
     } catch (e) {
       console.log("originalLink column: ", e.message);
     }
+
+    try {
+      await connection.execute("ALTER TABLE users ADD COLUMN bio TEXT NULL;");
+      console.log("Added bio column.");
+    } catch (e) {
+      console.log("bio column: ", e.message);
+    }
+
+    try {
+      await connection.execute("ALTER TABLE users ADD COLUMN githubUrl VARCHAR(255) NULL;");
+      console.log("Added githubUrl column.");
+    } catch (e) {
+      console.log("githubUrl column: ", e.message);
+    }
+
+    try {
+      await connection.execute("ALTER TABLE users ADD COLUMN linkedinUrl VARCHAR(255) NULL;");
+      console.log("Added linkedinUrl column.");
+    } catch (e) {
+      console.log("linkedinUrl column: ", e.message);
+    }
+
+    try {
+      await connection.execute("ALTER TABLE users ADD COLUMN discordUsername VARCHAR(255) NULL;");
+      console.log("Added discordUsername column.");
+    } catch (e) {
+      console.log("discordUsername column: ", e.message);
+    }
+
+    try {
+      await connection.execute("ALTER TABLE users ADD COLUMN portfolioUrl VARCHAR(255) NULL;");
+      console.log("Added portfolioUrl column.");
+    } catch (e) {
+      console.log("portfolioUrl column: ", e.message);
+    }
+
+    try {
+      await connection.execute("ALTER TABLE users ADD COLUMN skills TEXT NULL;");
+      console.log("Added skills column.");
+    } catch (e) {
+      console.log("skills column: ", e.message);
+    }
   } catch (error) {
     console.error("Error altering table:", error);
   } finally {

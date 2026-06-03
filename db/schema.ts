@@ -25,6 +25,12 @@ export const users = mysqlTable("users", {
   createdAt: timestamp("createdAt").defaultNow().notNull(),
   updatedAt: timestamp("updatedAt").defaultNow().notNull().$onUpdate(() => new Date()),
   lastSignInAt: timestamp("lastSignInAt").defaultNow().notNull(),
+  bio: text("bio"),
+  githubUrl: varchar("githubUrl", { length: 255 }),
+  linkedinUrl: varchar("linkedinUrl", { length: 255 }),
+  discordUsername: varchar("discordUsername", { length: 255 }),
+  portfolioUrl: varchar("portfolioUrl", { length: 255 }),
+  skills: text("skills"),
 });
 
 export type User = typeof users.$inferSelect;

@@ -49,12 +49,19 @@ export const zone01Router = createRouter({
       if (!ctx.intraToken) {
         // Fallback if Intra token is missing (e.g. legacy session or cookie issue)
         return {
+          id: user.id,
           login: user.login,
           firstName: "",
           lastName: "",
           avatarUrl: user.avatarUrl,
           totalXp: 0,
           recentTransactions: [] as Array<{ amount: number; project: string; createdAt: string }>,
+          bio: user.bio,
+          githubUrl: user.githubUrl,
+          linkedinUrl: user.linkedinUrl,
+          discordUsername: user.discordUsername,
+          portfolioUrl: user.portfolioUrl,
+          skills: user.skills,
         };
       }
 
@@ -106,12 +113,19 @@ export const zone01Router = createRouter({
         
         if (!zoneUser) {
            return {
+             id: user.id,
              login: user.login,
              firstName: "",
              lastName: "",
              avatarUrl: user.avatarUrl,
              totalXp: 0,
              recentTransactions: [],
+             bio: user.bio,
+             githubUrl: user.githubUrl,
+             linkedinUrl: user.linkedinUrl,
+             discordUsername: user.discordUsername,
+             portfolioUrl: user.portfolioUrl,
+             skills: user.skills,
            };
         }
 
@@ -129,23 +143,37 @@ export const zone01Router = createRouter({
           }));
 
         return {
+          id: user.id,
           login: user.login,
           firstName: zoneUser.attrs?.firstName || "",
           lastName: zoneUser.attrs?.lastName || "",
           avatarUrl: user.avatarUrl,
           totalXp,
           recentTransactions,
+          bio: user.bio,
+          githubUrl: user.githubUrl,
+          linkedinUrl: user.linkedinUrl,
+          discordUsername: user.discordUsername,
+          portfolioUrl: user.portfolioUrl,
+          skills: user.skills,
         };
       } catch (err) {
         console.error("GraphQL profile fetch error:", err);
         // Fallback gracefully so the profile still loads
         return {
+          id: user.id,
           login: user.login,
           firstName: "",
           lastName: "",
           avatarUrl: user.avatarUrl,
           totalXp: 0,
           recentTransactions: [],
+          bio: user.bio,
+          githubUrl: user.githubUrl,
+          linkedinUrl: user.linkedinUrl,
+          discordUsername: user.discordUsername,
+          portfolioUrl: user.portfolioUrl,
+          skills: user.skills,
         };
       }
     }),
@@ -326,5 +354,31 @@ export const zone01Router = createRouter({
         totalXp,
         recentTransactions,
       };
+    }),
+
+  updateProfile: authedQuery
+    .input(
+      z.object({
+        bio: z.string().nullable().optional(),
+        githubUrl: z.string().nullable().optional(),
+        linkedinUrl: z.string().nullable().optional(),
+        discordUsername: z.string().nullable().optional(),
+        portfolioUrl: z.string().nullable().optional(),
+        skills: z.string().nullable().optional(),
+      })
+    )
+    .mutation(async ({ ctx, input }) => {
+      const db = getDb();
+      
+      const updateData: Record<string, any> = {};
+      if (input.bio !== undefined) updateData.bio = input.bio;
+      if (input.githubUrl !== undefined) updateData.githubUrl = input.githubUrl;
+      if (input.linkedinUrl !== undefined) updateData.linkedinUrl = input.linkedinUrl;
+      if (input.discordUsername !== undefined) updateData.discordUsername = input.discordUsername;
+      if (input.portfolioUrl !== undefined) updateData.portfolioUrl = input.portfolioUrl;
+      if (input.skills !== undefined) updateData.skills = input.skills;
+
+      await db.update(users).set(updateData).where(eq(users.id, ctx.user.id));
+      return { success: true };
     }),
 });
