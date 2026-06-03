@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { TRPCError } from "@trpc/server";
 import { createRouter, authedQuery } from "../middleware";
 import { getDb } from "../queries/connection";
 import {
@@ -322,5 +323,33 @@ export const forumRouter = createRouter({
         })),
         totalVotes,
       };
+    }),
+
+  // ─── Update a forum post ──────────────────────────────────────────
+  update: authedQuery
+    .input(
+      z.object({
+        id: z.number(),
+        title: z.string().min(1).optional(),
+        content: z.string().min(1).optional(),
+        imageUrl: z.string().optional(),
+      })
+    )
+    .mutation(async ({ ctx, input }) => {
+      const db = getDb();
+
+      const [post] = await db.select().from(forumPosts).where(eq(forumPosts.id, input.id));
+      if (!post) throw new TRPCError({ code: "NOT_FOUND", message: "Post not found" });
+      if (post.userId !== ctx.user.id)
+        throw new TRPCError({ code: "UNAUTHORIZED", message: "Only the author can edit this post" });
+
+      const updateData: Record<string, any> = {};
+      if (input.title !== undefined) updateData.title = input.title;
+      if (input.content !== undefined) updateData.content = input.content;
+      if (input.imageUrl !== undefined) updateData.imageUrl = input.imageUrl || null;
+
+      await db.update(forumPosts).set(updateData).where(eq(forumPosts.id, input.id));
+
+      return { success: true, message: "Post updated" };
     }),
 });

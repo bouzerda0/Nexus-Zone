@@ -3,7 +3,7 @@ import { Link } from "react-router";
 import { trpc } from "@/providers/trpc";
 import { useAuth } from "@/hooks/useAuth";
 import { motion, AnimatePresence } from "framer-motion";
-import { Car, ArrowRight, Clock, MapPin, Plus, Minus, X, CircleCheck as CheckCircle2, Users, CircleAlert as AlertCircle, Bike } from "lucide-react";
+import { Car, ArrowRight, Clock, MapPin, Plus, Minus, X, Pencil, CircleCheck as CheckCircle2, Users, CircleAlert as AlertCircle, Bike } from "lucide-react";
 import { format } from "date-fns";
 import { useTheme } from "@/components/ThemeProvider";
 import { ErrorBoundary } from "@/components/ErrorBoundary";
@@ -23,6 +23,7 @@ function TransitComponent() {
   const { theme } = useTheme();
   const [filter, setFilter] = useState<FilterType>("all");
   const [showCreate, setShowCreate] = useState(false);
+  const [editingPost, setEditingPost] = useState<any | null>(null);
   const [toast, setToast] = useState<{ message: string; type: "success" | "error" } | null>(null);
 
   const utils = trpc.useUtils();
@@ -46,6 +47,18 @@ function TransitComponent() {
     onSuccess: () => {
       setToast({ message: "Booking cancelled", type: "success" });
       utils.transit.list.invalidate();
+      setTimeout(() => setToast(null), 3000);
+    },
+  });
+  const updateMutation = trpc.transit.update.useMutation({
+    onSuccess: () => {
+      utils.transit.list.invalidate();
+      setEditingPost(null);
+      setToast({ message: "Ride updated!", type: "success" });
+      setTimeout(() => setToast(null), 3000);
+    },
+    onError: (err) => {
+      setToast({ message: err.message, type: "error" });
       setTimeout(() => setToast(null), 3000);
     },
   });
@@ -174,10 +187,19 @@ function TransitComponent() {
                     style={{ background: "rgba(0,206,201,0.15)", color: "#00CEC9" }}>
                     {post.direction}
                   </span>
-                  <span className={`text-xs px-2 py-1 rounded-md ${isFull ? "text-amber-400" : isCancelled ? "text-red-400" : "text-emerald-400"}`}
-                    style={{ background: isFull ? "rgba(253,203,110,0.1)" : isCancelled ? "rgba(239,68,68,0.1)" : "rgba(52,211,153,0.1)" }}>
-                    {isFull ? "Full" : isCancelled ? "Cancelled" : "Open"}
-                  </span>
+                  <div className="flex items-center gap-2">
+                    {userIsOwner && (
+                      <button onClick={(e) => { e.stopPropagation(); setEditingPost(post); }}
+                        className="p-1.5 rounded-lg hover:bg-slate-700/50 transition-colors"
+                        title="Edit ride">
+                        <Pencil className="h-4 w-4 text-slate-400 hover:text-orange-500 transition-colors cursor-pointer" />
+                      </button>
+                    )}
+                    <span className={`text-xs px-2 py-1 rounded-md ${isFull ? "text-amber-400" : isCancelled ? "text-red-400" : "text-emerald-400"}`}
+                      style={{ background: isFull ? "rgba(253,203,110,0.1)" : isCancelled ? "rgba(239,68,68,0.1)" : "rgba(52,211,153,0.1)" }}>
+                      {isFull ? "Full" : isCancelled ? "Cancelled" : "Open"}
+                    </span>
+                  </div>
                 </div>
 
                 {/* Route */}
@@ -287,7 +309,136 @@ function TransitComponent() {
       <AnimatePresence>
         {showCreate && <CreateRideModal onClose={() => setShowCreate(false)} activeFilterInput={queryInput} />}
       </AnimatePresence>
+
+      {/* Edit Modal */}
+      <AnimatePresence>
+        {editingPost && (
+          <EditRideModal
+            post={editingPost}
+            onClose={() => setEditingPost(null)}
+            onSave={(data) => updateMutation.mutate({ id: editingPost.id, ...data })}
+            isPending={updateMutation.isPending}
+          />
+        )}
+      </AnimatePresence>
     </div>
+  );
+}
+
+function EditRideModal({ post, onClose, onSave, isPending }: {
+  post: any;
+  onClose: () => void;
+  onSave: (data: any) => void;
+  isPending: boolean;
+}) {
+  const formatDateForInput = (date: any) => {
+    if (!date) return "";
+    try {
+      const d = new Date(date);
+      if (isNaN(d.getTime())) return "";
+      const pad = (n: number) => n.toString().padStart(2, "0");
+      return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}T${pad(d.getHours())}:${pad(d.getMinutes())}`;
+    } catch { return ""; }
+  };
+
+  const [form, setForm] = useState({
+    direction: post.direction || "aller",
+    fromLocation: post.fromLocation || "",
+    toLocation: post.toLocation || "",
+    departureTime: formatDateForInput(post.departureTime),
+    meetingPoint: post.meetingPoint || "",
+    notes: post.notes || "",
+    vehicleType: post.vehicleType || "car",
+    seats: post.seats || 4,
+  });
+
+  const handleSubmit = (e: React.FormEvent) => {
+    e.preventDefault();
+    const data: any = {};
+    if (form.direction !== post.direction) data.direction = form.direction;
+    if (form.fromLocation !== post.fromLocation) data.fromLocation = form.fromLocation;
+    if (form.toLocation !== post.toLocation) data.toLocation = form.toLocation;
+    if (form.departureTime !== formatDateForInput(post.departureTime)) {
+      try { data.departureTime = new Date(form.departureTime).toISOString(); } catch {}
+    }
+    if (form.meetingPoint !== post.meetingPoint) data.meetingPoint = form.meetingPoint;
+    if (form.notes !== (post.notes || "")) data.notes = form.notes;
+    if (form.vehicleType !== post.vehicleType) data.vehicleType = form.vehicleType;
+    if (form.seats !== post.seats) data.seats = form.seats;
+    if (Object.keys(data).length === 0) { onClose(); return; }
+    onSave(data);
+  };
+
+  return (
+    <motion.div initial={{ opacity: 0 }} animate={{ opacity: 1 }} exit={{ opacity: 0 }}
+      className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-950/70 backdrop-blur-xl"
+      onClick={onClose}>
+      <motion.div initial={{ scale: 0.95, opacity: 0 }} animate={{ scale: 1, opacity: 1 }} exit={{ scale: 0.95, opacity: 0 }}
+        className="glass-modal w-full max-w-lg max-h-[90vh] overflow-y-auto p-6" onClick={(e) => e.stopPropagation()}>
+        <div className="flex items-center justify-between mb-6">
+          <h2 className="text-xl font-semibold text-foreground">Edit Ride</h2>
+          <button onClick={onClose} className="text-foreground/40 hover:text-foreground transition-colors"><X size={20} /></button>
+        </div>
+        <form onSubmit={handleSubmit} className="flex flex-col gap-4">
+          <div className="flex gap-2">
+            {(["aller", "retour"] as const).map((d) => (
+              <button key={d} type="button" onClick={() => setForm({ ...form, direction: d })}
+                className="flex-1 h-10 rounded-lg text-sm font-medium transition-all"
+                style={{
+                  background: form.direction === d ? "rgba(0,206,201,0.2)" : "hsl(var(--foreground) / 0.06)",
+                  border: `1px solid ${form.direction === d ? "rgba(0,206,201,0.4)" : "hsl(var(--foreground) / 0.08)"}`,
+                  color: form.direction === d ? "#00CEC9" : "hsl(var(--foreground) / 0.6)",
+                }}>{d === "aller" ? "To Campus" : "From Campus"}</button>
+            ))}
+          </div>
+          <input type="text" value={form.fromLocation} onChange={(e) => setForm({ ...form, fromLocation: e.target.value })}
+            className="w-full h-10 rounded-lg px-3 text-sm text-foreground outline-none"
+            style={{ background: "hsl(var(--foreground) / 0.06)", border: "1px solid hsl(var(--foreground) / 0.08)" }}
+            placeholder="From" />
+          <input type="text" value={form.toLocation} onChange={(e) => setForm({ ...form, toLocation: e.target.value })}
+            className="w-full h-10 rounded-lg px-3 text-sm text-foreground outline-none"
+            style={{ background: "hsl(var(--foreground) / 0.06)", border: "1px solid hsl(var(--foreground) / 0.08)" }}
+            placeholder="To" />
+          <input type="datetime-local" value={form.departureTime} onChange={(e) => setForm({ ...form, departureTime: e.target.value })}
+            className="w-full h-10 rounded-lg px-3 text-sm text-foreground outline-none"
+            style={{ background: "hsl(var(--foreground) / 0.06)", border: "1px solid hsl(var(--foreground) / 0.08)", colorScheme: "dark" }} />
+          <input type="text" value={form.meetingPoint} onChange={(e) => setForm({ ...form, meetingPoint: e.target.value })}
+            className="w-full h-10 rounded-lg px-3 text-sm text-foreground outline-none"
+            style={{ background: "hsl(var(--foreground) / 0.06)", border: "1px solid hsl(var(--foreground) / 0.08)" }}
+            placeholder="Meeting Point" />
+          <textarea value={form.notes} onChange={(e) => setForm({ ...form, notes: e.target.value })}
+            className="w-full h-20 rounded-lg px-3 py-2 text-sm text-foreground outline-none resize-none"
+            style={{ background: "hsl(var(--foreground) / 0.06)", border: "1px solid hsl(var(--foreground) / 0.08)" }}
+            placeholder="Notes" />
+          <div className="flex gap-2">
+            {(["car", "moto"] as const).map((v) => (
+              <button key={v} type="button" onClick={() => setForm({ ...form, vehicleType: v, seats: v === "moto" ? 1 : form.seats })}
+                className="flex-1 h-10 rounded-lg text-sm font-medium transition-all flex items-center justify-center gap-1"
+                style={{
+                  background: form.vehicleType === v ? "rgba(0,206,201,0.2)" : "hsl(var(--foreground) / 0.06)",
+                  border: `1px solid ${form.vehicleType === v ? "rgba(0,206,201,0.4)" : "hsl(var(--foreground) / 0.08)"}`,
+                  color: form.vehicleType === v ? "#00CEC9" : "hsl(var(--foreground) / 0.6)",
+                }}>{v === "car" ? <>&#128663; Car</> : <>&#128690; Moto</>}</button>
+            ))}
+          </div>
+          <div className="flex items-center gap-2">
+            <span className="text-sm" style={{ color: "hsl(var(--foreground) / 0.7)" }}>Seats:</span>
+            <button type="button" disabled={form.vehicleType === "moto" || form.seats <= 1}
+              onClick={() => setForm({ ...form, seats: Math.max(1, form.seats - 1) })}
+              className="w-8 h-8 flex items-center justify-center rounded-md" style={{ background: "hsl(var(--foreground) / 0.06)" }}><Minus size={14} /></button>
+            <span className="text-sm font-semibold w-6 text-center" style={{ color: "hsl(var(--foreground))" }}>{form.seats}</span>
+            <button type="button" disabled={form.vehicleType === "moto" || form.seats >= 4}
+              onClick={() => setForm({ ...form, seats: Math.min(4, form.seats + 1) })}
+              className="w-8 h-8 flex items-center justify-center rounded-md" style={{ background: "hsl(var(--foreground) / 0.06)" }}><Plus size={14} /></button>
+          </div>
+          <button type="submit" disabled={isPending}
+            className="w-full h-11 rounded-xl text-sm font-medium transition-all disabled:opacity-40"
+            style={{ background: "#00CEC9", color: "#0A0A0F" }}>
+            {isPending ? "Saving..." : "Save Changes"}
+          </button>
+        </form>
+      </motion.div>
+    </motion.div>
   );
 }
 

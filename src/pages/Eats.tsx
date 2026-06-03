@@ -3,7 +3,7 @@ import { Link } from "react-router";
 import { trpc } from "@/providers/trpc";
 import { useAuth } from "@/hooks/useAuth";
 import { motion, AnimatePresence } from "framer-motion";
-import { UtensilsCrossed, Plus, X, Clock, Users, ChevronRight, CircleCheck as CheckCircle2, CircleAlert as AlertCircle, Receipt, ExternalLink, Utensils, Link2, DollarSign } from "lucide-react";
+import { UtensilsCrossed, Plus, X, Pencil, Clock, Users, ChevronRight, CircleCheck as CheckCircle2, CircleAlert as AlertCircle, Receipt, ExternalLink, Utensils, Link2, DollarSign } from "lucide-react";
 import { format } from "date-fns";
 import { ErrorBoundary } from "@/components/ErrorBoundary";
 
@@ -28,6 +28,7 @@ function EatsComponent() {
   const { user } = useAuth();
   const [showCreate, setShowCreate] = useState(false);
   const [selectedId, setSelectedId] = useState<number | null>(null);
+  const [editingSession, setEditingSession] = useState<any | null>(null);
   const [toast, setToast] = useState<{ message: string; type: "success" | "error" } | null>(null);
 
   const showToast = (message: string, type: "success" | "error") => {
@@ -37,6 +38,16 @@ function EatsComponent() {
 
   const utils = trpc.useUtils();
   const { data: sessions, isLoading } = trpc.eats.getActiveSessions.useQuery();
+
+  const updateSessionMutation = trpc.eats.updateSession.useMutation({
+    onSuccess: () => {
+      utils.eats.getActiveSessions.invalidate();
+      if (selectedId) utils.eats.getSessionDetails.invalidate({ id: selectedId });
+      setEditingSession(null);
+      showToast("Session updated!", "success");
+    },
+    onError: (err) => showToast(err.message, "error"),
+  });
 
   return (
     <div className="min-h-screen px-6 py-8" style={{ maxWidth: 1200, margin: "0 auto" }}>
@@ -92,7 +103,7 @@ function EatsComponent() {
         {/* Main Content */}
         <div className="flex flex-col gap-6">
           {selectedId ? (
-            <SessionDetails id={selectedId} onBack={() => setSelectedId(null)} showToast={showToast} />
+            <SessionDetails id={selectedId} onBack={() => setSelectedId(null)} showToast={showToast} onEdit={(session) => setEditingSession(session)} />
           ) : (
             <>
               <h2 className="text-lg font-semibold" style={{ color: "hsl(var(--foreground))" }}>
@@ -111,7 +122,7 @@ function EatsComponent() {
               ) : sessions && sessions.length > 0 ? (
                 <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
                   {sessions.map((s) => (
-                    <SessionCard key={s.id} session={s} onSelect={() => setSelectedId(s.id)} />
+                    <SessionCard key={s.id} session={s} onSelect={() => setSelectedId(s.id)} onEdit={s.hostId === user?.id ? (session) => setEditingSession(session) : undefined} />
                   ))}
                 </div>
               ) : (
@@ -125,6 +136,18 @@ function EatsComponent() {
       {/* Create Modal */}
       <AnimatePresence>
         {showCreate && <CreateSessionModal onClose={() => setShowCreate(false)} showToast={showToast} />}
+      </AnimatePresence>
+
+      {/* Edit Modal */}
+      <AnimatePresence>
+        {editingSession && (
+          <EditSessionModal
+            session={editingSession}
+            onClose={() => setEditingSession(null)}
+            onSave={(data) => updateSessionMutation.mutate({ id: editingSession.id, ...data })}
+            isPending={updateSessionMutation.isPending}
+          />
+        )}
       </AnimatePresence>
     </div>
   );
@@ -155,7 +178,7 @@ function QuickItemButton({ item, selectedId, showToast }: { item: { name: string
 }
 
 /* ─── Session Card ─── */
-function SessionCard({ session, onSelect }: { session: any; onSelect: () => void }) {
+function SessionCard({ session, onSelect, onEdit }: { session: any; onSelect: () => void; onEdit?: (session: any) => void }) {
   const closesAt = session.closesAt ? new Date(session.closesAt) : null;
   const isExpired = closesAt ? closesAt < new Date() : false;
   const statusColor = session.status === "OPEN" && !isExpired ? "#55EFC4" : session.status === "LOCKED" ? "#FDCB6E" : "#E17055";
@@ -169,10 +192,19 @@ function SessionCard({ session, onSelect }: { session: any; onSelect: () => void
         <h3 className="text-base font-semibold" style={{ color: "hsl(var(--foreground))" }}>
           🍽️ {session.restaurantName}
         </h3>
-        <span className="text-xs px-2 py-1 rounded-md font-medium"
-          style={{ background: `${statusColor}15`, color: statusColor }}>
-          {isExpired ? "EXPIRED" : session.status}
-        </span>
+        <div className="flex items-center gap-2">
+          {onEdit && (
+            <button onClick={(e) => { e.stopPropagation(); onEdit(session); }}
+              className="p-1.5 rounded-lg hover:bg-slate-700/50 transition-colors"
+              title="Edit session">
+              <Pencil className="h-4 w-4 text-slate-400 hover:text-orange-500 transition-colors cursor-pointer" />
+            </button>
+          )}
+          <span className="text-xs px-2 py-1 rounded-md font-medium"
+            style={{ background: `${statusColor}15`, color: statusColor }}>
+            {isExpired ? "EXPIRED" : session.status}
+          </span>
+        </div>
       </div>
 
       <div className="flex items-center gap-2">
@@ -205,7 +237,7 @@ function SessionCard({ session, onSelect }: { session: any; onSelect: () => void
 }
 
 /* ─── Session Details + Bill Splitter ─── */
-function SessionDetails({ id, onBack, showToast }: { id: number; onBack: () => void; showToast: (m: string, t: "success" | "error") => void }) {
+function SessionDetails({ id, onBack, showToast, onEdit }: { id: number; onBack: () => void; showToast: (m: string, t: "success" | "error") => void; onEdit?: (session: any) => void }) {
   const utils = trpc.useUtils();
   const { data: session, isLoading } = trpc.eats.getSessionDetails.useQuery({ id });
   const [form, setForm] = useState({ itemName: "", price: "", notes: "" });
@@ -241,10 +273,19 @@ function SessionDetails({ id, onBack, showToast }: { id: number; onBack: () => v
       <div className="glass-card p-6">
         <div className="flex items-center justify-between mb-3">
           <h2 className="text-xl font-bold" style={{ color: "hsl(var(--foreground))" }}>🍽️ {session.restaurantName}</h2>
-          <span className="text-xs px-2.5 py-1 rounded-md font-medium"
-            style={{ background: session.status === "OPEN" ? "rgba(85,239,196,0.15)" : "rgba(253,203,110,0.15)", color: session.status === "OPEN" ? "#55EFC4" : "#FDCB6E" }}>
-            {session.status}
-          </span>
+          <div className="flex items-center gap-2">
+            {session.hostId === user?.id && (
+              <button onClick={() => onEdit?.(session)}
+                className="p-1.5 rounded-lg hover:bg-slate-700/50 transition-colors"
+                title="Edit session">
+                <Pencil className="h-4 w-4 text-slate-400 hover:text-orange-500 transition-colors cursor-pointer" />
+              </button>
+            )}
+            <span className="text-xs px-2.5 py-1 rounded-md font-medium"
+              style={{ background: session.status === "OPEN" ? "rgba(85,239,196,0.15)" : "rgba(253,203,110,0.15)", color: session.status === "OPEN" ? "#55EFC4" : "#FDCB6E" }}>
+              {session.status}
+            </span>
+          </div>
         </div>
         <div className="flex items-center gap-3 text-sm" style={{ color: "hsl(var(--foreground) / 0.5)" }}>
           <span>Host: <strong style={{ color: "hsl(var(--foreground) / 0.8)" }}>{session.host?.login || "Unknown"}</strong></span>
@@ -359,6 +400,94 @@ function EmptyState({ onCreate }: { onCreate: () => void }) {
         <Plus size={18} /> Start Group Order
       </button>
     </div>
+  );
+}
+
+/* ─── Edit Session Modal ─── */
+function EditSessionModal({ session, onClose, onSave, isPending }: {
+  session: any;
+  onClose: () => void;
+  onSave: (data: any) => void;
+  isPending: boolean;
+}) {
+  const formatDateForInput = (date: any) => {
+    if (!date) return "";
+    try {
+      const d = new Date(date);
+      if (isNaN(d.getTime())) return "";
+      const pad = (n: number) => n.toString().padStart(2, "0");
+      return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}T${pad(d.getHours())}:${pad(d.getMinutes())}`;
+    } catch { return ""; }
+  };
+
+  const [form, setForm] = useState({
+    restaurantName: session.restaurantName || "",
+    menuUrl: session.menuUrl || "",
+    deliveryFee: session.deliveryFee?.toString() || "0",
+    closesAt: formatDateForInput(session.closesAt),
+  });
+  const [formError, setFormError] = useState<string | null>(null);
+
+  const handleSubmit = (e: React.FormEvent) => {
+    e.preventDefault();
+    setFormError(null);
+    const data: any = {};
+    if (form.restaurantName !== session.restaurantName) data.restaurantName = form.restaurantName;
+    if (form.menuUrl !== (session.menuUrl || "")) data.menuUrl = form.menuUrl || undefined;
+    const fee = parseInt(form.deliveryFee) || 0;
+    if (fee !== session.deliveryFee) data.deliveryFee = fee;
+    if (form.closesAt !== formatDateForInput(session.closesAt)) {
+      const closesAtDate = new Date(form.closesAt);
+      if (isNaN(closesAtDate.getTime()) || closesAtDate <= new Date()) {
+        setFormError("Closing time must be in the future.");
+        return;
+      }
+      data.closesAt = closesAtDate.toISOString();
+    }
+    if (Object.keys(data).length === 0) { onClose(); return; }
+    onSave(data);
+  };
+
+  return (
+    <motion.div initial={{ opacity: 0 }} animate={{ opacity: 1 }} exit={{ opacity: 0 }}
+      className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-950/70 backdrop-blur-xl"
+      onClick={onClose}>
+      <motion.div initial={{ scale: 0.95, opacity: 0 }} animate={{ scale: 1, opacity: 1 }} exit={{ scale: 0.95, opacity: 0 }}
+        className="glass-modal w-full max-w-md p-6" onClick={(e) => e.stopPropagation()}>
+        <div className="flex items-center justify-between mb-6">
+          <h2 className="text-xl font-bold text-foreground">Edit Session</h2>
+          <button onClick={onClose} className="text-foreground/40 hover:text-foreground transition-colors"><X size={20} /></button>
+        </div>
+        <form onSubmit={handleSubmit} className="flex flex-col gap-4">
+          <input type="text" value={form.restaurantName} onChange={(e) => setForm({ ...form, restaurantName: e.target.value })}
+            className="w-full h-10 rounded-lg px-3 text-sm text-foreground outline-none"
+            style={{ background: "hsl(var(--foreground) / 0.06)", border: "1px solid hsl(var(--foreground) / 0.08)" }}
+            placeholder="Restaurant Name" />
+          <input type="url" value={form.menuUrl} onChange={(e) => setForm({ ...form, menuUrl: e.target.value })}
+            className="w-full h-10 rounded-lg px-3 text-sm text-foreground outline-none"
+            style={{ background: "hsl(var(--foreground) / 0.06)", border: "1px solid hsl(var(--foreground) / 0.08)" }}
+            placeholder="Menu URL (optional)" />
+          <input type="number" min="0" value={form.deliveryFee} onChange={(e) => setForm({ ...form, deliveryFee: e.target.value })}
+            className="w-full h-10 rounded-lg px-3 text-sm text-foreground outline-none"
+            style={{ background: "hsl(var(--foreground) / 0.06)", border: "1px solid hsl(var(--foreground) / 0.08)" }}
+            placeholder="Delivery Fee (DH)" />
+          <input type="datetime-local" value={form.closesAt} onChange={(e) => setForm({ ...form, closesAt: e.target.value })}
+            className="w-full h-10 rounded-lg px-3 text-sm text-foreground outline-none"
+            style={{ background: "hsl(var(--foreground) / 0.06)", border: "1px solid hsl(var(--foreground) / 0.08)", colorScheme: "dark" }} />
+          {formError && (
+            <div className="flex items-center gap-2 px-3 py-2 rounded-lg text-sm"
+              style={{ background: "rgba(225,112,85,0.12)", border: "1px solid rgba(225,112,85,0.3)", color: "#E17055" }}>
+              <AlertCircle size={14} /><span>{formError}</span>
+            </div>
+          )}
+          <button type="submit" disabled={isPending}
+            className="w-full h-11 rounded-xl text-sm font-medium transition-all disabled:opacity-40"
+            style={{ background: ACCENT, color: "#fff" }}>
+            {isPending ? "Saving..." : "Save Changes"}
+          </button>
+        </form>
+      </motion.div>
+    </motion.div>
   );
 }
 

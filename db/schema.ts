@@ -10,6 +10,7 @@ import {
   int,
   uniqueIndex,
   decimal,
+  boolean,
 } from "drizzle-orm/mysql-core";
 
 // ─── Users (Auth) ────────────────────────────────────────────────────
@@ -248,3 +249,51 @@ export const eatsOrderItems = mysqlTable("eats_order_items", {
 
 export type EatsOrderItem = typeof eatsOrderItems.$inferSelect;
 export type InsertEatsOrderItem = typeof eatsOrderItems.$inferInsert;
+
+// ─── Module 2b: Nexus Habitat (Listings, Bookings & Profiles) ──────
+
+export const habitatListings = mysqlTable("habitat_listings", {
+  id: bigint("id", { mode: "number", unsigned: true }).autoincrement().primaryKey(),
+  hostId: bigint("hostId", { mode: "number", unsigned: true }).notNull(),
+  title: varchar("title", { length: 255 }).notNull(),
+  description: text("description").notNull(),
+  price: decimal("price", { precision: 10, scale: 2 }).notNull(),
+  location: varchar("location", { length: 255 }).notNull(),
+  amenities: text("amenities"),
+  rules: text("rules"),
+  totalSpots: int("totalSpots").notNull().default(1),
+  availableSpots: int("availableSpots").notNull().default(1),
+  filledAt: timestamp("filledAt"),
+  status: mysqlEnum("status", ["AVAILABLE", "FILLED"]).default("AVAILABLE").notNull(),
+  createdAt: timestamp("createdAt").defaultNow().notNull(),
+});
+
+export type HabitatListing = typeof habitatListings.$inferSelect;
+
+export const habitatBookings = mysqlTable(
+  "habitat_bookings",
+  {
+    id: bigint("id", { mode: "number", unsigned: true }).autoincrement().primaryKey(),
+    listingId: bigint("listingId", { mode: "number", unsigned: true }).notNull(),
+    userId: bigint("userId", { mode: "number", unsigned: true }).notNull(),
+    createdAt: timestamp("createdAt").defaultNow().notNull(),
+  },
+  (table) => [
+    uniqueIndex("habitat_booking_unique").on(table.listingId, table.userId),
+  ]
+);
+
+export type HabitatBooking = typeof habitatBookings.$inferSelect;
+
+export const habitatProfiles = mysqlTable("habitat_profiles", {
+  id: bigint("id", { mode: "number", unsigned: true }).autoincrement().primaryKey(),
+  userId: bigint("userId", { mode: "number", unsigned: true }).notNull().unique(),
+  bio: text("bio"),
+  maxBudget: decimal("maxBudget", { precision: 10, scale: 2 }).notNull(),
+  isSmoker: boolean("isSmoker").default(false).notNull(),
+  sleepSchedule: mysqlEnum("sleepSchedule", ["EARLY_BIRD", "NIGHT_OWL", "FLEXIBLE"]).default("FLEXIBLE").notNull(),
+  noiseLevel: mysqlEnum("noiseLevel", ["QUIET", "MODERATE", "LOUD"]).default("MODERATE").notNull(),
+  createdAt: timestamp("createdAt").defaultNow().notNull(),
+});
+
+export type HabitatProfile = typeof habitatProfiles.$inferSelect;

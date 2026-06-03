@@ -1,15 +1,26 @@
 import { useState } from "react";
 import { trpc } from "@/providers/trpc";
 import { motion, AnimatePresence } from "framer-motion";
-import { MessageCircle, Send } from "lucide-react";
+import { MessageCircle, Send, Pencil, X } from "lucide-react";
 import { formatDistanceToNow } from "date-fns";
 import { useAuth } from "@/hooks/useAuth";
 
 export function PostCard({ post, onError }: { post: any; onError?: (msg: string) => void }) {
   const [isExpanded, setIsExpanded] = useState(false);
   const [commentText, setCommentText] = useState("");
+  const [showEdit, setShowEdit] = useState(false);
   const { user } = useAuth();
   const utils = trpc.useUtils();
+
+  const isOwner = user && post.userId === user.id;
+
+  const updateMutation = trpc.forum.update.useMutation({
+    onSuccess: () => {
+      utils.forum.invalidate();
+      setShowEdit(false);
+    },
+    onError: (err) => { if (onError) onError(err.message); },
+  });
 
   const commentMutation = trpc.forum.comment.useMutation({
     onSuccess: () => {
@@ -53,8 +64,15 @@ export function PostCard({ post, onError }: { post: any; onError?: (msg: string)
             @{post.user?.email?.split("@")[0] || "user"} · {formatDistanceToNow(new Date(post.createdAt), { addSuffix: true })}
           </div>
         </div>
+        {isOwner && (
+          <button onClick={() => setShowEdit(true)}
+            className="p-1.5 rounded-lg hover:bg-slate-700/50 transition-colors"
+            title="Edit post">
+            <Pencil className="h-4 w-4 text-slate-400 hover:text-orange-500 transition-colors cursor-pointer" />
+          </button>
+        )}
         <span
-          className={`ml-auto px-3 py-1 rounded-full text-xs font-semibold tracking-wide border ${
+          className={`px-3 py-1 rounded-full text-xs font-semibold tracking-wide border ${
             post.type === "poll"
               ? "bg-teal-500/10 text-teal-400 border-teal-500/20"
               : post.type === "Post"
@@ -209,6 +227,77 @@ export function PostCard({ post, onError }: { post: any; onError?: (msg: string)
           </motion.div>
         )}
       </AnimatePresence>
+
+      {/* Edit Modal */}
+      <AnimatePresence>
+        {showEdit && (
+          <EditForumModal
+            post={post}
+            onClose={() => setShowEdit(false)}
+            onSave={(data) => updateMutation.mutate({ id: post.id, ...data })}
+            isPending={updateMutation.isPending}
+          />
+        )}
+      </AnimatePresence>
+    </motion.div>
+  );
+}
+
+function EditForumModal({ post, onClose, onSave, isPending }: {
+  post: any;
+  onClose: () => void;
+  onSave: (data: { title?: string; content?: string; imageUrl?: string }) => void;
+  isPending: boolean;
+}) {
+  const [title, setTitle] = useState(post.title || "");
+  const [content, setContent] = useState(post.content || "");
+  const [imageUrl, setImageUrl] = useState(post.imageUrl || "");
+
+  const handleSubmit = (e: React.FormEvent) => {
+    e.preventDefault();
+    const data: { title?: string; content?: string; imageUrl?: string } = {};
+    if (title !== post.title) data.title = title;
+    if (content !== post.content) data.content = content;
+    if (imageUrl !== (post.imageUrl || "")) data.imageUrl = imageUrl || undefined;
+    if (Object.keys(data).length === 0) { onClose(); return; }
+    onSave(data);
+  };
+
+  const inputClass = "w-full box-border h-10 rounded-lg px-3 text-sm text-foreground outline-none";
+  const inputStyle = { background: "hsl(var(--foreground) / 0.06)", border: "1px solid hsl(var(--foreground) / 0.08)" };
+
+  return (
+    <motion.div initial={{ opacity: 0 }} animate={{ opacity: 1 }} exit={{ opacity: 0 }}
+      className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-950/70 backdrop-blur-xl"
+      onClick={onClose}>
+      <motion.div initial={{ scale: 0.95, opacity: 0 }} animate={{ scale: 1, opacity: 1 }} exit={{ scale: 0.95, opacity: 0 }}
+        className="glass-modal w-full max-w-lg max-h-[90vh] overflow-y-auto p-6" onClick={(e) => e.stopPropagation()}>
+        <div className="flex items-center justify-between mb-6">
+          <h2 className="text-xl font-semibold text-foreground">Edit Post</h2>
+          <button onClick={onClose} className="text-foreground/40 hover:text-foreground transition-colors"><X size={20} /></button>
+        </div>
+        <form onSubmit={handleSubmit} className="flex flex-col gap-4">
+          <div>
+            <label className="text-sm font-medium mb-2 block" style={{ color: "hsl(var(--foreground) / 0.7)" }}>Title</label>
+            <input type="text" value={title} onChange={(e) => setTitle(e.target.value)} className={inputClass} style={inputStyle} />
+          </div>
+          <div>
+            <label className="text-sm font-medium mb-2 block" style={{ color: "hsl(var(--foreground) / 0.7)" }}>Content</label>
+            <textarea value={content} onChange={(e) => setContent(e.target.value)}
+              className={`${inputClass} h-24 py-2 resize-none`} style={inputStyle} />
+          </div>
+          <div>
+            <label className="text-sm font-medium mb-2 block" style={{ color: "hsl(var(--foreground) / 0.7)" }}>Image URL (optional)</label>
+            <input type="text" value={imageUrl} onChange={(e) => setImageUrl(e.target.value)}
+              className={inputClass} style={inputStyle} placeholder="https://..." />
+          </div>
+          <button type="submit" disabled={isPending}
+            className="w-full h-11 rounded-xl text-sm font-medium transition-all disabled:opacity-40"
+            style={{ background: "#A29BFE", color: "#0A0A0F" }}>
+            {isPending ? "Saving..." : "Save Changes"}
+          </button>
+        </form>
+      </motion.div>
     </motion.div>
   );
 }

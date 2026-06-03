@@ -264,4 +264,42 @@ export const transitRouter = createRouter({
 
       return { success: true, message: "Ride cancelled" };
     }),
+
+  // ─── Update a transit ride ───────────────────────────────────────
+  update: authedQuery
+    .input(
+      z.object({
+        id: z.number(),
+        direction: z.enum(["aller", "retour"]).optional(),
+        fromLocation: z.string().min(1).optional(),
+        toLocation: z.string().min(1).optional(),
+        departureTime: z.string().min(1).optional(),
+        meetingPoint: z.string().min(1).optional(),
+        notes: z.string().optional(),
+        vehicleType: z.enum(["car", "moto"]).optional(),
+        seats: z.number().min(1).max(4).optional(),
+      })
+    )
+    .mutation(async ({ ctx, input }) => {
+      const db = getDb();
+
+      const [post] = await db.select().from(transitPosts).where(eq(transitPosts.id, input.id));
+      if (!post) throw new TRPCError({ code: "NOT_FOUND", message: "Ride not found" });
+      if (post.userId !== ctx.user.id)
+        throw new TRPCError({ code: "UNAUTHORIZED", message: "Only the driver can edit this ride" });
+
+      const updateData: Record<string, any> = {};
+      if (input.direction !== undefined) updateData.direction = input.direction;
+      if (input.fromLocation !== undefined) updateData.fromLocation = input.fromLocation;
+      if (input.toLocation !== undefined) updateData.toLocation = input.toLocation;
+      if (input.departureTime !== undefined) updateData.departureTime = new Date(input.departureTime);
+      if (input.meetingPoint !== undefined) updateData.meetingPoint = input.meetingPoint;
+      if (input.notes !== undefined) updateData.notes = input.notes;
+      if (input.vehicleType !== undefined) updateData.vehicleType = input.vehicleType;
+      if (input.seats !== undefined) updateData.seats = input.seats;
+
+      await db.update(transitPosts).set(updateData).where(eq(transitPosts.id, input.id));
+
+      return { success: true, message: "Ride updated" };
+    }),
 });

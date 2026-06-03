@@ -255,4 +255,52 @@ export const eatsRouter = createRouter({
         });
       }
     }),
+
+  // ─── Update a group order session (host only) ─────────────────────
+  updateSession: authedQuery
+    .input(
+      z.object({
+        id: z.number(),
+        restaurantName: z.string().min(1).optional(),
+        menuUrl: z.string().optional(),
+        deliveryFee: z.number().int().min(0).optional(),
+        closesAt: z.string().min(1).optional(),
+      })
+    )
+    .mutation(async ({ ctx, input }) => {
+      try {
+        const db = getDb();
+
+        const [session] = await db
+          .select()
+          .from(eatsOrderSessions)
+          .where(eq(eatsOrderSessions.id, input.id));
+
+        if (!session) {
+          throw new TRPCError({ code: "NOT_FOUND", message: "Order session not found" });
+        }
+        if (session.hostId !== ctx.user.id) {
+          throw new TRPCError({ code: "UNAUTHORIZED", message: "Only the host can edit this session" });
+        }
+
+        const updateData: Record<string, any> = {};
+        if (input.restaurantName !== undefined) updateData.restaurantName = input.restaurantName;
+        if (input.menuUrl !== undefined) updateData.menuUrl = input.menuUrl || null;
+        if (input.deliveryFee !== undefined) updateData.deliveryFee = input.deliveryFee;
+        if (input.closesAt !== undefined) {
+          const closesAtDate = new Date(input.closesAt);
+          if (closesAtDate <= new Date()) {
+            throw new TRPCError({ code: "BAD_REQUEST", message: "Closing time must be in the future" });
+          }
+          updateData.closesAt = closesAtDate;
+        }
+
+        await db.update(eatsOrderSessions).set(updateData).where(eq(eatsOrderSessions.id, input.id));
+
+        return { success: true, message: "Session updated" };
+      } catch (error) {
+        if (error instanceof TRPCError) throw error;
+        throw new TRPCError({ code: "INTERNAL_SERVER_ERROR", message: "Failed to update session", cause: error });
+      }
+    }),
 });

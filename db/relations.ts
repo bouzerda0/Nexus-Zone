@@ -5,6 +5,8 @@ import {
   transitBookings,
   habitatPosts,
   habitatRequests,
+  habitatListings,
+  habitatBookings,
   forumPosts,
   forumComments,
   forumPolls,
@@ -48,6 +50,16 @@ export const habitatPostsRelations = relations(habitatPosts, ({ one, many }) => 
 export const habitatRequestsRelations = relations(habitatRequests, ({ one }) => ({
   post: one(habitatPosts, { fields: [habitatRequests.postId], references: [habitatPosts.id] }),
   user: one(users, { fields: [habitatRequests.userId], references: [users.id] }),
+}));
+
+export const habitatListingsRelations = relations(habitatListings, ({ one, many }) => ({
+  host: one(users, { fields: [habitatListings.hostId], references: [users.id] }),
+  bookings: many(habitatBookings),
+}));
+
+export const habitatBookingsRelations = relations(habitatBookings, ({ one }) => ({
+  listing: one(habitatListings, { fields: [habitatBookings.listingId], references: [habitatListings.id] }),
+  user: one(users, { fields: [habitatBookings.userId], references: [users.id] }),
 }));
 
 // ─── Forum ───────────────────────────────────────────────────────────
