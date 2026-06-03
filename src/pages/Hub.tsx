@@ -2,10 +2,10 @@ import { useState, useMemo } from "react";
 import { MatchCard } from "@/components/MatchCard";
 import { PostCard } from "@/components/Forum/PostCard";
 import { trpc } from "@/providers/trpc";
-import { useNavigate } from "react-router";
+import { useNavigate, Link } from "react-router";
 import { useAuth } from "@/hooks/useAuth";
 import { motion } from "framer-motion";
-import { Car, Home, Utensils, MessageSquare, Activity, GraduationCap, Trophy, BarChart, Loader2 } from "lucide-react";
+import { Car, Home, Utensils, MessageSquare, Activity, GraduationCap, Trophy, BarChart, Loader2, Calendar, CalendarDays, ChevronRight } from "lucide-react";
 
 
 
@@ -66,6 +66,7 @@ export default function Hub() {
 
   const { data: upcomingMatches, isLoading: matchesLoading } = trpc.spirit.matchUpcoming.useQuery();
   const { data: forumPosts, isLoading: postsLoading } = trpc.forum.list.useQuery();
+  const { data: eventActivities, isLoading: eventsLoading } = trpc.hub.activityFeed.useQuery();
 
   const combinedFeed = useMemo(() => {
     const feed: any[] = [];
@@ -90,7 +91,7 @@ export default function Hub() {
     
     if (forumPosts) {
       const livePosts = forumPosts
-        .filter(p => p.type === "poll" || p.type === "discussion")
+        .filter(p => (p.type === "poll" || p.type === "discussion") && p.postType !== "EVENT")
         .map(p => ({
           ...p,
           feedType: "FORUM" as const,
@@ -98,9 +99,18 @@ export default function Hub() {
         }));
       feed.push(...livePosts);
     }
+
+    if (eventActivities) {
+      const liveEvents = eventActivities.map(e => ({
+        ...e,
+        feedType: "EVENT" as const,
+        sortDate: new Date(e.createdAt),
+      }));
+      feed.push(...liveEvents);
+    }
     
     return feed.sort((a, b) => b.sortDate.getTime() - a.sortDate.getTime());
-  }, [upcomingMatches, forumPosts]);
+  }, [upcomingMatches, forumPosts, eventActivities]);
 
   return (
     <div className="min-h-screen flex flex-col items-center justify-center px-6 py-12">
@@ -217,6 +227,10 @@ export default function Hub() {
                 if (item.feedType === "FORUM") {
                   return <PostCard key={item.id} post={item} />;
                 }
+
+                if (item.feedType === "EVENT") {
+                  return <HubEventActivityItem key={item.id} event={item} />;
+                }
                 
                 return null;
               })
@@ -225,5 +239,40 @@ export default function Hub() {
         </motion.div>
       </div>
     </div>
+  );
+}
+
+function HubEventActivityItem({ event }: { event: any }) {
+  const eventDateStr = event.eventDate 
+    ? new Date(event.eventDate).toLocaleDateString(undefined, { 
+        weekday: 'long', 
+        month: 'short', 
+        day: 'numeric',
+        hour: '2-digit',
+        minute: '2-digit'
+      })
+    : "TBD";
+
+  return (
+    <Link to="/forum" className="block mb-3 select-none">
+      <div className="bg-slate-900/40 backdrop-blur-md border border-slate-800 rounded-2xl p-4 flex items-center gap-4 relative overflow-hidden transition-all hover:bg-slate-800/60 hover:border-indigo-500/50 group cursor-pointer border-l-4 border-l-indigo-500">
+        <div className="bg-indigo-500/10 border border-indigo-500/20 text-indigo-400 p-3 rounded-xl shadow-[0_0_15px_rgba(99,102,241,0.1)]">
+          <CalendarDays size={20} />
+        </div>
+        <div className="flex-1 flex flex-col min-w-0">
+          <span className="text-xs text-indigo-400 font-bold uppercase tracking-wider mb-1">
+            New Event Shared
+          </span>
+          <h4 className="text-white font-bold text-base line-clamp-1">
+            {event.title}
+          </h4>
+          <span className="text-slate-400 text-sm flex items-center gap-1.5 mt-1">
+            <CalendarDays size={14} className="text-indigo-400/80" />
+            {eventDateStr}
+          </span>
+        </div>
+        <ChevronRight size={18} className="text-slate-500 group-hover:text-white group-hover:translate-x-1 transition-all shrink-0" />
+      </div>
+    </Link>
   );
 }

@@ -19,6 +19,7 @@ export const forumRouter = createRouter({
         .object({
           type: z.enum(["Post", "poll", "discussion"]).optional(),
           sort: z.enum(["newest", "popular"]).default("newest"),
+          postType: z.enum(["DEFAULT", "EVENT"]).optional(),
         })
         .optional()
     )
@@ -28,6 +29,9 @@ export const forumRouter = createRouter({
 
       if (input?.type) {
         conditions.push(eq(forumPosts.type, input.type));
+      }
+      if (input?.postType) {
+        conditions.push(eq(forumPosts.postType, input.postType));
       }
 
       const where = conditions.length > 0 ? and(...conditions) : undefined;
@@ -188,6 +192,10 @@ export const forumRouter = createRouter({
         content: z.string().min(1),
         type: z.enum(["Post", "poll", "discussion"]),
         imageUrl: z.string().optional(),
+        postType: z.enum(["DEFAULT", "EVENT"]).default("DEFAULT").optional(),
+        eventDate: z.string().optional(),
+        eventLocation: z.string().optional(),
+        originalLink: z.string().optional(),
         poll: z
           .object({
             question: z.string().min(1),
@@ -206,6 +214,10 @@ export const forumRouter = createRouter({
           content: input.content,
           type: input.type,
           imageUrl: input.imageUrl || null,
+          postType: input.postType || "DEFAULT",
+          eventDate: input.eventDate ? new Date(input.eventDate) : null,
+          eventLocation: input.eventLocation || null,
+          originalLink: input.originalLink || null,
         });
 
         const postId = Number(result[0]?.insertId ?? 0);

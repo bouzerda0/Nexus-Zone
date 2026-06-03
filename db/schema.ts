@@ -124,6 +124,10 @@ export const forumPosts = mysqlTable("forum_posts", {
   content: text("content").notNull(),
   type: mysqlEnum("type", ["Post", "poll", "discussion"]).notNull(),
   imageUrl: longtext("imageUrl"),
+  postType: mysqlEnum("postType", ["DEFAULT", "EVENT"]).default("DEFAULT").notNull(),
+  eventDate: timestamp("eventDate"),
+  eventLocation: varchar("eventLocation", { length: 255 }),
+  originalLink: varchar("originalLink", { length: 512 }),
   createdAt: timestamp("createdAt").defaultNow().notNull(),
   updatedAt: timestamp("updatedAt").defaultNow().notNull(),
 });

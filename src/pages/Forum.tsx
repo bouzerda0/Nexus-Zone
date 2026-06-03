@@ -13,13 +13,17 @@ import {
   MessageCircle,
   Send,
   UploadCloud,
+  Calendar,
+  MapPin,
+  Link2,
 } from "lucide-react";
 import { formatDistanceToNow } from "date-fns";
 import { useTheme } from "@/components/ThemeProvider";
 import { PostCard } from "@/components/Forum/PostCard";
+import { EventCard } from "@/components/Forum/EventCard";
 
-type FilterType = "all" | "Post" | "poll" | "discussion";
-type CreateType = "Post" | "poll" | "discussion";
+type FilterType = "all" | "Post" | "poll" | "discussion" | "EVENT";
+type CreateType = "Post" | "poll" | "discussion" | "EVENT";
 
 export default function Forum() {
   const { theme } = useTheme();
@@ -27,7 +31,13 @@ export default function Forum() {
   const [showCreate, setShowCreate] = useState(false);
   const [toast, setToast] = useState<{ message: string; type: "success" | "error" } | null>(null);
   const utils = trpc.useUtils();
-  const queryInput = filter !== "all" ? { type: filter as "Post" | "poll" | "discussion" } : undefined;
+  
+  const queryInput = filter !== "all"
+    ? (filter === "EVENT"
+       ? { postType: "EVENT" as const }
+       : { type: filter as "Post" | "poll" | "discussion", postType: "DEFAULT" as const })
+    : undefined;
+
   const { data: posts, isLoading } = trpc.forum.list.useQuery(queryInput);
 
   return (
@@ -63,9 +73,9 @@ export default function Forum() {
       </div>
 
       <div className="flex flex-wrap gap-2 mb-6">
-        {(["all", "Post", "poll", "discussion"] as FilterType[]).map((f) => (
+        {(["all", "Post", "poll", "discussion", "EVENT"] as FilterType[]).map((f) => (
           <button key={f} onClick={() => setFilter(f)} className={`filter-pill ${filter === f ? "active-forum" : ""}`}>
-            {f === "all" ? "All" : f === "Post" ? "Post" : f === "poll" ? "Polls" : "Discussions"}
+            {f === "all" ? "All" : f === "Post" ? "Post" : f === "poll" ? "Polls" : f === "discussion" ? "Discussions" : "Events"}
           </button>
         ))}
       </div>
@@ -77,14 +87,18 @@ export default function Forum() {
       ) : posts && posts.length > 0 ? (
         <div className="flex flex-col gap-4">
           {posts.map((post) => (
-            <PostCard 
-              key={post.id} 
-              post={post} 
-              onError={(msg) => {
-                setToast({ message: msg, type: "error" });
-                setTimeout(() => setToast(null), 3000);
-              }} 
-            />
+            post.postType === "EVENT" ? (
+              <EventCard key={post.id} event={post} />
+            ) : (
+              <PostCard 
+                key={post.id} 
+                post={post} 
+                onError={(msg) => {
+                  setToast({ message: msg, type: "error" });
+                  setTimeout(() => setToast(null), 3000);
+                }} 
+              />
+            )
           ))}
         </div>
       ) : (
@@ -126,6 +140,9 @@ function CreateForumModal({ onClose, setToast }: { onClose: () => void; setToast
   const [previewUrl, setPreviewUrl] = useState<string | null>(null);
   const [pollQuestion, setPollQuestion] = useState("");
   const [pollOptions, setPollOptions] = useState(["", ""]);
+  const [eventDate, setEventDate] = useState("");
+  const [eventLocation, setEventLocation] = useState("");
+  const [originalLink, setOriginalLink] = useState("");
 
   const createMutation = trpc.forum.create.useMutation({
     onSuccess: () => {
@@ -145,9 +162,13 @@ function CreateForumModal({ onClose, setToast }: { onClose: () => void; setToast
       setToast({ message: "Poll needs a question and at least 2 options", type: "error" });
       return;
     }
+    if (type === "EVENT" && (!eventDate || !eventLocation)) {
+      setToast({ message: "Events need a date and a location", type: "error" });
+      return;
+    }
 
     let finalImageUrl = imageUrl || undefined;
-    if (type === "Post" && imageFile) {
+    if ((type === "Post" || type === "EVENT") && imageFile) {
       const getBase64 = (file: File) => new Promise<string>((resolve) => {
         const reader = new FileReader();
         reader.onloadend = () => resolve(reader.result as string);
@@ -156,7 +177,17 @@ function CreateForumModal({ onClose, setToast }: { onClose: () => void; setToast
       finalImageUrl = await getBase64(imageFile);
     }
 
-    createMutation.mutate({ title, content, type, imageUrl: finalImageUrl, poll });
+    createMutation.mutate({
+      title,
+      content,
+      type: type === "EVENT" ? "discussion" : type,
+      postType: type === "EVENT" ? "EVENT" : "DEFAULT",
+      imageUrl: finalImageUrl,
+      poll,
+      eventDate: type === "EVENT" && eventDate ? new Date(eventDate).toISOString() : undefined,
+      eventLocation: type === "EVENT" && eventLocation ? eventLocation : undefined,
+      originalLink: type === "EVENT" && originalLink ? originalLink : undefined,
+    });
   };
 
   const inputClass = "w-full box-border h-10 rounded-lg px-3 text-sm text-foreground outline-none";
@@ -175,7 +206,7 @@ function CreateForumModal({ onClose, setToast }: { onClose: () => void; setToast
 
         {/* Type selector */}
         <div className="flex flex-wrap sm:flex-nowrap gap-2 mb-6">
-          {(["Post", "poll", "discussion"] as CreateType[]).map((t) => (
+          {(["Post", "poll", "discussion", "EVENT"] as CreateType[]).map((t) => (
             <button key={t} onClick={() => setType(t)}
               className="flex-1 min-w-[100px] flex flex-col items-center gap-1.5 p-3 rounded-xl text-xs font-medium transition-all"
               style={{
@@ -183,8 +214,8 @@ function CreateForumModal({ onClose, setToast }: { onClose: () => void; setToast
                 border: `1px solid ${type === t ? "rgba(162,155,254,0.4)" : "hsl(var(--foreground) / 0.08)"}`,
                 color: type === t ? "#A29BFE" : "hsl(var(--foreground) / 0.5)",
               }}>
-              {t === "Post" ? <Image size={18} /> : t === "poll" ? <BarChart3 size={18} /> : <MessageSquare size={18} />}
-              {t === "Post" ? "Post" : t === "poll" ? "Poll" : "Discussion"}
+              {t === "Post" ? <Image size={18} /> : t === "poll" ? <BarChart3 size={18} /> : t === "discussion" ? <MessageSquare size={18} /> : <Calendar size={18} />}
+              {t === "Post" ? "Post" : t === "poll" ? "Poll" : t === "discussion" ? "Discussion" : "Event"}
             </button>
           ))}
         </div>
@@ -192,15 +223,15 @@ function CreateForumModal({ onClose, setToast }: { onClose: () => void; setToast
         <form onSubmit={handleSubmit} className="flex flex-col gap-4">
           <div>
             <label className="text-sm font-medium mb-2 block" style={{ color: "hsl(var(--foreground) / 0.7)" }}>Title</label>
-            <input type="text" value={title} onChange={(e) => setTitle(e.target.value)} className={inputClass} style={inputStyle} placeholder="Give your post a title" />
+            <input type="text" value={title} onChange={(e) => setTitle(e.target.value)} className={inputClass} style={inputStyle} placeholder={type === "EVENT" ? "Event Title" : "Give your post a title"} />
           </div>
 
           <div>
             <label className="text-sm font-medium mb-2 block" style={{ color: "hsl(var(--foreground) / 0.7)" }}>
-              {type === "Post" ? "Caption" : type === "poll" ? "Description" : "Body"}
+              {type === "Post" ? "Caption" : type === "poll" ? "Description" : type === "EVENT" ? "Event Description" : "Body"}
             </label>
             <textarea value={content} onChange={(e) => setContent(e.target.value)} className={`${inputClass} h-24 py-2 resize-none`} style={inputStyle}
-              placeholder={type === "Post" ? "What's funny about this?" : type === "poll" ? "Tell us more about your poll..." : "What's on your mind?"} />
+              placeholder={type === "Post" ? "What's funny about this?" : type === "poll" ? "Tell us more about your poll..." : type === "EVENT" ? "What is the event about?" : "What's on your mind?"} />
           </div>
 
           {type === "Post" && (
@@ -262,6 +293,93 @@ function CreateForumModal({ onClose, setToast }: { onClose: () => void; setToast
                     className="text-sm py-1 transition-colors hover:text-foreground" style={{ color: "hsl(var(--foreground) / 0.5)" }}>
                     + Add Option
                   </button>
+                </div>
+              </div>
+            </>
+          )}
+
+          {type === "EVENT" && (
+            <>
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+                <div>
+                  <label className="text-sm font-medium mb-2 block" style={{ color: "hsl(var(--foreground) / 0.7)" }}>Event Date</label>
+                  <input type="datetime-local" value={eventDate} onChange={(e) => setEventDate(e.target.value)} className={inputClass} style={inputStyle} />
+                </div>
+                <div>
+                  <label className="text-sm font-medium mb-2 block" style={{ color: "hsl(var(--foreground) / 0.7)" }}>Location</label>
+                  <input type="text" value={eventLocation} onChange={(e) => setEventLocation(e.target.value)} className={inputClass} style={inputStyle} placeholder="e.g. Auditorium" />
+                </div>
+              </div>
+
+              <div>
+                <label className="text-sm font-medium mb-2 block" style={{ color: "hsl(var(--foreground) / 0.7)" }}>Cover Image (URL or Upload)</label>
+                <div className="flex gap-2 mb-2">
+                  <div className="relative flex-1">
+                    <span className="absolute inset-y-0 left-0 pl-3 flex items-center pointer-events-none text-slate-400">
+                      <Image size={16} />
+                    </span>
+                    <input 
+                      type="text" 
+                      value={imageUrl} 
+                      onChange={(e) => {
+                        setImageUrl(e.target.value);
+                        if (previewUrl && !imageFile) setPreviewUrl(e.target.value);
+                      }} 
+                      className={`${inputClass} pl-10`} 
+                      style={inputStyle} 
+                      placeholder="Paste cover image URL..." 
+                    />
+                  </div>
+                </div>
+                {!previewUrl ? (
+                  <label className="border border-dashed border-slate-700 bg-slate-800/10 hover:bg-slate-800/20 rounded-xl p-3 flex flex-col items-center justify-center cursor-pointer transition-colors w-full box-border h-24">
+                    <UploadCloud size={24} className="mb-1 text-slate-400" />
+                    <span className="text-xs text-slate-300 font-medium">Or click to upload cover image file</span>
+                    <input
+                      type="file"
+                      accept="image/*"
+                      className="hidden"
+                      onChange={(e) => {
+                        const file = e.target.files?.[0];
+                        if (file) {
+                          setImageFile(file);
+                          setPreviewUrl(URL.createObjectURL(file));
+                        }
+                      }}
+                    />
+                  </label>
+                ) : (
+                  <div className="relative rounded-xl overflow-hidden bg-slate-800/30 border border-slate-700 h-28 flex items-center justify-center">
+                    <img src={previewUrl} alt="Preview" className="max-h-full max-w-full object-contain" />
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setImageFile(null);
+                        setPreviewUrl(null);
+                        setImageUrl("");
+                      }}
+                      className="absolute top-2 right-2 w-6 h-6 bg-black/50 hover:bg-black/70 rounded-full flex items-center justify-center text-white backdrop-blur-md transition-colors"
+                    >
+                      <X size={12} />
+                    </button>
+                  </div>
+                )}
+              </div>
+
+              <div>
+                <label className="text-sm font-medium mb-2 block" style={{ color: "hsl(var(--foreground) / 0.7)" }}>Original Link</label>
+                <div className="relative">
+                  <span className="absolute inset-y-0 left-0 pl-3 flex items-center pointer-events-none text-slate-400">
+                    <Link2 size={16} />
+                  </span>
+                  <input 
+                    type="text" 
+                    value={originalLink} 
+                    onChange={(e) => setOriginalLink(e.target.value)} 
+                    className={`${inputClass} pl-10`} 
+                    style={inputStyle} 
+                    placeholder="Paste the original Facebook/Meetup event link" 
+                  />
                 </div>
               </div>
             </>

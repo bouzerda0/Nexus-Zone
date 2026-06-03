@@ -5,6 +5,7 @@ import { forumRouter } from "./routers/forum";
 import { spiritRouter } from "./routers/spirit";
 import { zone01Router } from "./routers/zone01";
 import { eatsRouter } from "./routers/eats";
+import { hubRouter } from "./routers/hub";
 import { createRouter, publicQuery } from "./middleware";
 
 export const appRouter = createRouter({
@@ -16,6 +17,7 @@ export const appRouter = createRouter({
   spirit: spiritRouter,
   zone01: zone01Router,
   eats: eatsRouter,
+  hub: hubRouter,
 });
 
 export type AppRouter = typeof appRouter;
