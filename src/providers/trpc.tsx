@@ -7,7 +7,16 @@ import type { ReactNode } from "react";
 
 export const trpc = createTRPCReact<AppRouter>();
 
-const queryClient = new QueryClient();
+const queryClient = new QueryClient({
+  defaultOptions: {
+    queries: {
+      staleTime: 60_000,       // Data stays fresh for 60s — no refetch on remount
+      gcTime: 5 * 60_000,      // Cache persists for 5 min after unmount
+      refetchOnWindowFocus: false, // Prevent refetch spam on tab switch
+      retry: 1,                // Single retry instead of default 3
+    },
+  },
+});
 const trpcClient = trpc.createClient({
   links: [
     httpBatchLink({

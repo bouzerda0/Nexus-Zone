@@ -19,7 +19,8 @@ import {
 } from "lucide-react";
 import { Link, useParams } from "react-router";
 import { useAuth } from "@/hooks/useAuth";
-import SkillRadar from "@/components/SkillRadar";
+import { lazy, Suspense } from "react";
+const SkillRadar = lazy(() => import("@/components/SkillRadar"));
 
 // ── XP level calculation ─────────────────────────────────────────────
 // ── GraphQL Skills Mapping Helper ────────────────────────────────────
@@ -628,7 +629,9 @@ export default function Zone01Profile() {
           transition={{ duration: 0.5, delay: 0.2, ease: [0.22, 1, 0.36, 1] }}
           className="col-span-1 md:col-span-12 lg:col-span-7 flex flex-col relative overflow-hidden p-6 justify-center items-center rounded-3xl bg-white/40 dark:bg-slate-900/40 backdrop-blur-xl border border-white/60 dark:border-slate-700/50 shadow-[0_8px_32px_rgba(0,0,0,0.05)] dark:shadow-xl"
         >
-          <SkillRadar skillsData={mapIntraSkills(profileData.skillsData || [])} />
+          <Suspense fallback={<div className="h-[350px] flex items-center justify-center"><Loader2 className="animate-spin text-purple-500" size={24} /></div>}>
+            <SkillRadar skillsData={mapIntraSkills(profileData.skillsData || [])} />
+          </Suspense>
         </motion.div>
       </div>
 

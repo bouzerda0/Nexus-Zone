@@ -6,7 +6,7 @@ import {
   LayoutDashboard, Users, FileText, Shield, Lock, Eye, EyeOff,
   Activity, Zap, Server, Search, Trash2,
   ChevronLeft, ChevronRight, LogOut, UserX, Crown,
-  MessageSquare, Car, Home, Swords, UtensilsCrossed, Loader2,
+  MessageSquare, Car, Home, Swords, UtensilsCrossed, Loader2, ShieldAlert,
 } from "lucide-react";
 
 // TODO: Move credentials to .env variables for production security
@@ -159,11 +159,19 @@ function AdminLogin({ onLogin }: { onLogin: (u: string, p: string) => boolean })
 
 // ─── Dashboard Tab (Real Stats) ───────────────────────────────────
 function DashboardTab() {
-  const { data: stats, isLoading } = trpc.admin.getStats.useQuery();
+  const { data: stats, isLoading, isError, error } = trpc.admin.getStats.useQuery();
 
   if (isLoading || !stats) {
     return <div className="flex items-center justify-center py-20"><Loader2 className="animate-spin text-purple-500" size={32} /></div>;
   }
+
+  if (isError) return (
+    <div className="flex flex-col items-center justify-center p-12 text-center">
+      <div className="text-red-400 mb-4"><ShieldAlert className="w-12 h-12"/></div>
+      <h2 className="text-xl font-bold text-slate-800 dark:text-white mb-2">Access Denied or Fetch Error</h2>
+      <p className="text-slate-500 dark:text-slate-400 text-sm">{error?.message || "You do not have the required database admin role to view this data."}</p>
+    </div>
+  );
 
   return (
     <div className="grid grid-cols-1 md:grid-cols-12 gap-4">
@@ -181,7 +189,7 @@ function DashboardTab() {
 function UsersTab() {
   const [search, setSearch] = useState("");
   const utils = trpc.useUtils();
-  const { data: allUsers, isLoading } = trpc.admin.getAllUsers.useQuery();
+  const { data: allUsers, isLoading, isError, error } = trpc.admin.getAllUsers.useQuery();
 
   const updateRoleMut = trpc.admin.updateUserRole.useMutation({
     onSuccess: () => { toast.success("Role updated"); utils.admin.getAllUsers.invalidate(); },
@@ -198,6 +206,14 @@ function UsersTab() {
   if (isLoading) {
     return <div className="flex items-center justify-center py-20"><Loader2 className="animate-spin text-purple-500" size={32} /></div>;
   }
+
+  if (isError) return (
+    <div className="flex flex-col items-center justify-center p-12 text-center">
+      <div className="text-red-400 mb-4"><ShieldAlert className="w-12 h-12"/></div>
+      <h2 className="text-xl font-bold text-slate-800 dark:text-white mb-2">Access Denied or Fetch Error</h2>
+      <p className="text-slate-500 dark:text-slate-400 text-sm">{error?.message || "You do not have the required database admin role to view this data."}</p>
+    </div>
+  );
 
   return (
     <GlassCard>
@@ -280,7 +296,7 @@ function UsersTab() {
 function PostsTab() {
   const [search, setSearch] = useState("");
   const utils = trpc.useUtils();
-  const { data: posts, isLoading } = trpc.admin.getAllPosts.useQuery();
+  const { data: posts, isLoading, isError, error } = trpc.admin.getAllPosts.useQuery();
 
   const deletePostMut = trpc.admin.deletePost.useMutation({
     onSuccess: () => { toast.success("Post deleted"); utils.admin.getAllPosts.invalidate(); utils.admin.getStats.invalidate(); },
@@ -292,6 +308,14 @@ function PostsTab() {
   if (isLoading) {
     return <div className="flex items-center justify-center py-20"><Loader2 className="animate-spin text-purple-500" size={32} /></div>;
   }
+
+  if (isError) return (
+    <div className="flex flex-col items-center justify-center p-12 text-center">
+      <div className="text-red-400 mb-4"><ShieldAlert className="w-12 h-12"/></div>
+      <h2 className="text-xl font-bold text-slate-800 dark:text-white mb-2">Access Denied or Fetch Error</h2>
+      <p className="text-slate-500 dark:text-slate-400 text-sm">{error?.message || "You do not have the required database admin role to view this data."}</p>
+    </div>
+  );
 
   return (
     <GlassCard>

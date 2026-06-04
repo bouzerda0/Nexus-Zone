@@ -40,6 +40,7 @@ export default function InteractiveBackground() {
           y: springY1,
           translateX: "-50%",
           translateY: "-50%",
+          willChange: "transform",
         }}
         className="absolute top-0 left-0 w-[45vw] h-[45vw] min-w-[350px] min-h-[350px] rounded-full bg-indigo-400/20 dark:bg-indigo-600/30 blur-[100px] md:blur-[140px]"
       />
@@ -51,6 +52,7 @@ export default function InteractiveBackground() {
           y: springY2,
           translateX: "-25%",
           translateY: "-75%",
+          willChange: "transform",
         }}
         className="absolute top-0 left-0 w-[50vw] h-[50vw] min-w-[400px] min-h-[400px] rounded-full bg-cyan-400/20 dark:bg-cyan-500/20 blur-[110px] md:blur-[150px]"
       />
