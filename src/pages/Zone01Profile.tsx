@@ -37,6 +37,17 @@ function mapIntraSkills(transactions: Array<{ type: string; amount: number }>) {
   }));
 }
 
+const getSkillBadge = (skillName: string) => {
+  const lower = skillName.toLowerCase();
+  if (lower.includes('go')) return { label: 'GO', color: 'text-cyan-400 border-cyan-400/30 bg-cyan-400/10' };
+  if (lower.includes('js') || lower.includes('javascript')) return { label: 'JS', color: 'text-yellow-400 border-yellow-400/30 bg-yellow-400/10' };
+  if (lower.includes('docker')) return { label: 'DOCKER', color: 'text-blue-400 border-blue-400/30 bg-blue-400/10' };
+  if (lower.includes('git')) return { label: 'GIT', color: 'text-orange-400 border-orange-400/30 bg-orange-400/10' };
+  if (lower.includes('html') || lower.includes('front-end')) return { label: skillName.replace('skill_', '').toUpperCase(), color: 'text-pink-400 border-pink-400/30 bg-pink-400/10' };
+  if (lower.includes('back-end') || lower.includes('sql')) return { label: skillName.replace('skill_', '').toUpperCase(), color: 'text-emerald-400 border-emerald-400/30 bg-emerald-400/10' };
+  return { label: skillName.replace('skill_', '').toUpperCase(), color: 'text-slate-300 border-slate-600 bg-slate-800/50' }; // Fallback
+};
+
 function formatXp(xp: number): string {
   if (xp >= 1_000_000) return `${(xp / 1_000_000).toFixed(2)} MB`;
   if (xp >= 1_000) return `${(xp / 1_000).toFixed(1)} kB`;
@@ -156,12 +167,17 @@ export default function Zone01Profile() {
   const realLevelFull = (profileData as any)?.level ?? 0;
   const displayLevel = Math.floor(realLevelFull);
   const displayProgress = Math.round((realLevelFull % 1) * 100) || 0;
-  const skillsArray = profileData?.skills
-    ? profileData.skills
-        .split(",")
-        .map((s: string) => s.trim())
-        .filter(Boolean)
+  const rawSkills = profileData?.skillsData
+    ? Array.from(
+        new Map(
+          [...profileData.skillsData]
+            .sort((a: any, b: any) => new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime())
+            .map((item: any) => [item.type || item.name || item, item])
+        ).values()
+      )
     : [];
+  const visibleSkills = rawSkills.slice(0, 4);
+  const extraSkillsCount = rawSkills.length > 4 ? rawSkills.length - 4 : 0;
 
   if (isLoading) {
     return (
@@ -314,13 +330,16 @@ export default function Zone01Profile() {
             </motion.div>
 
             {/* Name & Login */}
-            <div>
+            <div className="flex flex-col items-center">
               <h2 className="text-2xl font-bold text-foreground mb-1">
                 {profileData.firstName} {profileData.lastName}
               </h2>
-              <p className="text-sm font-mono" style={{ color: "#00B4D8" }}>
+              <p className="text-sm font-mono mb-1" style={{ color: "#00B4D8" }}>
                 @{profileData.login}
               </p>
+              <span className="inline-block text-[10px] font-black tracking-widest px-2 py-0.5 rounded bg-teal-500/10 text-teal-400 border border-teal-500/20">
+                C{profileData.cohort || 5}
+              </span>
             </div>
 
             {/* Quick stats badges */}
@@ -425,24 +444,29 @@ export default function Zone01Profile() {
             </div>
 
             {/* Tech Stack / Skills */}
-            {skillsArray.length > 0 && (
-              <div className="flex flex-wrap items-center justify-center gap-2 mt-2 max-w-full px-4">
-                {skillsArray.slice(0, 5).map((skill) => (
-                  <span
-                    key={skill}
-                    className="px-3 py-1 text-xs font-medium bg-slate-800/50 text-slate-300 border border-slate-700/50 rounded-lg"
-                  >
-                    {skill}
-                  </span>
-                ))}
-                {skillsArray.length > 5 && (
-                  <button
-                    onClick={() => setShowAllSkills(true)}
-                    className="px-3 py-1 text-xs font-bold bg-slate-800/80 hover:bg-slate-700/80 text-teal-400 border border-slate-700/50 rounded-lg transition-colors cursor-pointer"
-                  >
-                    ...
-                  </button>
-                )}
+            {rawSkills.length > 0 && (
+              <div className="mt-4 w-full">
+                <h4 className="text-[10px] font-black uppercase tracking-widest text-slate-500 text-center mb-2">
+                  Skills
+                </h4>
+                <div className="flex flex-wrap items-center justify-center gap-2 max-w-[280px] mx-auto">
+                  {visibleSkills.map((skillObj: any, idx: number) => {
+                    const badge = getSkillBadge(skillObj.type || skillObj.name || skillObj);
+                    return (
+                      <span key={idx} className={`px-2.5 py-1 text-[10px] font-black tracking-widest border rounded-md shadow-sm uppercase flex items-center gap-1 transition-all hover:scale-105 ${badge.color}`}>
+                        {badge.label}
+                      </span>
+                    );
+                  })}
+                  {extraSkillsCount > 0 && (
+                    <button 
+                      onClick={() => setShowAllSkills(true)} 
+                      className="px-2 py-1 text-[10px] font-black bg-slate-800/40 text-slate-500 border border-slate-700/30 rounded-md hover:bg-slate-700/60 transition-all cursor-pointer"
+                    >
+                      +{extraSkillsCount}
+                    </button>
+                  )}
+                </div>
               </div>
             )}
 
@@ -727,51 +751,31 @@ export default function Zone01Profile() {
 
       <AnimatePresence>
         {showAllSkills && (
-          <motion.div
-            initial={{ opacity: 0 }}
-            animate={{ opacity: 1 }}
-            exit={{ opacity: 0 }}
-            className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-950/60 backdrop-blur-md"
-            onClick={() => setShowAllSkills(false)}
-          >
-            <motion.div
-              initial={{ scale: 0.95, y: 15 }}
-              animate={{ scale: 1, y: 0 }}
-              exit={{ scale: 0.95, y: 15 }}
-              className="w-full max-w-md bg-slate-900/80 backdrop-blur-xl border border-slate-800 shadow-2xl rounded-3xl p-6 relative overflow-hidden"
-              onClick={(e) => e.stopPropagation()}
+          <div className="fixed inset-0 z-[100] flex items-center justify-center p-4 bg-slate-950/60 backdrop-blur-md animate-in fade-in duration-200" onClick={() => setShowAllSkills(false)}>
+            <div 
+              className="relative w-full max-w-lg p-6 shadow-2xl bg-slate-900/80 backdrop-blur-xl border border-slate-700/50 rounded-3xl flex flex-col max-h-[80vh]" 
+              onClick={e => e.stopPropagation()}
             >
-              {/* Decorative gradient orb */}
-              <div className="absolute -top-24 -left-24 w-48 h-48 bg-teal-500/10 rounded-full blur-3xl opacity-50 pointer-events-none" />
-
-              <div className="flex items-center justify-between mb-6 relative z-10">
-                <div>
-                  <h3 className="text-lg font-bold text-white">All Skills</h3>
-                  <p className="text-xs text-slate-500 mt-0.5">
-                    Tech stack & expertise of {profileData.firstName}
-                  </p>
-                </div>
-                <button
-                  type="button"
-                  onClick={() => setShowAllSkills(false)}
-                  className="p-1.5 rounded-xl hover:bg-slate-800 text-slate-400 hover:text-white transition-colors"
-                >
-                  <X size={18} />
-                </button>
+              <div className="flex items-center justify-between mb-6 shrink-0">
+                <h3 className="text-sm font-black tracking-widest uppercase text-purple-400 flex items-center gap-2">
+                  <span className="w-2 h-2 rounded-full bg-purple-500 animate-pulse" />
+                  Complete Skill Arsenal
+                </h3>
+                <button onClick={() => setShowAllSkills(false)} className="w-8 h-8 flex items-center justify-center rounded-full bg-slate-800/50 text-slate-400 hover:text-white hover:bg-slate-700 transition-all">✕</button>
               </div>
-
-              <div className="flex flex-wrap gap-2 max-h-[60vh] overflow-y-auto pr-2 custom-scrollbar relative z-10">
-                {skillsArray.map((skill) => (
-                  <span
-                    key={skill}
-                    className="px-3.5 py-1.5 text-xs font-semibold bg-slate-800/40 text-slate-300 border border-slate-700/40 rounded-xl hover:border-teal-500/30 hover:text-teal-400 transition-all duration-300"
-                  >
-                    {skill}
-                  </span>
-                ))}
+              
+              <div className="flex flex-wrap gap-2.5 overflow-y-auto pr-2 custom-scrollbar">
+                {rawSkills.map((skillObj: any, idx: number) => {
+                  const badge = getSkillBadge(skillObj.type || skillObj.name || skillObj);
+                  return (
+                    <span key={idx} className={`px-4 py-2 text-xs font-black tracking-widest border rounded-xl flex items-center gap-2 ${badge.color}`}>
+                      {badge.label}
+                    </span>
+                  );
+                })}
               </div>
-            </motion.div>
-          </motion.div>
+            </div>
+          </div>
         )}
       </AnimatePresence>
     </div>
