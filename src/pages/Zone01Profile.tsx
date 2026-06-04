@@ -182,8 +182,8 @@ export default function Zone01Profile() {
         ).values()
       )
     : [];
-  const visibleSkills = rawSkills.slice(0, 4);
-  const extraSkillsCount = rawSkills.length > 4 ? rawSkills.length - 4 : 0;
+  const visibleSkills = rawSkills.slice(0, 6);
+  const extraSkillsCount = rawSkills.length > 6 ? rawSkills.length - 6 : 0;
 
   if (isLoading) {
     return (
