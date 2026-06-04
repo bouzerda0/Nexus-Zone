@@ -148,6 +148,7 @@ export const zone01Router = createRouter({
              portfolioUrl: user.portfolioUrl,
              skills: user.skills,
              cohort: null as string | null,
+             cohortName: null as string | null,
              level: 0,
            };
         }
@@ -176,6 +177,9 @@ export const zone01Router = createRouter({
           }
         }
 
+        // Emergency fallback: event_user query timed out, keeping null for now
+        const rawCohortName = null;
+
         return {
           id: user.id,
           login: user.login,
@@ -192,6 +196,7 @@ export const zone01Router = createRouter({
           portfolioUrl: user.portfolioUrl,
           skills: user.skills,
           cohort: parsedCohort,
+          cohortName: rawCohortName,
           level: zoneUser.level_transactions?.[0]?.amount ?? 0,
         };
       } catch (err: any) {

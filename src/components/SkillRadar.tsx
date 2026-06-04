@@ -20,8 +20,8 @@ interface SkillRadarProps {
 const CustomTooltip = ({ active, payload }: any) => {
   if (active && payload && payload.length) {
     return (
-      <div className="bg-slate-950/80 backdrop-blur-md border border-purple-500/30 rounded-xl px-3 py-2 shadow-xl pointer-events-none">
-        <p className="text-xs font-bold text-slate-100 uppercase tracking-widest mb-1">
+      <div className="bg-white/90 dark:bg-slate-950/80 backdrop-blur-md border border-purple-500/30 rounded-xl px-3 py-2 shadow-xl pointer-events-none">
+        <p className="text-xs font-bold text-slate-800 dark:text-slate-100 uppercase tracking-widest mb-1">
           {payload[0].payload.subject}
         </p>
         <p className="text-sm font-black text-purple-400 drop-shadow-[0_0_8px_rgba(168,85,247,0.8)]">
@@ -74,7 +74,7 @@ export default function SkillRadar({ skillsData }: SkillRadarProps) {
 
       {/* Header / Gamified Title */}
       <div className="flex items-center justify-between mb-6 relative z-10">
-        <h3 className="text-lg font-bold text-slate-200 tracking-wide">
+        <h3 className="text-lg font-bold text-slate-800 dark:text-slate-200 tracking-wide">
           Skill Radar
         </h3>
         {skillsData.length > 0 && (
@@ -86,7 +86,7 @@ export default function SkillRadar({ skillsData }: SkillRadarProps) {
 
       <div className="w-full flex items-center justify-center relative z-10">
         {skillsData.length === 0 ? (
-          <div className="h-[350px] flex items-center justify-center text-slate-500 font-mono text-sm uppercase tracking-widest">
+          <div className="h-[350px] flex items-center justify-center text-slate-400 dark:text-slate-500 font-mono text-sm uppercase tracking-widest">
             No data available
           </div>
         ) : (

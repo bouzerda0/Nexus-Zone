@@ -45,7 +45,13 @@ const getSkillBadge = (skillName: string) => {
   if (lower.includes('git')) return { label: 'GIT', color: 'text-orange-400 border-orange-400/30 bg-orange-400/10' };
   if (lower.includes('html') || lower.includes('front-end')) return { label: skillName.replace('skill_', '').toUpperCase(), color: 'text-pink-400 border-pink-400/30 bg-pink-400/10' };
   if (lower.includes('back-end') || lower.includes('sql')) return { label: skillName.replace('skill_', '').toUpperCase(), color: 'text-emerald-400 border-emerald-400/30 bg-emerald-400/10' };
-  return { label: skillName.replace('skill_', '').toUpperCase(), color: 'text-slate-300 border-slate-600 bg-slate-800/50' }; // Fallback
+  return { label: skillName.replace('skill_', '').toUpperCase(), color: 'text-slate-600 dark:text-slate-300 border-slate-300 dark:border-slate-600 bg-slate-100 dark:bg-slate-800/50' }; // Fallback
+};
+
+const formatCohortBadge = (name: string | null) => {
+  if (!name) return null;
+  const match = name.match(/cohort\s*(\d+)/i) || name.match(/div\s*-\s*0(\d+)/i) || name.match(/c(\d+)/i);
+  return match ? `C${match[1]}` : name.split(' ')[0].toUpperCase();
 };
 
 function formatXp(xp: number): string {
@@ -278,7 +284,7 @@ export default function Zone01Profile() {
           initial={{ opacity: 0, y: 28 }}
           animate={{ opacity: 1, y: 0 }}
           transition={{ duration: 0.5, delay: 0.05, ease: [0.22, 1, 0.36, 1] }}
-          className="col-span-1 md:col-span-12 lg:col-span-5 lg:row-span-2 flex flex-col relative overflow-hidden bg-slate-900/40 backdrop-blur-xl border border-slate-700/50 rounded-3xl p-6 shadow-xl"
+          className="col-span-1 md:col-span-12 lg:col-span-5 lg:row-span-2 flex flex-col relative overflow-hidden rounded-3xl p-6 bg-white/40 dark:bg-slate-900/40 backdrop-blur-xl border border-white/60 dark:border-slate-700/50 shadow-[0_8px_32px_rgba(0,0,0,0.05)] dark:shadow-xl"
         >
           {/* Decorative gradient orb */}
           <div
@@ -334,12 +340,14 @@ export default function Zone01Profile() {
               <h2 className="text-2xl font-bold text-foreground mb-1">
                 {profileData.firstName} {profileData.lastName}
               </h2>
-              <p className="text-sm font-mono mb-1" style={{ color: "#00B4D8" }}>
-                @{profileData.login}
-              </p>
-              <span className="inline-block text-[10px] font-black tracking-widest px-2 py-0.5 rounded bg-teal-500/10 text-teal-400 border border-teal-500/20">
-                C{profileData.cohort || 5}
-              </span>
+              <div className="flex flex-col items-center gap-2 mt-1">
+                <span className="text-sm font-medium text-cyan-400">@{profileData.login}</span>
+                {(profileData as any)?.cohortName && (
+                  <div className="px-2.5 py-1 text-xs font-black tracking-widest text-teal-400 border border-teal-500/30 bg-teal-500/10 rounded-md cursor-default">
+                    {formatCohortBadge((profileData as any).cohortName)}
+                  </div>
+                )}
+              </div>
             </div>
 
             {/* Quick stats badges */}
@@ -369,11 +377,11 @@ export default function Zone01Profile() {
             </div>
 
             {/* About & Socials Divider */}
-            <div className="w-full h-px bg-slate-800/50 my-2" />
+            <div className="w-full h-px bg-slate-200 dark:bg-slate-800/50 my-2" />
 
             {/* Bio Section */}
             {profileData.bio ? (
-              <p className="text-sm text-slate-400 italic text-center px-4 line-clamp-2">
+              <p className="text-sm text-slate-500 dark:text-slate-400 italic text-center px-4 line-clamp-2">
                 "{profileData.bio}"
               </p>
             ) : (
@@ -389,7 +397,7 @@ export default function Zone01Profile() {
                   href={profileData.githubUrl.startsWith("http") ? profileData.githubUrl : `https://${profileData.githubUrl}`}
                   target="_blank"
                   rel="noopener noreferrer"
-                  className="p-2 rounded-full bg-slate-800/30 text-slate-400 hover:bg-teal-500/10 hover:text-teal-400 border border-transparent hover:border-teal-500/30 transition-all duration-300"
+                  className="p-2 rounded-full bg-slate-100 dark:bg-slate-800/30 text-slate-500 dark:text-slate-400 hover:bg-teal-500/10 hover:text-teal-600 dark:hover:text-teal-400 border border-transparent hover:border-teal-500/30 transition-all duration-300"
                   title="GitHub"
                 >
                   <Github size={18} />
@@ -400,7 +408,7 @@ export default function Zone01Profile() {
                   href={profileData.linkedinUrl.startsWith("http") ? profileData.linkedinUrl : `https://${profileData.linkedinUrl}`}
                   target="_blank"
                   rel="noopener noreferrer"
-                  className="p-2 rounded-full bg-slate-800/30 text-slate-400 hover:bg-teal-500/10 hover:text-teal-400 border border-transparent hover:border-teal-500/30 transition-all duration-300"
+                  className="p-2 rounded-full bg-slate-100 dark:bg-slate-800/30 text-slate-500 dark:text-slate-400 hover:bg-teal-500/10 hover:text-teal-600 dark:hover:text-teal-400 border border-transparent hover:border-teal-500/30 transition-all duration-300"
                   title="LinkedIn"
                 >
                   <Linkedin size={18} />
@@ -408,7 +416,7 @@ export default function Zone01Profile() {
               )}
               {profileData.discordUsername && (
                 <div
-                  className="p-2 rounded-full bg-slate-800/30 text-slate-400 hover:bg-[#5865F2]/10 hover:text-[#5865F2] border border-transparent hover:border-[#5865F2]/30 transition-all duration-300 relative group cursor-pointer"
+                  className="p-2 rounded-full bg-slate-100 dark:bg-slate-800/30 text-slate-500 dark:text-slate-400 hover:bg-[#5865F2]/10 hover:text-[#5865F2] border border-transparent hover:border-[#5865F2]/30 transition-all duration-300 relative group cursor-pointer"
                   onClick={() => {
                     navigator.clipboard.writeText(profileData.discordUsername || "");
                     alert("Discord username copied to clipboard!");
@@ -422,7 +430,7 @@ export default function Zone01Profile() {
                   >
                     <path d="M107.7,8.07A105.15,105.15,0,0,0,77.26,0a77.19,77.19,0,0,0-3.3,6.83A96.67,96.67,0,0,0,53.22,6.83,77.19,77.19,0,0,0,49.88,0,105.15,105.15,0,0,0,19.44,8.07C3.66,31.58-1.86,54.65,1,77.53A105.73,105.73,0,0,0,32,96.36a77.7,77.7,0,0,0,6.63-10.85,68.43,68.43,0,0,1-10.5-5c1-.73,2-1.5,2.92-2.3a75.6,75.6,0,0,0,72.15,0c.93.8,1.91,1.57,2.92,2.3a68.43,68.43,0,0,1-10.5,5,77.7,77.7,0,0,0,6.63,10.85,105.73,105.73,0,0,0,31-18.83C129.87,54.65,123.46,31.58,107.7,8.07ZM42.45,65.69C36.18,65.69,31,60,31,53S36.18,40.36,42.45,40.36,53.83,46,53.83,53,48.72,65.69,42.45,65.69Zm42.24,0C78.41,65.69,73.24,60,73.24,53S78.41,40.36,84.69,40.36,96.07,46,96.07,53,91,65.69,84.69,65.69Z" />
                   </svg>
-                  <span className="absolute bottom-full mb-2 hidden group-hover:block bg-slate-900 border border-slate-700 text-xs px-2 py-1 rounded text-white whitespace-nowrap">
+                  <span className="absolute bottom-full mb-2 hidden group-hover:block bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 text-xs px-2 py-1 rounded text-slate-800 dark:text-white whitespace-nowrap">
                     {profileData.discordUsername} (Click to copy)
                   </span>
                 </div>
@@ -432,7 +440,7 @@ export default function Zone01Profile() {
                   href={profileData.portfolioUrl.startsWith("http") ? profileData.portfolioUrl : `https://${profileData.portfolioUrl}`}
                   target="_blank"
                   rel="noopener noreferrer"
-                  className="p-2 rounded-full bg-slate-800/30 text-slate-400 hover:bg-teal-500/10 hover:text-teal-400 border border-transparent hover:border-teal-500/30 transition-all duration-300"
+                  className="p-2 rounded-full bg-slate-100 dark:bg-slate-800/30 text-slate-500 dark:text-slate-400 hover:bg-teal-500/10 hover:text-teal-600 dark:hover:text-teal-400 border border-transparent hover:border-teal-500/30 transition-all duration-300"
                   title="Portfolio"
                 >
                   <Globe size={18} />
@@ -461,7 +469,7 @@ export default function Zone01Profile() {
                   {extraSkillsCount > 0 && (
                     <button 
                       onClick={() => setShowAllSkills(true)} 
-                      className="px-2 py-1 text-[10px] font-black bg-slate-800/40 text-slate-500 border border-slate-700/30 rounded-md hover:bg-slate-700/60 transition-all cursor-pointer"
+                      className="px-2 py-1 text-[10px] font-black bg-slate-200 dark:bg-slate-800/40 text-slate-600 dark:text-slate-500 border border-slate-300 dark:border-slate-700/30 rounded-md hover:bg-slate-300 dark:hover:bg-slate-700/60 transition-all cursor-pointer"
                     >
                       +{extraSkillsCount}
                     </button>
@@ -501,7 +509,7 @@ export default function Zone01Profile() {
           initial={{ opacity: 0, y: 28 }}
           animate={{ opacity: 1, y: 0 }}
           transition={{ duration: 0.5, delay: 0.1, ease: [0.22, 1, 0.36, 1] }}
-          className="col-span-1 md:col-span-6 lg:col-span-4 flex flex-col relative overflow-hidden bg-slate-900/40 backdrop-blur-xl border border-slate-700/50 rounded-3xl p-6 shadow-xl"
+          className="col-span-1 md:col-span-6 lg:col-span-4 flex flex-col relative overflow-hidden rounded-3xl p-6 bg-white/40 dark:bg-slate-900/40 backdrop-blur-xl border border-white/60 dark:border-slate-700/50 shadow-[0_8px_32px_rgba(0,0,0,0.05)] dark:shadow-xl"
         >
           <div className="flex flex-col h-full justify-between gap-4">
             <div className="flex items-center justify-between">
@@ -531,12 +539,12 @@ export default function Zone01Profile() {
           initial={{ opacity: 0, y: 28 }}
           animate={{ opacity: 1, y: 0 }}
           transition={{ duration: 0.5, delay: 0.15, ease: [0.22, 1, 0.36, 1] }}
-          className="col-span-1 md:col-span-6 lg:col-span-3 flex items-center justify-center p-4 relative overflow-hidden bg-transparent border-0 shadow-none"
+          className="col-span-1 md:col-span-6 lg:col-span-3 flex items-center justify-center p-4 relative overflow-hidden rounded-3xl bg-white/40 dark:bg-slate-900/40 backdrop-blur-xl border border-white/60 dark:border-slate-700/50 shadow-[0_8px_32px_rgba(0,0,0,0.05)] dark:shadow-xl"
         >
           <div className="relative flex items-center justify-center w-48 h-48 group">
             {/* Dotted Outer Circle */}
             <svg
-              className="absolute inset-0 w-full h-full text-slate-700/50 group-hover:text-purple-500/50 transition-colors duration-500 transform group-hover:rotate-12"
+              className="absolute inset-0 w-full h-full text-slate-200 dark:text-slate-700/50 group-hover:text-purple-400 dark:group-hover:text-purple-500/50 transition-colors duration-500 transform group-hover:rotate-12"
               viewBox="0 0 100 100"
             >
               <circle
@@ -571,7 +579,8 @@ export default function Zone01Profile() {
                 cx="50"
                 cy="50"
                 r="42"
-                stroke="rgba(255,255,255,0.03)"
+                className="text-slate-200 dark:text-slate-800/50"
+                stroke="currentColor"
                 strokeWidth="6"
                 fill="transparent"
               />
@@ -597,7 +606,7 @@ export default function Zone01Profile() {
             <div className="absolute flex flex-col items-center justify-center text-center">
               <ChevronsUp size={24} className="text-purple-400 animate-bounce mb-1" />
               <span 
-                className="text-4xl font-extrabold text-white tracking-tight"
+                className="text-4xl font-extrabold text-slate-900 dark:text-white tracking-tight"
                 style={{ textShadow: "0 0 10px rgba(162,155,254,0.5)" }}
               >
                 {displayLevel}
@@ -617,7 +626,7 @@ export default function Zone01Profile() {
           initial={{ opacity: 0, y: 28 }}
           animate={{ opacity: 1, y: 0 }}
           transition={{ duration: 0.5, delay: 0.2, ease: [0.22, 1, 0.36, 1] }}
-          className="col-span-1 md:col-span-12 lg:col-span-7 flex flex-col relative overflow-hidden bg-transparent border-0 shadow-none p-0 justify-center items-center"
+          className="col-span-1 md:col-span-12 lg:col-span-7 flex flex-col relative overflow-hidden p-6 justify-center items-center rounded-3xl bg-white/40 dark:bg-slate-900/40 backdrop-blur-xl border border-white/60 dark:border-slate-700/50 shadow-[0_8px_32px_rgba(0,0,0,0.05)] dark:shadow-xl"
         >
           <SkillRadar skillsData={mapIntraSkills(profileData.skillsData || [])} />
         </motion.div>
@@ -751,9 +760,9 @@ export default function Zone01Profile() {
 
       <AnimatePresence>
         {showAllSkills && (
-          <div className="fixed inset-0 z-[100] flex items-center justify-center p-4 bg-slate-950/60 backdrop-blur-md animate-in fade-in duration-200" onClick={() => setShowAllSkills(false)}>
+          <div className="fixed inset-0 z-[100] flex items-center justify-center p-4 bg-slate-950/20 dark:bg-slate-950/60 backdrop-blur-md animate-in fade-in duration-200" onClick={() => setShowAllSkills(false)}>
             <div 
-              className="relative w-full max-w-lg p-6 shadow-2xl bg-slate-900/80 backdrop-blur-xl border border-slate-700/50 rounded-3xl flex flex-col max-h-[80vh]" 
+              className="relative w-full max-w-lg p-6 shadow-2xl glass-modal rounded-3xl flex flex-col max-h-[80vh]" 
               onClick={e => e.stopPropagation()}
             >
               <div className="flex items-center justify-between mb-6 shrink-0">
@@ -761,7 +770,7 @@ export default function Zone01Profile() {
                   <span className="w-2 h-2 rounded-full bg-purple-500 animate-pulse" />
                   Complete Skill Arsenal
                 </h3>
-                <button onClick={() => setShowAllSkills(false)} className="w-8 h-8 flex items-center justify-center rounded-full bg-slate-800/50 text-slate-400 hover:text-white hover:bg-slate-700 transition-all">✕</button>
+                <button onClick={() => setShowAllSkills(false)} className="w-8 h-8 flex items-center justify-center rounded-full bg-slate-200 dark:bg-slate-800/50 text-slate-500 dark:text-slate-400 hover:text-slate-800 dark:hover:text-white hover:bg-slate-300 dark:hover:bg-slate-700 transition-all">✕</button>
               </div>
               
               <div className="flex flex-wrap gap-2.5 overflow-y-auto pr-2 custom-scrollbar">
