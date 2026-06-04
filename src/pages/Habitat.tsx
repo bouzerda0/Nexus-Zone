@@ -98,27 +98,27 @@ export default function Habitat() {
             initial={{ opacity: 0, y: -20 }}
             animate={{ opacity: 1, y: 0 }}
             exit={{ opacity: 0, y: -20 }}
-            className="fixed top-20 right-6 z-50 px-4 py-3 flex items-center gap-2 bg-slate-800/80 backdrop-blur-lg border border-slate-700/50 rounded-xl shadow-xl"
+            className="fixed top-20 right-6 z-50 px-4 py-3 flex items-center gap-2 bg-white/80 dark:bg-slate-800/80 backdrop-blur-lg border border-slate-200 dark:border-slate-700/50 rounded-xl shadow-lg dark:shadow-xl"
             style={{ borderLeft: `3px solid ${toast.type === "success" ? "#55EFC4" : "#E17055"}` }}
           >
             {toast.type === "success" ? <CheckCircle2 size={16} color="#55EFC4" /> : <AlertCircle size={16} color="#E17055" />}
-            <span className="text-sm text-slate-200">{toast.message}</span>
+            <span className="text-sm text-slate-800 dark:text-slate-200">{toast.message}</span>
           </motion.div>
         )}
       </AnimatePresence>
 
       <div className="mb-8">
-        <div className="text-sm mb-2 text-slate-400">
-          <Link to="/hub" className="hover:text-slate-200 transition-colors">Hub</Link>
+        <div className="text-sm mb-2 text-slate-500 dark:text-slate-400">
+          <Link to="/hub" className="hover:text-slate-900 dark:hover:text-slate-200 transition-colors">Hub</Link>
           <span className="mx-2">/</span>
           <span>Habitat</span>
         </div>
         <div className="flex items-center justify-between">
           <div>
-            <h1 className="text-4xl font-bold text-slate-100 module-header-border-habitat pl-4 border-l-4 border-amber-400">
+            <h1 className="text-4xl font-bold text-slate-900 dark:text-slate-100 module-header-border-habitat pl-4 border-l-4 border-amber-400">
               Nexus Habitat
             </h1>
-            <p className="text-base mt-2 text-slate-400">
+            <p className="text-base mt-2 text-slate-600 dark:text-slate-400">
               Discover your perfect space and ideal roommates
             </p>
           </div>
@@ -143,13 +143,13 @@ export default function Habitat() {
       </div>
 
       {/* Tabs */}
-      <div className="flex gap-4 mb-8 bg-slate-800/30 p-1.5 rounded-2xl w-max backdrop-blur-sm border border-slate-700/30">
+      <div className="flex gap-4 mb-8 bg-slate-200/50 dark:bg-slate-800/30 p-1.5 rounded-2xl w-max backdrop-blur-sm border border-slate-300/50 dark:border-slate-700/30">
         <button
           onClick={() => setActiveTab("listings")}
           className={`flex items-center gap-2 px-6 py-2.5 rounded-xl font-medium text-sm transition-all ${
             activeTab === "listings"
-              ? "bg-slate-700/80 text-amber-400 shadow-sm"
-              : "text-slate-400 hover:text-slate-200 hover:bg-slate-700/40"
+              ? "bg-white dark:bg-slate-700/80 text-amber-600 dark:text-amber-400 shadow-sm"
+              : "text-slate-500 dark:text-slate-400 hover:text-slate-900 dark:hover:text-slate-200 hover:bg-white/50 dark:hover:bg-slate-700/40"
           }`}
         >
           <Home size={18} />
@@ -159,8 +159,8 @@ export default function Habitat() {
           onClick={() => setActiveTab("profiles")}
           className={`flex items-center gap-2 px-6 py-2.5 rounded-xl font-medium text-sm transition-all ${
             activeTab === "profiles"
-              ? "bg-slate-700/80 text-indigo-400 shadow-sm"
-              : "text-slate-400 hover:text-slate-200 hover:bg-slate-700/40"
+              ? "bg-white dark:bg-slate-700/80 text-indigo-600 dark:text-indigo-400 shadow-sm"
+              : "text-slate-500 dark:text-slate-400 hover:text-slate-900 dark:hover:text-slate-200 hover:bg-white/50 dark:hover:bg-slate-700/40"
           }`}
         >
           <Users size={18} />
@@ -181,42 +181,42 @@ export default function Habitat() {
             {isLoadingListings ? (
               // Loading skeletons
               [1, 2, 3].map((i) => (
-                <div key={i} className="bg-slate-800/40 backdrop-blur-md border border-slate-700/50 rounded-2xl p-5 animate-pulse">
-                  <div className="h-48 bg-slate-700/50 rounded-xl mb-4" />
-                  <div className="h-6 bg-slate-700/50 rounded w-2/3 mb-2" />
-                  <div className="h-4 bg-slate-700/50 rounded w-1/3" />
+                <div key={i} className="bg-white/60 dark:bg-slate-800/40 backdrop-blur-md border border-slate-200 dark:border-slate-700/50 rounded-2xl p-5 animate-pulse">
+                  <div className="h-48 bg-slate-200 dark:bg-slate-700/50 rounded-xl mb-4" />
+                  <div className="h-6 bg-slate-200 dark:bg-slate-700/50 rounded w-2/3 mb-2" />
+                  <div className="h-4 bg-slate-200 dark:bg-slate-700/50 rounded w-1/3" />
                 </div>
               ))
             ) : listings?.length ? (
               listings.map((listing) => (
-                <div
+                  <div
                   key={listing.id}
-                  className="bg-slate-800/40 backdrop-blur-md border border-slate-700/50 rounded-2xl p-5 hover:border-amber-500/30 transition-colors group flex flex-col"
+                  className="bg-white/60 dark:bg-slate-800/40 backdrop-blur-md border border-slate-200 dark:border-slate-700/50 rounded-2xl p-5 hover:border-amber-400 dark:hover:border-amber-500/30 transition-colors group flex flex-col"
                 >
                   <div className="flex justify-between items-start mb-3">
                     <div className="flex items-center gap-2 min-w-0">
                       {listing.hostId === user?.id && (
                         <button onClick={(e) => { e.stopPropagation(); setEditingListing(listing); }}
-                          className="p-1.5 rounded-lg hover:bg-slate-700/50 transition-colors flex-shrink-0"
+                          className="p-1.5 rounded-lg hover:bg-slate-200 dark:hover:bg-slate-700/50 transition-colors flex-shrink-0"
                           title="Edit listing">
-                          <Pencil className="h-4 w-4 text-slate-400 hover:text-orange-500 transition-colors cursor-pointer" />
+                          <Pencil className="h-4 w-4 text-slate-500 dark:text-slate-400 hover:text-orange-500 transition-colors cursor-pointer" />
                         </button>
                       )}
-                      <h3 className="text-lg font-semibold text-slate-100 group-hover:text-amber-400 transition-colors line-clamp-1">
+                      <h3 className="text-lg font-semibold text-slate-900 dark:text-slate-100 group-hover:text-amber-600 dark:group-hover:text-amber-400 transition-colors line-clamp-1">
                         {listing.title}
                       </h3>
                     </div>
-                    <div className="bg-amber-400/10 text-amber-400 px-3 py-1 rounded-lg text-sm font-bold border border-amber-400/20 whitespace-nowrap ml-3">
+                    <div className="bg-amber-500/10 dark:bg-amber-400/10 text-amber-600 dark:text-amber-400 px-3 py-1 rounded-lg text-sm font-bold border border-amber-500/20 dark:border-amber-400/20 whitespace-nowrap ml-3">
                       {listing.price} MAD
                     </div>
                   </div>
 
-                  <div className="flex items-center gap-2 mb-4 text-slate-400 text-sm">
-                    <MapPin size={16} className="text-amber-400/70" />
+                  <div className="flex items-center gap-2 mb-4 text-slate-500 dark:text-slate-400 text-sm">
+                    <MapPin size={16} className="text-amber-500/70 dark:text-amber-400/70" />
                     <span className="truncate">{listing.location}</span>
                   </div>
 
-                  <p className="text-slate-300 text-sm mb-6 line-clamp-3 flex-1">
+                  <p className="text-slate-600 dark:text-slate-300 text-sm mb-6 line-clamp-3 flex-1">
                     {listing.description}
                   </p>
 
@@ -225,7 +225,7 @@ export default function Habitat() {
                       {listing.amenities.split(",").map((amenity, idx) => (
                         <span
                           key={idx}
-                          className="text-xs px-2.5 py-1 rounded-full bg-slate-700/50 text-slate-300 border border-slate-600/50"
+                          className="text-xs px-2.5 py-1 rounded-full bg-slate-100 dark:bg-slate-700/50 text-slate-700 dark:text-slate-300 border border-slate-300 dark:border-slate-600/50"
                         >
                           {amenity.trim()}
                         </span>
@@ -234,24 +234,24 @@ export default function Habitat() {
                   )}
 
                   {listing.rules && (
-                    <div className="mb-6 p-3 rounded-xl bg-slate-900/50 border border-slate-700/50 text-sm text-slate-300">
-                      <span className="font-semibold text-amber-400/80 mb-1 block">House Rules:</span>
+                    <div className="mb-6 p-3 rounded-xl bg-white/50 dark:bg-slate-900/50 border border-slate-200 dark:border-slate-700/50 text-sm text-slate-600 dark:text-slate-300">
+                      <span className="font-semibold text-amber-600 dark:text-amber-400/80 mb-1 block">House Rules:</span>
                       {listing.rules}
                     </div>
                   )}
 
-                  <div className="mt-auto pt-4 border-t border-slate-700/50 flex flex-col gap-4">
+                  <div className="mt-auto pt-4 border-t border-slate-200 dark:border-slate-700/50 flex flex-col gap-4">
                     <div className="flex items-center justify-between">
                       <div className="flex items-center gap-3">
                         {listing.host?.avatarUrl ? (
                           <img src={listing.host.avatarUrl} alt={listing.host.login}
-                            className="w-8 h-8 rounded-full object-cover border border-slate-600" />
+                            className="w-8 h-8 rounded-full object-cover border border-slate-300 dark:border-slate-600" />
                         ) : (
                           <div className="w-8 h-8 rounded-full bg-gradient-to-br from-amber-400 to-orange-500 flex items-center justify-center text-xs font-bold text-slate-900">
                             {listing.host?.login?.[0]?.toUpperCase() || "?"}
                           </div>
                         )}
-                        <span className="text-sm font-medium text-slate-300">
+                        <span className="text-sm font-medium text-slate-700 dark:text-slate-300">
                           {listing.host?.login}
                         </span>
                       </div>
@@ -262,22 +262,22 @@ export default function Habitat() {
                             {listing.bookers.slice(0, 4).map((booker: any) => (
                               booker?.avatarUrl ? (
                                 <img key={booker.id} src={booker.avatarUrl} alt={booker.login}
-                                  className="w-6 h-6 rounded-full object-cover border-2 border-slate-800" />
+                                  className="w-6 h-6 rounded-full object-cover border-2 border-white dark:border-slate-800" />
                               ) : (
                                 <div key={booker.id}
-                                  className="w-6 h-6 rounded-full border-2 border-slate-800 bg-gradient-to-br from-amber-400 to-orange-500 flex items-center justify-center text-[9px] font-bold text-slate-900">
+                                  className="w-6 h-6 rounded-full border-2 border-white dark:border-slate-800 bg-gradient-to-br from-amber-400 to-orange-500 flex items-center justify-center text-[9px] font-bold text-slate-900">
                                   {booker?.login?.[0]?.toUpperCase() || "?"}
                                 </div>
                               )
                             ))}
                             {listing.bookers.length > 4 && (
-                              <div className="w-6 h-6 rounded-full border-2 border-slate-800 bg-slate-700 flex items-center justify-center text-[9px] font-bold text-slate-300">
+                              <div className="w-6 h-6 rounded-full border-2 border-white dark:border-slate-800 bg-slate-200 dark:bg-slate-700 flex items-center justify-center text-[9px] font-bold text-slate-600 dark:text-slate-300">
                                 +{listing.bookers.length - 4}
                               </div>
                             )}
                           </div>
                         )}
-                        <div className="px-3 py-1 rounded-full bg-slate-800 border border-slate-600/50 text-xs font-semibold text-slate-300">
+                        <div className="px-3 py-1 rounded-full bg-slate-100 dark:bg-slate-800 border border-slate-300 dark:border-slate-600/50 text-xs font-semibold text-slate-700 dark:text-slate-300">
                           {listing.availableSpots} / {listing.totalSpots}
                         </div>
                       </div>
@@ -294,7 +294,7 @@ export default function Habitat() {
                 </div>
               ))
             ) : (
-              <div className="col-span-full flex flex-col items-center justify-center py-20 text-slate-400">
+              <div className="col-span-full flex flex-col items-center justify-center py-20 text-slate-500 dark:text-slate-400">
                 <Home size={48} className="mb-4 opacity-20" />
                 <p>No listings available right now.</p>
               </div>
@@ -310,30 +310,30 @@ export default function Habitat() {
           >
             {isLoadingProfiles ? (
               [1, 2, 3, 4].map((i) => (
-                <div key={i} className="bg-slate-800/40 backdrop-blur-md border border-slate-700/50 rounded-3xl p-5 animate-pulse min-h-[250px]" />
+                <div key={i} className="bg-white/60 dark:bg-slate-800/40 backdrop-blur-md border border-slate-200 dark:border-slate-700/50 rounded-3xl p-5 animate-pulse min-h-[250px]" />
               ))
             ) : profiles?.length ? (
               profiles.map((profile) => (
                 <div
                   key={profile.id}
-                  className="bg-slate-800/40 backdrop-blur-md border border-slate-700/50 rounded-3xl p-5 hover:bg-slate-800/60 transition-all hover:-translate-y-1 hover:shadow-xl hover:shadow-indigo-500/10 flex flex-col"
+                  className="bg-white/60 dark:bg-slate-800/40 backdrop-blur-md border border-slate-200 dark:border-slate-700/50 rounded-3xl p-5 hover:bg-slate-50 dark:hover:bg-slate-800/60 transition-all hover:-translate-y-1 hover:shadow-xl hover:shadow-indigo-500/10 flex flex-col"
                 >
                   <div className="flex items-center gap-4 mb-4">
                     <div className="w-12 h-12 rounded-2xl bg-gradient-to-br from-indigo-500 to-purple-600 flex items-center justify-center text-lg font-bold text-white shadow-lg shadow-indigo-500/20">
                       {profile.user?.login?.[0]?.toUpperCase() || "?"}
                     </div>
                     <div>
-                      <h3 className="text-lg font-bold text-slate-100">
+                      <h3 className="text-lg font-bold text-slate-900 dark:text-slate-100">
                         {profile.user?.login}
                       </h3>
-                      <div className="text-sm font-medium text-indigo-400">
+                      <div className="text-sm font-medium text-indigo-600 dark:text-indigo-400">
                         Max {profile.maxBudget} MAD/mo
                       </div>
                     </div>
                   </div>
 
                   {profile.bio && (
-                    <p className="text-sm text-slate-300 mb-5 italic line-clamp-3">
+                    <p className="text-sm text-slate-600 dark:text-slate-300 mb-5 italic line-clamp-3">
                       "{profile.bio}"
                     </p>
                   )}
@@ -343,10 +343,10 @@ export default function Habitat() {
                     {/* Sleep Schedule */}
                     <div className={`flex items-center gap-2 px-3 py-2 rounded-xl text-xs font-medium border ${
                       profile.sleepSchedule === "EARLY_BIRD"
-                        ? "bg-amber-500/10 text-amber-500 border-amber-500/20"
+                        ? "bg-amber-500/10 text-amber-600 dark:text-amber-500 border-amber-500/20"
                         : profile.sleepSchedule === "NIGHT_OWL"
-                        ? "bg-purple-500/10 text-purple-400 border-purple-500/20"
-                        : "bg-slate-500/10 text-slate-400 border-slate-500/20"
+                        ? "bg-purple-500/10 text-purple-600 dark:text-purple-400 border-purple-500/20"
+                        : "bg-slate-500/10 text-slate-600 dark:text-slate-400 border-slate-500/20"
                     }`}>
                       {profile.sleepSchedule === "EARLY_BIRD" ? (
                         <><Sun size={14} /> Early Bird</>
@@ -361,8 +361,8 @@ export default function Habitat() {
                       {/* Smoker Status */}
                       <div className={`flex items-center justify-center gap-1.5 px-3 py-2 rounded-xl text-xs font-medium border ${
                         !profile.isSmoker
-                          ? "bg-emerald-500/10 text-emerald-400 border-emerald-500/20"
-                          : "bg-rose-500/10 text-rose-400 border-rose-500/20"
+                          ? "bg-emerald-500/10 text-emerald-600 dark:text-emerald-400 border-emerald-500/20"
+                          : "bg-rose-500/10 text-rose-600 dark:text-rose-400 border-rose-500/20"
                       }`}>
                         {!profile.isSmoker ? (
                           <><CigaretteOff size={14} /> Non-Smoker</>
@@ -374,10 +374,10 @@ export default function Habitat() {
                       {/* Noise Level */}
                       <div className={`flex items-center justify-center gap-1.5 px-3 py-2 rounded-xl text-xs font-medium border ${
                         profile.noiseLevel === "QUIET"
-                          ? "bg-blue-500/10 text-blue-400 border-blue-500/20"
+                          ? "bg-blue-500/10 text-blue-600 dark:text-blue-400 border-blue-500/20"
                           : profile.noiseLevel === "MODERATE"
-                          ? "bg-indigo-500/10 text-indigo-400 border-indigo-500/20"
-                          : "bg-pink-500/10 text-pink-400 border-pink-500/20"
+                          ? "bg-indigo-500/10 text-indigo-600 dark:text-indigo-400 border-indigo-500/20"
+                          : "bg-pink-500/10 text-pink-600 dark:text-pink-400 border-pink-500/20"
                       }`}>
                         {profile.noiseLevel === "QUIET" ? (
                           <><VolumeX size={14} /> Quiet</>
@@ -392,7 +392,7 @@ export default function Habitat() {
                 </div>
               ))
             ) : (
-              <div className="col-span-full flex flex-col items-center justify-center py-20 text-slate-400">
+              <div className="col-span-full flex flex-col items-center justify-center py-20 text-slate-500 dark:text-slate-400">
                 <Users size={48} className="mb-4 opacity-20" />
                 <p>No roommate profiles available.</p>
               </div>
@@ -458,51 +458,51 @@ function CreateListingModal({
     });
   };
 
-  const inputClass = "w-full rounded-xl px-4 py-3 text-sm text-slate-200 outline-none focus:ring-2 focus:ring-amber-500/50 transition-all bg-slate-800/50 border border-slate-700";
+  const inputClass = "w-full rounded-xl px-4 py-3 text-sm text-slate-900 dark:text-slate-200 outline-none focus:ring-2 focus:ring-amber-500/50 transition-all bg-slate-100 dark:bg-slate-800/50 border border-slate-300 dark:border-slate-700";
 
   return (
     <motion.div initial={{ opacity: 0 }} animate={{ opacity: 1 }} exit={{ opacity: 0 }}
-      className="fixed inset-0 z-50 flex items-center justify-center p-4 overflow-y-auto bg-slate-950/60 backdrop-blur-sm"
+      className="fixed inset-0 z-50 flex items-center justify-center p-4 overflow-y-auto bg-black/40 dark:bg-slate-950/60 backdrop-blur-sm"
       onClick={onClose}>
       <motion.div initial={{ scale: 0.95, opacity: 0, y: 20 }} animate={{ scale: 1, opacity: 1, y: 0 }} exit={{ scale: 0.95, opacity: 0, y: 20 }}
-        className="w-full max-w-lg p-6 my-8 rounded-3xl bg-slate-900 border border-slate-700/50 shadow-2xl shadow-black/50"
+        className="w-full max-w-lg p-6 my-8 rounded-3xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700/50 shadow-2xl dark:shadow-black/50"
         onClick={(e) => e.stopPropagation()}>
         <div className="flex items-center justify-between mb-6">
-          <h2 className="text-2xl font-bold text-slate-100 flex items-center gap-2">
+          <h2 className="text-2xl font-bold text-slate-900 dark:text-slate-100 flex items-center gap-2">
             <Home className="text-amber-400" /> Post a Listing
           </h2>
-          <button onClick={onClose} className="p-2 rounded-full hover:bg-slate-800 text-slate-400 hover:text-slate-200 transition-colors"><X size={20} /></button>
+          <button onClick={onClose} className="p-2 rounded-full hover:bg-slate-100 dark:hover:bg-slate-800 text-slate-500 dark:text-slate-400 hover:text-slate-900 dark:hover:text-slate-200 transition-colors"><X size={20} /></button>
         </div>
         <form onSubmit={handleSubmit} className="flex flex-col gap-4">
           <div>
-            <label className="text-sm font-medium mb-1.5 block text-slate-400">Title</label>
+            <label className="text-sm font-medium mb-1.5 block text-slate-600 dark:text-slate-400">Title</label>
             <input type="text" value={form.title} onChange={(e) => setForm({ ...form, title: e.target.value })} className={inputClass} placeholder="e.g., Spacious room near campus" />
           </div>
           <div>
-            <label className="text-sm font-medium mb-1.5 block text-slate-400">Description</label>
+            <label className="text-sm font-medium mb-1.5 block text-slate-600 dark:text-slate-400">Description</label>
             <textarea value={form.description} onChange={(e) => setForm({ ...form, description: e.target.value })} className={`${inputClass} h-24 resize-none`} placeholder="Tell us about the space..." />
           </div>
           <div>
-            <label className="text-sm font-medium mb-1.5 block text-slate-400">Location</label>
+            <label className="text-sm font-medium mb-1.5 block text-slate-600 dark:text-slate-400">Location</label>
             <input type="text" value={form.location} onChange={(e) => setForm({ ...form, location: e.target.value })} className={inputClass} placeholder="Neighborhood or address" />
           </div>
           <div className="grid grid-cols-2 gap-4">
             <div>
-              <label className="text-sm font-medium mb-1.5 block text-slate-400">Price (MAD/mo)</label>
+              <label className="text-sm font-medium mb-1.5 block text-slate-600 dark:text-slate-400">Price (MAD/mo)</label>
               <input type="number" min={0} value={form.price} onChange={(e) => setForm({ ...form, price: e.target.value })} className={inputClass} placeholder="1500" />
             </div>
             <div>
-              <label className="text-sm font-medium mb-1.5 block text-slate-400">Amenities</label>
+              <label className="text-sm font-medium mb-1.5 block text-slate-600 dark:text-slate-400">Amenities</label>
               <input type="text" value={form.amenities} onChange={(e) => setForm({ ...form, amenities: e.target.value })} className={inputClass} placeholder="WiFi, Laundry (comma sep)" />
             </div>
           </div>
           <div className="grid grid-cols-2 gap-4">
             <div>
-              <label className="text-sm font-medium mb-1.5 block text-slate-400">Rules</label>
+              <label className="text-sm font-medium mb-1.5 block text-slate-600 dark:text-slate-400">Rules</label>
               <textarea value={form.rules} onChange={(e) => setForm({ ...form, rules: e.target.value })} className={`${inputClass} h-20 resize-none`} placeholder="e.g., No smoking, quiet hours after 10 PM" />
             </div>
             <div>
-              <label className="text-sm font-medium mb-1.5 block text-slate-400">Roommates Needed</label>
+              <label className="text-sm font-medium mb-1.5 block text-slate-600 dark:text-slate-400">Roommates Needed</label>
               <input type="number" min={1} value={form.totalSpots} onChange={(e) => setForm({ ...form, totalSpots: e.target.value })} className={inputClass} placeholder="1" />
             </div>
           </div>
@@ -548,51 +548,51 @@ function EditListingModal({ listing, onClose, onSubmit, isPending }: {
     onSubmit(data);
   };
 
-  const inputClass = "w-full rounded-xl px-4 py-3 text-sm text-slate-200 outline-none focus:ring-2 focus:ring-amber-500/50 transition-all bg-slate-800/50 border border-slate-700";
+  const inputClass = "w-full rounded-xl px-4 py-3 text-sm text-slate-900 dark:text-slate-200 outline-none focus:ring-2 focus:ring-amber-500/50 transition-all bg-slate-100 dark:bg-slate-800/50 border border-slate-300 dark:border-slate-700";
 
   return (
     <motion.div initial={{ opacity: 0 }} animate={{ opacity: 1 }} exit={{ opacity: 0 }}
-      className="fixed inset-0 z-50 flex items-center justify-center p-4 overflow-y-auto bg-slate-950/70 backdrop-blur-xl"
+      className="fixed inset-0 z-50 flex items-center justify-center p-4 overflow-y-auto bg-black/40 dark:bg-slate-950/70 backdrop-blur-xl"
       onClick={onClose}>
       <motion.div initial={{ scale: 0.95, opacity: 0, y: 20 }} animate={{ scale: 1, opacity: 1, y: 0 }} exit={{ scale: 0.95, opacity: 0, y: 20 }}
-        className="w-full max-w-lg p-6 my-8 rounded-3xl bg-slate-900 border border-slate-700/50 shadow-2xl shadow-black/50"
+        className="w-full max-w-lg p-6 my-8 rounded-3xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700/50 shadow-2xl dark:shadow-black/50"
         onClick={(e) => e.stopPropagation()}>
         <div className="flex items-center justify-between mb-6">
-          <h2 className="text-2xl font-bold text-slate-100 flex items-center gap-2">
+          <h2 className="text-2xl font-bold text-slate-900 dark:text-slate-100 flex items-center gap-2">
             <Home className="text-amber-400" /> Edit Listing
           </h2>
-          <button onClick={onClose} className="p-2 rounded-full hover:bg-slate-800 text-slate-400 hover:text-slate-200 transition-colors"><X size={20} /></button>
+          <button onClick={onClose} className="p-2 rounded-full hover:bg-slate-100 dark:hover:bg-slate-800 text-slate-500 dark:text-slate-400 hover:text-slate-900 dark:hover:text-slate-200 transition-colors"><X size={20} /></button>
         </div>
         <form onSubmit={handleSubmit} className="flex flex-col gap-4">
           <div>
-            <label className="text-sm font-medium mb-1.5 block text-slate-400">Title</label>
+            <label className="text-sm font-medium mb-1.5 block text-slate-600 dark:text-slate-400">Title</label>
             <input type="text" value={form.title} onChange={(e) => setForm({ ...form, title: e.target.value })} className={inputClass} />
           </div>
           <div>
-            <label className="text-sm font-medium mb-1.5 block text-slate-400">Description</label>
+            <label className="text-sm font-medium mb-1.5 block text-slate-600 dark:text-slate-400">Description</label>
             <textarea value={form.description} onChange={(e) => setForm({ ...form, description: e.target.value })} className={`${inputClass} h-24 resize-none`} />
           </div>
           <div>
-            <label className="text-sm font-medium mb-1.5 block text-slate-400">Location</label>
+            <label className="text-sm font-medium mb-1.5 block text-slate-600 dark:text-slate-400">Location</label>
             <input type="text" value={form.location} onChange={(e) => setForm({ ...form, location: e.target.value })} className={inputClass} />
           </div>
           <div className="grid grid-cols-2 gap-4">
             <div>
-              <label className="text-sm font-medium mb-1.5 block text-slate-400">Price (MAD/mo)</label>
+              <label className="text-sm font-medium mb-1.5 block text-slate-600 dark:text-slate-400">Price (MAD/mo)</label>
               <input type="number" min={0} value={form.price} onChange={(e) => setForm({ ...form, price: e.target.value })} className={inputClass} />
             </div>
             <div>
-              <label className="text-sm font-medium mb-1.5 block text-slate-400">Amenities</label>
+              <label className="text-sm font-medium mb-1.5 block text-slate-600 dark:text-slate-400">Amenities</label>
               <input type="text" value={form.amenities} onChange={(e) => setForm({ ...form, amenities: e.target.value })} className={inputClass} placeholder="WiFi, Laundry" />
             </div>
           </div>
           <div className="grid grid-cols-2 gap-4">
             <div>
-              <label className="text-sm font-medium mb-1.5 block text-slate-400">Rules</label>
+              <label className="text-sm font-medium mb-1.5 block text-slate-600 dark:text-slate-400">Rules</label>
               <textarea value={form.rules} onChange={(e) => setForm({ ...form, rules: e.target.value })} className={`${inputClass} h-20 resize-none`} />
             </div>
             <div>
-              <label className="text-sm font-medium mb-1.5 block text-slate-400">Roommates Needed</label>
+              <label className="text-sm font-medium mb-1.5 block text-slate-600 dark:text-slate-400">Roommates Needed</label>
               <input type="number" min={1} value={form.totalSpots} onChange={(e) => setForm({ ...form, totalSpots: e.target.value })} className={inputClass} />
             </div>
           </div>
@@ -637,39 +637,39 @@ function EditProfileModal({
     });
   };
 
-  const inputClass = "w-full rounded-xl px-4 py-3 text-sm text-slate-200 outline-none focus:ring-2 focus:ring-indigo-500/50 transition-all bg-slate-800/50 border border-slate-700";
+  const inputClass = "w-full rounded-xl px-4 py-3 text-sm text-slate-900 dark:text-slate-200 outline-none focus:ring-2 focus:ring-indigo-500/50 transition-all bg-slate-100 dark:bg-slate-800/50 border border-slate-300 dark:border-slate-700";
 
   return (
     <motion.div initial={{ opacity: 0 }} animate={{ opacity: 1 }} exit={{ opacity: 0 }}
-      className="fixed inset-0 z-50 flex items-center justify-center p-4 overflow-y-auto bg-slate-950/60 backdrop-blur-sm"
+      className="fixed inset-0 z-50 flex items-center justify-center p-4 overflow-y-auto bg-black/40 dark:bg-slate-950/60 backdrop-blur-sm"
       onClick={onClose}>
       <motion.div initial={{ scale: 0.95, opacity: 0, y: 20 }} animate={{ scale: 1, opacity: 1, y: 0 }} exit={{ scale: 0.95, opacity: 0, y: 20 }}
-        className="w-full max-w-lg p-6 my-8 rounded-3xl bg-slate-900 border border-slate-700/50 shadow-2xl shadow-black/50"
+        className="w-full max-w-lg p-6 my-8 rounded-3xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700/50 shadow-2xl dark:shadow-black/50"
         onClick={(e) => e.stopPropagation()}>
         <div className="flex items-center justify-between mb-6">
-          <h2 className="text-2xl font-bold text-slate-100 flex items-center gap-2">
+          <h2 className="text-2xl font-bold text-slate-900 dark:text-slate-100 flex items-center gap-2">
             <Users className="text-indigo-400" /> Edit Profile
           </h2>
-          <button onClick={onClose} className="p-2 rounded-full hover:bg-slate-800 text-slate-400 hover:text-slate-200 transition-colors"><X size={20} /></button>
+          <button onClick={onClose} className="p-2 rounded-full hover:bg-slate-100 dark:hover:bg-slate-800 text-slate-500 dark:text-slate-400 hover:text-slate-900 dark:hover:text-slate-200 transition-colors"><X size={20} /></button>
         </div>
         <form onSubmit={handleSubmit} className="flex flex-col gap-5">
           <div>
-            <label className="text-sm font-medium mb-1.5 block text-slate-400">Short Bio</label>
+            <label className="text-sm font-medium mb-1.5 block text-slate-600 dark:text-slate-400">Short Bio</label>
             <textarea value={form.bio} onChange={(e) => setForm({ ...form, bio: e.target.value })} className={`${inputClass} h-20 resize-none`} placeholder="I'm a computer science student looking for..." />
           </div>
           <div>
-            <label className="text-sm font-medium mb-1.5 block text-slate-400">Max Budget (MAD/mo)</label>
+            <label className="text-sm font-medium mb-1.5 block text-slate-600 dark:text-slate-400">Max Budget (MAD/mo)</label>
             <input type="number" min={0} value={form.maxBudget} onChange={(e) => setForm({ ...form, maxBudget: e.target.value })} className={inputClass} placeholder="2000" />
           </div>
 
-          <div className="space-y-4 pt-2 border-t border-slate-800">
+          <div className="space-y-4 pt-2 border-t border-slate-200 dark:border-slate-800">
             <div>
-              <label className="text-sm font-medium mb-2 block text-slate-400">Sleep Schedule</label>
+              <label className="text-sm font-medium mb-2 block text-slate-600 dark:text-slate-400">Sleep Schedule</label>
               <div className="flex gap-2">
                 {(["EARLY_BIRD", "FLEXIBLE", "NIGHT_OWL"] as const).map((type) => (
                   <button type="button" key={type}
                     onClick={() => setForm({ ...form, sleepSchedule: type })}
-                    className={`flex-1 py-2 px-3 rounded-xl text-xs font-medium border transition-all ${form.sleepSchedule === type ? "bg-indigo-500/20 border-indigo-500 text-indigo-300" : "bg-slate-800 border-slate-700 text-slate-400 hover:bg-slate-700"}`}>
+                    className={`flex-1 py-2 px-3 rounded-xl text-xs font-medium border transition-all ${form.sleepSchedule === type ? "bg-indigo-500/10 dark:bg-indigo-500/20 border-indigo-500 text-indigo-600 dark:text-indigo-300" : "bg-slate-100 dark:bg-slate-800 border-slate-300 dark:border-slate-700 text-slate-600 dark:text-slate-400 hover:bg-slate-200 dark:hover:bg-slate-700"}`}>
                     {type === "EARLY_BIRD" ? "Early Bird" : type === "NIGHT_OWL" ? "Night Owl" : "Flexible"}
                   </button>
                 ))}
@@ -677,22 +677,22 @@ function EditProfileModal({
             </div>
 
             <div>
-              <label className="text-sm font-medium mb-2 block text-slate-400">Noise Tolerance</label>
+              <label className="text-sm font-medium mb-2 block text-slate-600 dark:text-slate-400">Noise Tolerance</label>
               <div className="flex gap-2">
                 {(["QUIET", "MODERATE", "LOUD"] as const).map((type) => (
                   <button type="button" key={type}
                     onClick={() => setForm({ ...form, noiseLevel: type })}
-                    className={`flex-1 py-2 px-3 rounded-xl text-xs font-medium border transition-all ${form.noiseLevel === type ? "bg-indigo-500/20 border-indigo-500 text-indigo-300" : "bg-slate-800 border-slate-700 text-slate-400 hover:bg-slate-700"}`}>
+                    className={`flex-1 py-2 px-3 rounded-xl text-xs font-medium border transition-all ${form.noiseLevel === type ? "bg-indigo-500/10 dark:bg-indigo-500/20 border-indigo-500 text-indigo-600 dark:text-indigo-300" : "bg-slate-100 dark:bg-slate-800 border-slate-300 dark:border-slate-700 text-slate-600 dark:text-slate-400 hover:bg-slate-200 dark:hover:bg-slate-700"}`}>
                     {type === "QUIET" ? "Quiet" : type === "MODERATE" ? "Moderate" : "Lively"}
                   </button>
                 ))}
               </div>
             </div>
 
-            <div className="flex items-center justify-between p-4 rounded-xl bg-slate-800/50 border border-slate-700">
-              <span className="text-sm font-medium text-slate-300">Smoker?</span>
+            <div className="flex items-center justify-between p-4 rounded-xl bg-slate-100 dark:bg-slate-800/50 border border-slate-300 dark:border-slate-700">
+              <span className="text-sm font-medium text-slate-700 dark:text-slate-300">Smoker?</span>
               <button type="button" onClick={() => setForm({ ...form, isSmoker: !form.isSmoker })}
-                className={`relative inline-flex h-6 w-11 items-center rounded-full transition-colors focus:outline-none ${form.isSmoker ? 'bg-rose-500' : 'bg-slate-600'}`}>
+                className={`relative inline-flex h-6 w-11 items-center rounded-full transition-colors focus:outline-none ${form.isSmoker ? 'bg-rose-500' : 'bg-slate-300 dark:bg-slate-600'}`}>
                 <span className={`inline-block h-4 w-4 transform rounded-full bg-white transition-transform ${form.isSmoker ? 'translate-x-6' : 'translate-x-1'}`} />
               </button>
             </div>

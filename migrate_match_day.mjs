@@ -1,6 +1,6 @@
 import mysql from "mysql2/promise";
 
-const conn = await mysql.createConnection("mysql://root:2003@localhost:3306/nexos_zone");
+const conn = await mysql.createConnection("mysql://root:2003@localhost:3306/Nexus_zone");
 
 // Check if matchDay column already exists
 const [columns] = await conn.execute("SHOW COLUMNS FROM `arena_Matches` LIKE 'matchDay'");

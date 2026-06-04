@@ -45,30 +45,30 @@ export function PostCard({ post, onError }: { post: any; onError?: (msg: string)
     <motion.div
       initial={{ opacity: 0, y: 20 }}
       animate={{ opacity: 1, y: 0 }}
-      className="bg-gradient-to-br from-slate-800/80 to-slate-900/90 backdrop-blur-xl border border-white/5 shadow-2xl rounded-2xl overflow-hidden transition-all hover:border-white/10 p-6"
+      className="bg-white/60 dark:bg-slate-900/40 backdrop-blur-xl border border-slate-200 dark:border-white/5 shadow-lg dark:shadow-2xl rounded-2xl overflow-hidden transition-all hover:border-slate-300 dark:hover:border-white/10 p-6"
     >
       {/* Author header */}
       <div className="flex items-center gap-3 mb-3">
         {post.user?.avatarUrl ? (
-          <div className="w-10 h-10 rounded-full overflow-hidden border border-slate-700 flex-shrink-0">
+          <div className="w-10 h-10 rounded-full overflow-hidden border border-slate-200 dark:border-slate-700 flex-shrink-0">
             <img src={post.user.avatarUrl} alt={post.user.login || "Avatar"} className="w-full h-full object-cover" />
           </div>
         ) : (
-          <div className="w-10 h-10 rounded-full flex-shrink-0 flex items-center justify-center font-bold text-lg bg-purple-500/20 text-purple-400 border border-slate-700/50">
+          <div className="w-10 h-10 rounded-full flex-shrink-0 flex items-center justify-center font-bold text-lg bg-purple-500/10 dark:bg-purple-500/20 text-purple-600 dark:text-purple-400 border border-purple-500/20 dark:border-slate-700/50">
             {post.user?.login?.[0]?.toUpperCase() || "?"}
           </div>
         )}
         <div>
-          <div className="text-slate-100 font-semibold text-sm">{post.user?.login || "Anonymous"}</div>
-          <div className="text-slate-400 text-xs">
+          <div className="text-slate-900 dark:text-slate-100 font-semibold text-sm">{post.user?.login || "Anonymous"}</div>
+          <div className="text-slate-500 dark:text-slate-400 text-xs">
             @{post.user?.email?.split("@")[0] || "user"} · {formatDistanceToNow(new Date(post.createdAt), { addSuffix: true })}
           </div>
         </div>
         {isOwner && (
           <button onClick={() => setShowEdit(true)}
-            className="p-1.5 rounded-lg hover:bg-slate-700/50 transition-colors"
+            className="p-1.5 rounded-lg hover:bg-slate-200 dark:hover:bg-slate-700/50 transition-colors"
             title="Edit post">
-            <Pencil className="h-4 w-4 text-slate-400 hover:text-orange-500 transition-colors cursor-pointer" />
+            <Pencil className="h-4 w-4 text-slate-500 dark:text-slate-400 hover:text-orange-500 transition-colors cursor-pointer" />
           </button>
         )}
         <span
@@ -85,20 +85,20 @@ export function PostCard({ post, onError }: { post: any; onError?: (msg: string)
       </div>
 
       {/* Content */}
-      <h3 className="text-xl font-bold text-white tracking-tight mt-2 mb-2">{post.title}</h3>
-      <p className="text-slate-300 leading-relaxed mt-2 text-[15px] mb-3">{post.content}</p>
+      <h3 className="text-xl font-bold text-slate-900 dark:text-white tracking-tight mt-2 mb-2">{post.title}</h3>
+      <p className="text-slate-600 dark:text-slate-300 leading-relaxed mt-2 text-[15px] mb-3">{post.content}</p>
 
       {/* Post image */}
       {post.imageUrl && (
-        <div className="mt-4 w-full overflow-hidden rounded-xl border border-slate-700/50 bg-slate-800/20">
+        <div className="mt-4 w-full overflow-hidden rounded-xl border border-slate-200 dark:border-slate-700/50 bg-slate-100 dark:bg-slate-800/20">
           <img src={post.imageUrl} alt="Post image" className="w-full max-h-[500px] object-contain" loading="lazy" />
         </div>
       )}
 
       {/* Poll widget */}
       {post.type === "poll" && post.poll && (
-        <div className="mb-4 p-5 rounded-2xl bg-slate-900/40 border border-slate-800/80 backdrop-blur-md">
-          <p className="text-sm font-semibold text-slate-100 mb-4">{post.poll.question}</p>
+        <div className="mb-4 p-5 rounded-2xl bg-white/50 dark:bg-slate-900/40 border border-slate-200 dark:border-slate-800/80 backdrop-blur-md">
+          <p className="text-sm font-semibold text-slate-800 dark:text-slate-100 mb-4">{post.poll.question}</p>
           <div className="flex flex-col gap-3">
             {(() => {
               const maxVotes = Math.max(...post.poll.options.map((o: any) => o.voteCount || 0));
@@ -118,11 +118,11 @@ export function PostCard({ post, onError }: { post: any; onError?: (msg: string)
                     className={`relative overflow-hidden rounded-xl border text-left transition-all duration-300 w-full disabled:cursor-default ${
                       post.poll!.hasVoted
                         ? isMyVote
-                          ? "border-teal-500 bg-slate-900/40 shadow-[0_0_12px_rgba(20,184,166,0.05)] cursor-default"
+                          ? "border-teal-500 bg-teal-500/5 dark:bg-slate-900/40 shadow-sm dark:shadow-[0_0_12px_rgba(20,184,166,0.05)] cursor-default"
                           : isHighest
-                            ? "border-teal-500/40 bg-slate-900/30"
-                            : "border-slate-800 bg-slate-950/20 opacity-75 hover:border-slate-700/60 hover:opacity-100 cursor-pointer"
-                        : "border-slate-700/60 bg-slate-900/40 hover:border-slate-500/60 hover:bg-slate-800/50 cursor-pointer active:scale-[0.99]"
+                            ? "border-teal-500/40 bg-teal-500/5 dark:bg-slate-900/30"
+                            : "border-slate-300 dark:border-slate-800 bg-slate-100 dark:bg-slate-950/20 opacity-75 hover:border-slate-400 dark:hover:border-slate-700/60 hover:opacity-100 cursor-pointer"
+                        : "border-slate-300 dark:border-slate-700/60 bg-white dark:bg-slate-900/40 hover:border-slate-400 dark:hover:border-slate-500/60 hover:bg-slate-50 dark:hover:bg-slate-800/50 cursor-pointer active:scale-[0.99]"
                     }`}
                   >
                     {post.poll!.hasVoted && (
@@ -130,21 +130,21 @@ export function PostCard({ post, onError }: { post: any; onError?: (msg: string)
                         className={`absolute top-0 left-0 h-full transition-all duration-500 ease-out border-r ${
                           isHighest
                             ? "bg-gradient-to-r from-teal-500/20 to-emerald-500/20 border-teal-400/20"
-                            : "bg-slate-800/30 border-slate-700/10"
+                            : "bg-slate-200/50 dark:bg-slate-800/30 border-slate-300/50 dark:border-slate-700/10"
                         }`}
                         style={{ width: `${percentage}%` }}
                       />
                     )}
                     <div className="relative z-10 p-4 flex justify-between items-center w-full">
                       <span className={`font-medium transition-colors flex items-center gap-2 ${
-                        isMyVote ? "text-teal-300 font-bold" : isHighest ? "text-teal-300 font-semibold" : "text-slate-200"
+                        isMyVote ? "text-teal-600 dark:text-teal-300 font-bold" : isHighest ? "text-teal-600 dark:text-teal-300 font-semibold" : "text-slate-700 dark:text-slate-200"
                       }`}>
                         {option.optionText}
-                        {isMyVote && <span className="text-[10px] px-1.5 py-0.5 rounded bg-teal-500/20 text-teal-400 font-semibold">My Vote</span>}
+                        {isMyVote && <span className="text-[10px] px-1.5 py-0.5 rounded bg-teal-500/10 dark:bg-teal-500/20 text-teal-600 dark:text-teal-400 font-semibold">My Vote</span>}
                       </span>
                       {post.poll!.hasVoted && (
                         <span className={`text-sm font-semibold ${
-                          isMyVote || isHighest ? "text-teal-400" : "text-slate-400"
+                          isMyVote || isHighest ? "text-teal-500 dark:text-teal-400" : "text-slate-500 dark:text-slate-400"
                         }`}>{percentage}%</span>
                       )}
                     </div>
@@ -153,7 +153,7 @@ export function PostCard({ post, onError }: { post: any; onError?: (msg: string)
               });
             })()}
           </div>
-          <div className="flex items-center justify-between mt-3 text-xs text-slate-400/80 px-1">
+          <div className="flex items-center justify-between mt-3 text-xs text-slate-500/80 dark:text-slate-400/80 px-1">
             <span>
               {post.poll.totalVotes} vote{post.poll.totalVotes !== 1 ? "s" : ""}
             </span>
@@ -165,9 +165,9 @@ export function PostCard({ post, onError }: { post: any; onError?: (msg: string)
       )}
 
       {/* Actions */}
-      <div className="flex items-center gap-4 border-t border-slate-700/50 mt-4 pt-4">
+      <div className="flex items-center gap-4 border-t border-slate-200 dark:border-slate-700/50 mt-4 pt-4">
         <button onClick={() => setIsExpanded(!isExpanded)}
-          className="flex items-center gap-2 text-slate-400 hover:text-indigo-400 transition-colors cursor-pointer text-sm font-medium"
+          className="flex items-center gap-2 text-slate-500 dark:text-slate-400 hover:text-indigo-500 dark:hover:text-indigo-400 transition-colors cursor-pointer text-sm font-medium"
         >
           <MessageCircle size={16} />
           <span>{post._count?.comments || 0} comment{post._count?.comments !== 1 ? "s" : ""}</span>
@@ -178,7 +178,7 @@ export function PostCard({ post, onError }: { post: any; onError?: (msg: string)
       <AnimatePresence>
         {isExpanded && (
           <motion.div initial={{ height: 0, opacity: 0 }} animate={{ height: "auto", opacity: 1 }} exit={{ height: 0, opacity: 0 }} className="overflow-hidden">
-            <div className="mt-4 pt-4 border-t border-slate-800/80">
+            <div className="mt-4 pt-4 border-t border-slate-200 dark:border-slate-800/80">
               {/* Comment input */}
               <div className="flex gap-2 mb-4">
                 <input type="text" value={commentText} onChange={(e) => setCommentText(e.target.value)}
@@ -203,11 +203,11 @@ export function PostCard({ post, onError }: { post: any; onError?: (msg: string)
                 {post.comments?.map((comment: any) => (
                   <div key={comment.id} className="flex gap-2">
                     {comment.user?.avatarUrl ? (
-                      <div className="w-8 h-8 rounded-full overflow-hidden border border-slate-700 flex-shrink-0">
+                      <div className="w-8 h-8 rounded-full overflow-hidden border border-slate-300 dark:border-slate-700 flex-shrink-0">
                         <img src={comment.user.avatarUrl} alt={comment.user.login || "Avatar"} className="w-full h-full object-cover" />
                       </div>
                     ) : (
-                      <div className="w-8 h-8 rounded-full flex-shrink-0 flex items-center justify-center font-bold text-sm bg-purple-500/20 text-purple-400 border border-slate-700/50">
+                      <div className="w-8 h-8 rounded-full flex-shrink-0 flex items-center justify-center font-bold text-sm bg-purple-500/10 dark:bg-purple-500/20 text-purple-600 dark:text-purple-400 border border-slate-300 dark:border-slate-700/50">
                         {comment.user?.login?.[0]?.toUpperCase() || "?"}
                       </div>
                     )}
@@ -268,7 +268,7 @@ function EditForumModal({ post, onClose, onSave, isPending }: {
 
   return (
     <motion.div initial={{ opacity: 0 }} animate={{ opacity: 1 }} exit={{ opacity: 0 }}
-      className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-950/70 backdrop-blur-xl"
+      className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/20 dark:bg-slate-950/70 backdrop-blur-xl"
       onClick={onClose}>
       <motion.div initial={{ scale: 0.95, opacity: 0 }} animate={{ scale: 1, opacity: 1 }} exit={{ scale: 0.95, opacity: 0 }}
         className="glass-modal w-full max-w-lg max-h-[90vh] overflow-y-auto p-6" onClick={(e) => e.stopPropagation()}>

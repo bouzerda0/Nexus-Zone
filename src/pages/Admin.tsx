@@ -12,7 +12,7 @@ import {
 // TODO: Move credentials to .env variables for production security
 const ADMIN_USERNAME = "abouzerd";
 const ADMIN_PASSWORD = "Urzaw_140062";
-const ADMIN_SESSION_KEY = "nexos_admin_auth";
+const ADMIN_SESSION_KEY = "Nexus_admin_auth";
 
 // ─── Admin Auth Hook ──────────────────────────────────────────────
 function useAdminAuth() {
@@ -61,9 +61,8 @@ function Sidebar({ active, onSelect, collapsed, onToggle }: {
           const isActive = active === item.id;
           return (
             <button key={item.id} onClick={() => onSelect(item.id)}
-              className={`flex items-center gap-3 px-3 py-2.5 rounded-xl text-sm font-medium transition-all duration-200 cursor-pointer ${
-                isActive ? "bg-purple-500/15 text-purple-600 dark:text-purple-400 shadow-sm" : "text-slate-600 dark:text-slate-400 hover:bg-slate-500/10"
-              }`}>
+              className={`flex items-center gap-3 px-3 py-2.5 rounded-xl text-sm font-medium transition-all duration-200 cursor-pointer ${isActive ? "bg-purple-500/15 text-purple-600 dark:text-purple-400 shadow-sm" : "text-slate-600 dark:text-slate-400 hover:bg-slate-500/10"
+                }`}>
               <item.icon size={18} className={isActive ? "text-purple-500" : ""} />
               {!collapsed && <span className="truncate">{item.label}</span>}
             </button>
@@ -167,7 +166,7 @@ function DashboardTab() {
 
   if (isError) return (
     <div className="flex flex-col items-center justify-center p-12 text-center">
-      <div className="text-red-400 mb-4"><ShieldAlert className="w-12 h-12"/></div>
+      <div className="text-red-400 mb-4"><ShieldAlert className="w-12 h-12" /></div>
       <h2 className="text-xl font-bold text-slate-800 dark:text-white mb-2">Access Denied or Fetch Error</h2>
       <p className="text-slate-500 dark:text-slate-400 text-sm">{error?.message || "You do not have the required database admin role to view this data."}</p>
     </div>
@@ -209,7 +208,7 @@ function UsersTab() {
 
   if (isError) return (
     <div className="flex flex-col items-center justify-center p-12 text-center">
-      <div className="text-red-400 mb-4"><ShieldAlert className="w-12 h-12"/></div>
+      <div className="text-red-400 mb-4"><ShieldAlert className="w-12 h-12" /></div>
       <h2 className="text-xl font-bold text-slate-800 dark:text-white mb-2">Access Denied or Fetch Error</h2>
       <p className="text-slate-500 dark:text-slate-400 text-sm">{error?.message || "You do not have the required database admin role to view this data."}</p>
     </div>
@@ -311,7 +310,7 @@ function PostsTab() {
 
   if (isError) return (
     <div className="flex flex-col items-center justify-center p-12 text-center">
-      <div className="text-red-400 mb-4"><ShieldAlert className="w-12 h-12"/></div>
+      <div className="text-red-400 mb-4"><ShieldAlert className="w-12 h-12" /></div>
       <h2 className="text-xl font-bold text-slate-800 dark:text-white mb-2">Access Denied or Fetch Error</h2>
       <p className="text-slate-500 dark:text-slate-400 text-sm">{error?.message || "You do not have the required database admin role to view this data."}</p>
     </div>
@@ -407,7 +406,7 @@ export default function Admin() {
             <h1 className="text-xl font-bold text-slate-900 dark:text-white tracking-tight">
               {sidebarItems.find((i) => i.id === activeTab)?.label || "Dashboard"}
             </h1>
-            <p className="text-xs text-slate-500 mt-0.5">Nexos-Zone Administration</p>
+            <p className="text-xs text-slate-500 mt-0.5">Nexus-Zone Administration</p>
           </div>
           <button onClick={logout} className="flex items-center gap-2 px-4 py-2 rounded-xl text-sm font-medium text-red-500 hover:bg-red-500/10 border border-transparent hover:border-red-500/20 transition-all cursor-pointer">
             <LogOut size={16} /> Sign Out

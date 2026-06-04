@@ -238,9 +238,9 @@ function CreateForumModal({ onClose, setToast }: { onClose: () => void; setToast
             <div>
               <label className="text-sm font-medium mb-2 block" style={{ color: "hsl(var(--foreground) / 0.7)" }}>Upload Image</label>
               {!previewUrl ? (
-                <label className="border-2 border-dashed border-slate-700 bg-slate-800/30 hover:bg-slate-800/50 rounded-xl p-4 sm:p-6 flex flex-col items-center justify-center cursor-pointer transition-colors w-full box-border h-40">
-                  <UploadCloud size={32} className="mb-3 text-slate-400" />
-                  <span className="text-sm text-slate-300 font-medium">Click to upload or drag and drop</span>
+                <label className="border-2 border-dashed border-slate-300 dark:border-slate-700 bg-slate-100 dark:bg-slate-800/30 hover:bg-slate-200 dark:hover:bg-slate-800/50 rounded-xl p-4 sm:p-6 flex flex-col items-center justify-center cursor-pointer transition-colors w-full box-border h-40">
+                  <UploadCloud size={32} className="mb-3 text-slate-500 dark:text-slate-400" />
+                  <span className="text-sm text-slate-700 dark:text-slate-300 font-medium">Click to upload or drag and drop</span>
                   <span className="text-xs text-slate-500 mt-1">SVG, PNG, JPG or GIF (max. 800x400px)</span>
                   <input
                     type="file"
@@ -256,7 +256,7 @@ function CreateForumModal({ onClose, setToast }: { onClose: () => void; setToast
                   />
                 </label>
               ) : (
-                <div className="relative rounded-xl overflow-hidden bg-slate-800/30 border border-slate-700 h-40 flex items-center justify-center">
+                <div className="relative rounded-xl overflow-hidden bg-slate-100 dark:bg-slate-800/30 border border-slate-300 dark:border-slate-700 h-40 flex items-center justify-center">
                   <img src={previewUrl} alt="Preview" className="max-h-full max-w-full object-contain" />
                   <button
                     type="button"
@@ -332,9 +332,9 @@ function CreateForumModal({ onClose, setToast }: { onClose: () => void; setToast
                   </div>
                 </div>
                 {!previewUrl ? (
-                  <label className="border border-dashed border-slate-700 bg-slate-800/10 hover:bg-slate-800/20 rounded-xl p-3 flex flex-col items-center justify-center cursor-pointer transition-colors w-full box-border h-24">
-                    <UploadCloud size={24} className="mb-1 text-slate-400" />
-                    <span className="text-xs text-slate-300 font-medium">Or click to upload cover image file</span>
+                  <label className="border border-dashed border-slate-300 dark:border-slate-700 bg-slate-100 dark:bg-slate-800/10 hover:bg-slate-200 dark:hover:bg-slate-800/20 rounded-xl p-3 flex flex-col items-center justify-center cursor-pointer transition-colors w-full box-border h-24">
+                    <UploadCloud size={24} className="mb-1 text-slate-500 dark:text-slate-400" />
+                    <span className="text-xs text-slate-700 dark:text-slate-300 font-medium">Or click to upload cover image file</span>
                     <input
                       type="file"
                       accept="image/*"
@@ -349,7 +349,7 @@ function CreateForumModal({ onClose, setToast }: { onClose: () => void; setToast
                     />
                   </label>
                 ) : (
-                  <div className="relative rounded-xl overflow-hidden bg-slate-800/30 border border-slate-700 h-28 flex items-center justify-center">
+                  <div className="relative rounded-xl overflow-hidden bg-slate-100 dark:bg-slate-800/30 border border-slate-300 dark:border-slate-700 h-28 flex items-center justify-center">
                     <img src={previewUrl} alt="Preview" className="max-h-full max-w-full object-contain" />
                     <button
                       type="button"

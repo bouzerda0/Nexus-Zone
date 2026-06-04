@@ -1,6 +1,6 @@
 import mysql from "mysql2/promise";
 
-const connectionUri = process.env.DATABASE_URL || "mysql://root:2003@localhost:3306/nexos_zone";
+const connectionUri = process.env.DATABASE_URL || "mysql://root:2003@localhost:3306/Nexus_zone";
 
 async function main() {
   const connection = await mysql.createConnection(connectionUri);

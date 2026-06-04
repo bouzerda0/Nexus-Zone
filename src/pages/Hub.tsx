@@ -255,23 +255,23 @@ function HubEventActivityItem({ event }: { event: any }) {
 
   return (
     <Link to="/forum" className="block mb-3 select-none">
-      <div className="bg-slate-900/40 backdrop-blur-md border border-slate-800 rounded-2xl p-4 flex items-center gap-4 relative overflow-hidden transition-all hover:bg-slate-800/60 hover:border-indigo-500/50 group cursor-pointer border-l-4 border-l-indigo-500">
-        <div className="bg-indigo-500/10 border border-indigo-500/20 text-indigo-400 p-3 rounded-xl shadow-[0_0_15px_rgba(99,102,241,0.1)]">
+      <div className="bg-white/60 dark:bg-slate-900/40 backdrop-blur-md border border-slate-200 dark:border-slate-800 rounded-2xl p-4 flex items-center gap-4 relative overflow-hidden transition-all hover:bg-slate-50 dark:hover:bg-slate-800/60 hover:border-indigo-400 dark:hover:border-indigo-500/50 group cursor-pointer border-l-4 border-l-indigo-500">
+        <div className="bg-indigo-500/10 border border-indigo-500/20 text-indigo-600 dark:text-indigo-400 p-3 rounded-xl shadow-[0_0_15px_rgba(99,102,241,0.1)]">
           <CalendarDays size={20} />
         </div>
         <div className="flex-1 flex flex-col min-w-0">
-          <span className="text-xs text-indigo-400 font-bold uppercase tracking-wider mb-1">
+          <span className="text-xs text-indigo-600 dark:text-indigo-400 font-bold uppercase tracking-wider mb-1">
             New Event Shared
           </span>
-          <h4 className="text-white font-bold text-base line-clamp-1">
+          <h4 className="text-slate-900 dark:text-white font-bold text-base line-clamp-1">
             {event.title}
           </h4>
-          <span className="text-slate-400 text-sm flex items-center gap-1.5 mt-1">
-            <CalendarDays size={14} className="text-indigo-400/80" />
+          <span className="text-slate-600 dark:text-slate-400 text-sm flex items-center gap-1.5 mt-1">
+            <CalendarDays size={14} className="text-indigo-500/80 dark:text-indigo-400/80" />
             {eventDateStr}
           </span>
         </div>
-        <ChevronRight size={18} className="text-slate-500 group-hover:text-white group-hover:translate-x-1 transition-all shrink-0" />
+        <ChevronRight size={18} className="text-slate-400 dark:text-slate-500 group-hover:text-slate-900 dark:group-hover:text-white group-hover:translate-x-1 transition-all shrink-0" />
       </div>
     </Link>
   );

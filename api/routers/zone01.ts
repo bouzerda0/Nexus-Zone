@@ -243,7 +243,7 @@ export const zone01Router = createRouter({
           headers: {
             Authorization: `Basic ${encodedCredentials}`,
             "Content-Type": "application/json",
-            "User-Agent": "NexosZone/1.0",
+            "User-Agent": "NexusZone/1.0",
           },
           body: JSON.stringify({}),
         });
