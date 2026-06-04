@@ -13,7 +13,7 @@ const PROFILE_AND_XP_QUERY = `
       id
       login
       attrs
-      transactions(
+      xp_transactions: transactions(
         where: {
           type: { _eq: "xp" }
           path: { _nlike: "%piscine%" }
@@ -22,6 +22,15 @@ const PROFILE_AND_XP_QUERY = `
       ) {
         amount
         path
+        createdAt
+      }
+      skill_transactions: transactions(
+        where: {
+          type: { _like: "skill_%" }
+        }
+      ) {
+        type
+        amount
         createdAt
       }
     }
@@ -36,6 +45,7 @@ export const zone01Router = createRouter({
   getProfile: authedQuery
     .input(z.object({ login: z.string() }))
     .query(async ({ input, ctx }) => {
+      console.log("SERVER DEBUG - Received login input:", input.login);
       const db = getDb();
       const [user] = await db.select().from(users).where(eq(users.login, input.login));
 
@@ -47,22 +57,11 @@ export const zone01Router = createRouter({
       }
 
       if (!ctx.intraToken) {
-        // Fallback if Intra token is missing (e.g. legacy session or cookie issue)
-        return {
-          id: user.id,
-          login: user.login,
-          firstName: "",
-          lastName: "",
-          avatarUrl: user.avatarUrl,
-          totalXp: 0,
-          recentTransactions: [] as Array<{ amount: number; project: string; createdAt: string }>,
-          bio: user.bio,
-          githubUrl: user.githubUrl,
-          linkedinUrl: user.linkedinUrl,
-          discordUsername: user.discordUsername,
-          portfolioUrl: user.portfolioUrl,
-          skills: user.skills,
-        };
+        console.error("SERVER DEBUG - Missing intraToken! Cannot fetch public profile without auth token.");
+        throw new TRPCError({
+          code: "UNAUTHORIZED",
+          message: "Missing Intra token. Cannot fetch profile data.",
+        });
       }
 
       // Fetch real data from GraphQL
@@ -70,7 +69,7 @@ export const zone01Router = createRouter({
         query getPublicProfile($login: String!) {
           user(where: {login: {_eq: $login}}) {
             attrs
-            transactions(
+            xp_transactions: transactions(
               where: {
                 type: { _eq: "xp" }
                 path: { _nlike: "%piscine%" }
@@ -81,11 +80,31 @@ export const zone01Router = createRouter({
               path
               createdAt
             }
+            skill_transactions: transactions(
+              where: {
+                type: { _like: "skill_%" }
+              }
+            ) {
+              type
+              amount
+              createdAt
+            }
+            level_transactions: transactions(
+              where: {
+                type: { _eq: "level" }
+                path: { _nlike: "%piscine%" }
+              }
+              order_by: { amount: desc }
+              limit: 1
+            ) {
+              amount
+            }
           }
         }
       `;
 
       try {
+        console.log("SENDING GQL QUERY:", PUBLIC_PROFILE_QUERY, "VARIABLES:", { login: input.login });
         const gqlRes = await fetch(`${env.intraDomain}/api/graphql-engine/v1/graphql`, {
           method: "POST",
           headers: {
@@ -99,6 +118,8 @@ export const zone01Router = createRouter({
         });
 
         if (!gqlRes.ok) {
+          const text = await gqlRes.text();
+          console.error("SERVER DEBUG - Intra Fetch Failed:", text);
           throw new Error("Failed to reach Zone01 API");
         }
 
@@ -106,7 +127,7 @@ export const zone01Router = createRouter({
         
         if (gqlData.errors) {
           console.error("GraphQL Error:", gqlData.errors);
-          throw new Error("GraphQL validation failed");
+          throw new Error("GraphQL validation failed: " + JSON.stringify(gqlData.errors));
         }
 
         const zoneUser = gqlData.data?.user?.[0];
@@ -120,27 +141,40 @@ export const zone01Router = createRouter({
              avatarUrl: user.avatarUrl,
              totalXp: 0,
              recentTransactions: [],
+             skillsData: [],
              bio: user.bio,
              githubUrl: user.githubUrl,
              linkedinUrl: user.linkedinUrl,
-             discordUsername: user.discordUsername,
              portfolioUrl: user.portfolioUrl,
              skills: user.skills,
+             cohort: null as string | null,
+             level: 0,
            };
         }
 
-        const totalXp = zoneUser.transactions?.reduce(
+        const totalXp = zoneUser.xp_transactions?.reduce(
           (sum: number, tx: any) => sum + (tx.amount || 0),
           0
         ) || 0;
 
-        const recentTransactions = (zoneUser.transactions || [])
+        const recentTransactions = (zoneUser.xp_transactions || [])
           .slice(0, 10)
           .map((tx: any) => ({
             amount: tx.amount,
             project: tx.path.split("/").pop() || "unknown",
             createdAt: tx.createdAt,
           }));
+
+        let parsedCohort: string | null = null;
+        if (zoneUser.attrs) {
+          const rawCohort = zoneUser.attrs.cohort || zoneUser.attrs.promo || zoneUser.attrs.Promo;
+          if (typeof rawCohort === "string") {
+            const match = rawCohort.match(/cohort[ -_]?(\d+)/i) || rawCohort.match(/oujda-(\d+)/i) || rawCohort.match(/(\d+)/);
+            parsedCohort = match ? match[1] : rawCohort;
+          } else if (typeof rawCohort === "number") {
+            parsedCohort = rawCohort.toString();
+          }
+        }
 
         return {
           id: user.id,
@@ -150,31 +184,23 @@ export const zone01Router = createRouter({
           avatarUrl: user.avatarUrl,
           totalXp,
           recentTransactions,
+          skillsData: zoneUser.skill_transactions || [],
           bio: user.bio,
           githubUrl: user.githubUrl,
           linkedinUrl: user.linkedinUrl,
           discordUsername: user.discordUsername,
           portfolioUrl: user.portfolioUrl,
           skills: user.skills,
+          cohort: parsedCohort,
+          level: zoneUser.level_transactions?.[0]?.amount ?? 0,
         };
-      } catch (err) {
+      } catch (err: any) {
+        console.error("SERVER DEBUG - Exact Error:", err);
         console.error("GraphQL profile fetch error:", err);
-        // Fallback gracefully so the profile still loads
-        return {
-          id: user.id,
-          login: user.login,
-          firstName: "",
-          lastName: "",
-          avatarUrl: user.avatarUrl,
-          totalXp: 0,
-          recentTransactions: [],
-          bio: user.bio,
-          githubUrl: user.githubUrl,
-          linkedinUrl: user.linkedinUrl,
-          discordUsername: user.discordUsername,
-          portfolioUrl: user.portfolioUrl,
-          skills: user.skills,
-        };
+        throw new TRPCError({
+          code: "INTERNAL_SERVER_ERROR",
+          message: "Failed to fetch from Intra: " + err.message,
+        });
       }
     }),
 
@@ -328,19 +354,19 @@ export const zone01Router = createRouter({
       }
 
       // ── Step 4: Compute XP ─────────────────────────────────────
-      const transactions: Array<{
+      const xpTransactions: Array<{
         amount: number;
         path: string;
         createdAt: string;
-      }> = user.transactions || [];
+      }> = user.xp_transactions || [];
 
-      const totalXp = transactions.reduce(
+      const totalXp = xpTransactions.reduce(
         (sum: number, t: { amount: number }) => sum + t.amount,
         0
       );
 
       // Extract project name from path (last segment)
-      const recentTransactions = transactions.slice(0, 10).map((t) => ({
+      const recentTransactions = xpTransactions.slice(0, 10).map((t) => ({
         amount: t.amount,
         project: t.path.split("/").filter(Boolean).pop() || t.path,
         createdAt: t.createdAt,
@@ -353,6 +379,7 @@ export const zone01Router = createRouter({
         avatarUrl,
         totalXp,
         recentTransactions,
+        skillsData: user.skill_transactions || [],
       };
     }),
 

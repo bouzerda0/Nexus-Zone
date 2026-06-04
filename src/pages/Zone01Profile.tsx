@@ -9,26 +9,32 @@ import {
   Loader2,
   Star,
   Trophy,
-  CalendarDays,
   Github,
   Linkedin,
   MessageSquare,
   Globe,
   Edit,
   X,
+  ChevronsUp,
 } from "lucide-react";
 import { Link, useParams } from "react-router";
 import { useAuth } from "@/hooks/useAuth";
+import SkillRadar from "@/components/SkillRadar";
 
 // ── XP level calculation ─────────────────────────────────────────────
-function computeLevel(xp: number): { level: number; progress: number } {
-  // Zone 01 uses a logarithmic level curve
-  if (xp <= 0) return { level: 0, progress: 0 };
-  const level = Math.floor(Math.log2(xp / 1000 + 1));
-  const currentLevelXp = (Math.pow(2, level) - 1) * 1000;
-  const nextLevelXp = (Math.pow(2, level + 1) - 1) * 1000;
-  const progress = ((xp - currentLevelXp) / (nextLevelXp - currentLevelXp)) * 100;
-  return { level, progress: Math.min(Math.max(progress, 0), 100) };
+// ── GraphQL Skills Mapping Helper ────────────────────────────────────
+function mapIntraSkills(transactions: Array<{ type: string; amount: number }>) {
+  if (!transactions || !Array.isArray(transactions)) return [];
+  const skillsMap: Record<string, number> = {};
+  transactions.forEach((tx) => {
+    if (!tx.type) return;
+    const name = tx.type.replace("skill_", "").toUpperCase();
+    skillsMap[name] = Math.max(skillsMap[name] || 0, tx.amount);
+  });
+  return Object.entries(skillsMap).map(([subject, value]) => ({
+    subject,
+    value,
+  }));
 }
 
 function formatXp(xp: number): string {
@@ -108,13 +114,12 @@ export default function Zone01Profile() {
   const { user: currentUser } = useAuth();
   
   const [showEditModal, setShowEditModal] = useState(false);
+  const [showAllSkills, setShowAllSkills] = useState(false);
   const [editBio, setEditBio] = useState("");
   const [editGithubUrl, setEditGithubUrl] = useState("");
   const [editLinkedinUrl, setEditLinkedinUrl] = useState("");
   const [editDiscordUsername, setEditDiscordUsername] = useState("");
   const [editPortfolioUrl, setEditPortfolioUrl] = useState("");
-  const [editSkills, setEditSkills] = useState("");
-
   const { data: profileData, isLoading, error, refetch } = trpc.zone01.getProfile.useQuery(
     { login: login || "" },
     { enabled: !!login, retry: false }
@@ -127,7 +132,6 @@ export default function Zone01Profile() {
       setEditLinkedinUrl(profileData.linkedinUrl || "");
       setEditDiscordUsername(profileData.discordUsername || "");
       setEditPortfolioUrl(profileData.portfolioUrl || "");
-      setEditSkills(profileData.skills || "");
     }
   }, [profileData]);
 
@@ -146,11 +150,18 @@ export default function Zone01Profile() {
       linkedinUrl: editLinkedinUrl,
       discordUsername: editDiscordUsername,
       portfolioUrl: editPortfolioUrl,
-      skills: editSkills,
     });
   };
 
-  const level = profileData ? computeLevel(profileData.totalXp) : null;
+  const realLevelFull = (profileData as any)?.level ?? 0;
+  const displayLevel = Math.floor(realLevelFull);
+  const displayProgress = Math.round((realLevelFull % 1) * 100) || 0;
+  const skillsArray = profileData?.skills
+    ? profileData.skills
+        .split(",")
+        .map((s: string) => s.trim())
+        .filter(Boolean)
+    : [];
 
   if (isLoading) {
     return (
@@ -245,9 +256,14 @@ export default function Zone01Profile() {
       </motion.div>
 
       {/* ── Bento Grid ───────────────────────────────────────── */}
-      <div className="grid grid-cols-1 md:grid-cols-3 lg:grid-cols-4 gap-5 auto-rows-min">
-        {/* ── Profile Card (2×2) ──────────────────────────────── */}
-        <BentoCell className="col-span-1 md:col-span-2 md:row-span-2 p-8" delay={0.05}>
+      <div className="grid grid-cols-1 md:grid-cols-12 gap-6 max-w-7xl mx-auto w-full">
+        {/* ── Profile Card ──────────────────────────────── */}
+        <motion.div
+          initial={{ opacity: 0, y: 28 }}
+          animate={{ opacity: 1, y: 0 }}
+          transition={{ duration: 0.5, delay: 0.05, ease: [0.22, 1, 0.36, 1] }}
+          className="col-span-1 md:col-span-12 lg:col-span-5 lg:row-span-2 flex flex-col relative overflow-hidden bg-slate-900/40 backdrop-blur-xl border border-slate-700/50 rounded-3xl p-6 shadow-xl"
+        >
           {/* Decorative gradient orb */}
           <div
             className="absolute -bottom-24 -left-24 w-56 h-56 rounded-full pointer-events-none opacity-40"
@@ -318,7 +334,7 @@ export default function Zone01Profile() {
                 }}
               >
                 <Star size={12} />
-                Level {level?.level ?? 0}
+                Level {displayLevel}
               </span>
               <span
                 className="flex items-center gap-1.5 text-xs px-3 py-1.5 rounded-full"
@@ -373,13 +389,20 @@ export default function Zone01Profile() {
               )}
               {profileData.discordUsername && (
                 <div
-                  className="p-2 rounded-full bg-slate-800/30 text-slate-400 hover:bg-teal-500/10 hover:text-teal-400 border border-transparent hover:border-teal-500/30 transition-all duration-300 relative group cursor-pointer"
+                  className="p-2 rounded-full bg-slate-800/30 text-slate-400 hover:bg-[#5865F2]/10 hover:text-[#5865F2] border border-transparent hover:border-[#5865F2]/30 transition-all duration-300 relative group cursor-pointer"
                   onClick={() => {
                     navigator.clipboard.writeText(profileData.discordUsername || "");
                     alert("Discord username copied to clipboard!");
                   }}
                 >
-                  <MessageSquare size={18} />
+                  <svg
+                    width="18"
+                    height="18"
+                    viewBox="0 0 127.14 96.36"
+                    fill="currentColor"
+                  >
+                    <path d="M107.7,8.07A105.15,105.15,0,0,0,77.26,0a77.19,77.19,0,0,0-3.3,6.83A96.67,96.67,0,0,0,53.22,6.83,77.19,77.19,0,0,0,49.88,0,105.15,105.15,0,0,0,19.44,8.07C3.66,31.58-1.86,54.65,1,77.53A105.73,105.73,0,0,0,32,96.36a77.7,77.7,0,0,0,6.63-10.85,68.43,68.43,0,0,1-10.5-5c1-.73,2-1.5,2.92-2.3a75.6,75.6,0,0,0,72.15,0c.93.8,1.91,1.57,2.92,2.3a68.43,68.43,0,0,1-10.5,5,77.7,77.7,0,0,0,6.63,10.85,105.73,105.73,0,0,0,31-18.83C129.87,54.65,123.46,31.58,107.7,8.07ZM42.45,65.69C36.18,65.69,31,60,31,53S36.18,40.36,42.45,40.36,53.83,46,53.83,53,48.72,65.69,42.45,65.69Zm42.24,0C78.41,65.69,73.24,60,73.24,53S78.41,40.36,84.69,40.36,96.07,46,96.07,53,91,65.69,84.69,65.69Z" />
+                  </svg>
                   <span className="absolute bottom-full mb-2 hidden group-hover:block bg-slate-900 border border-slate-700 text-xs px-2 py-1 rounded text-white whitespace-nowrap">
                     {profileData.discordUsername} (Click to copy)
                   </span>
@@ -402,20 +425,24 @@ export default function Zone01Profile() {
             </div>
 
             {/* Tech Stack / Skills */}
-            {profileData.skills && profileData.skills.trim() && (
-              <div className="flex flex-wrap items-center justify-center gap-2 mt-2">
-                {profileData.skills
-                  .split(",")
-                  .map((s: string) => s.trim())
-                  .filter(Boolean)
-                  .map((skill: string) => (
-                    <span
-                      key={skill}
-                      className="px-3 py-1 text-xs font-medium bg-slate-800/50 text-slate-300 border border-slate-700/50 rounded-lg"
-                    >
-                      {skill}
-                    </span>
-                  ))}
+            {skillsArray.length > 0 && (
+              <div className="flex flex-wrap items-center justify-center gap-2 mt-2 max-w-full px-4">
+                {skillsArray.slice(0, 5).map((skill) => (
+                  <span
+                    key={skill}
+                    className="px-3 py-1 text-xs font-medium bg-slate-800/50 text-slate-300 border border-slate-700/50 rounded-lg"
+                  >
+                    {skill}
+                  </span>
+                ))}
+                {skillsArray.length > 5 && (
+                  <button
+                    onClick={() => setShowAllSkills(true)}
+                    className="px-3 py-1 text-xs font-bold bg-slate-800/80 hover:bg-slate-700/80 text-teal-400 border border-slate-700/50 rounded-lg transition-colors cursor-pointer"
+                  >
+                    ...
+                  </button>
+                )}
               </div>
             )}
 
@@ -443,10 +470,15 @@ export default function Zone01Profile() {
               </button>
             )}
           </div>
-        </BentoCell>
+        </motion.div>
 
         {/* ── XP Total Card ──────────────────────────────────── */}
-        <BentoCell className="col-span-1 p-6" delay={0.1} glowColor="rgba(0,230,118,0.08)">
+        <motion.div
+          initial={{ opacity: 0, y: 28 }}
+          animate={{ opacity: 1, y: 0 }}
+          transition={{ duration: 0.5, delay: 0.1, ease: [0.22, 1, 0.36, 1] }}
+          className="col-span-1 md:col-span-6 lg:col-span-4 flex flex-col relative overflow-hidden bg-slate-900/40 backdrop-blur-xl border border-slate-700/50 rounded-3xl p-6 shadow-xl"
+        >
           <div className="flex flex-col h-full justify-between gap-4">
             <div className="flex items-center justify-between">
               <span className="text-xs font-medium" style={{ color: "hsl(var(--foreground) / 0.4)" }}>
@@ -468,180 +500,103 @@ export default function Zone01Profile() {
               </p>
             </div>
           </div>
-        </BentoCell>
+        </motion.div>
 
-        {/* ── Level Card ─────────────────────────────────────── */}
-        <BentoCell className="col-span-1 p-6" delay={0.15} glowColor="rgba(162,155,254,0.08)">
-          <div className="flex flex-col h-full justify-between gap-4">
-            <div className="flex items-center justify-between">
-              <span className="text-xs font-medium" style={{ color: "hsl(var(--foreground) / 0.4)" }}>
-                Current Level
-              </span>
-              <div
-                className="w-8 h-8 rounded-xl flex items-center justify-center"
-                style={{ background: "rgba(162,155,254,0.1)" }}
+        {/* ── Current Level Card ─────────────────────────────────────── */}
+        <motion.div
+          initial={{ opacity: 0, y: 28 }}
+          animate={{ opacity: 1, y: 0 }}
+          transition={{ duration: 0.5, delay: 0.15, ease: [0.22, 1, 0.36, 1] }}
+          className="col-span-1 md:col-span-6 lg:col-span-3 flex items-center justify-center p-4 relative overflow-hidden bg-transparent border-0 shadow-none"
+        >
+          <div className="relative flex items-center justify-center w-48 h-48 group">
+            {/* Dotted Outer Circle */}
+            <svg
+              className="absolute inset-0 w-full h-full text-slate-700/50 group-hover:text-purple-500/50 transition-colors duration-500 transform group-hover:rotate-12"
+              viewBox="0 0 100 100"
+            >
+              <circle
+                cx="50"
+                cy="50"
+                r="47"
+                stroke="currentColor"
+                strokeWidth="1.5"
+                strokeDasharray="2 6"
+                fill="transparent"
+              />
+            </svg>
+
+            {/* Circular Progress SVG */}
+            <svg className="w-40 h-40 transform -rotate-90" viewBox="0 0 100 100">
+              <defs>
+                <linearGradient id="level-gradient" x1="0%" y1="0%" x2="100%" y2="100%">
+                  <stop offset="0%" stopColor="#A29BFE" />
+                  <stop offset="100%" stopColor="#6C5CE7" />
+                </linearGradient>
+                <filter id="glow" x="-20%" y="-20%" width="140%" height="140%">
+                  <feGaussianBlur stdDeviation="4" result="blur" />
+                  <feMerge>
+                    <feMergeNode in="blur" />
+                    <feMergeNode in="SourceGraphic" />
+                  </feMerge>
+                </filter>
+              </defs>
+
+              {/* Background track circle */}
+              <circle
+                cx="50"
+                cy="50"
+                r="42"
+                stroke="rgba(255,255,255,0.03)"
+                strokeWidth="6"
+                fill="transparent"
+              />
+
+              {/* Glowing progress circle */}
+              <motion.circle
+                cx="50"
+                cy="50"
+                r="42"
+                stroke="url(#level-gradient)"
+                strokeWidth="6"
+                strokeLinecap="round"
+                fill="transparent"
+                strokeDasharray="263.89"
+                initial={{ strokeDashoffset: 263.89 }}
+                animate={{ strokeDashoffset: 263.89 - (263.89 * displayProgress) / 100 }}
+                transition={{ duration: 1.2, delay: 0.4, ease: [0.22, 1, 0.36, 1] }}
+                filter="url(#glow)"
+              />
+            </svg>
+
+            {/* Centered Level Text */}
+            <div className="absolute flex flex-col items-center justify-center text-center">
+              <ChevronsUp size={24} className="text-purple-400 animate-bounce mb-1" />
+              <span 
+                className="text-4xl font-extrabold text-white tracking-tight"
+                style={{ textShadow: "0 0 10px rgba(162,155,254,0.5)" }}
               >
-                <Zap size={16} color="#A29BFE" />
-              </div>
-            </div>
-            <div>
-              <p className="text-4xl font-bold text-foreground tracking-tight">
-                {level?.level ?? 0}
-              </p>
-              {/* Progress bar to next level */}
-              <div className="mt-3">
-                <div className="flex items-center justify-between mb-1.5">
-                  <span className="text-[10px]" style={{ color: "hsl(var(--foreground) / 0.35)" }}>
-                    Progress
-                  </span>
-                  <span className="text-[10px] font-mono" style={{ color: "#A29BFE" }}>
-                    {(level?.progress ?? 0).toFixed(0)}%
-                  </span>
-                </div>
-                <div
-                  className="w-full h-1.5 rounded-full overflow-hidden"
-                  style={{ background: "hsl(var(--foreground) / 0.06)" }}
-                >
-                  <motion.div
-                    className="h-full rounded-full"
-                    style={{
-                      background: "linear-gradient(90deg, #A29BFE, #6C5CE7)",
-                    }}
-                    initial={{ width: 0 }}
-                    animate={{ width: `${level?.progress ?? 0}%` }}
-                    transition={{ duration: 1.2, delay: 0.4, ease: [0.22, 1, 0.36, 1] }}
-                  />
-                </div>
-              </div>
+                {displayLevel}
+              </span>
+              <span className="text-[10px] text-slate-500 uppercase tracking-widest mt-1">
+                Level
+              </span>
+              <span className="text-[10px] font-mono text-purple-400 mt-0.5">
+                {displayProgress}%
+              </span>
             </div>
           </div>
-        </BentoCell>
+        </motion.div>
 
-        {/* ── Recent XP Transactions (spans 2 cols) ──────────── */}
-        <BentoCell className="col-span-1 md:col-span-2 lg:col-span-2 p-6" delay={0.2}>
-          <div className="flex items-center justify-between mb-5">
-            <div className="flex items-center gap-2">
-              <CalendarDays size={16} style={{ color: "hsl(var(--foreground) / 0.4)" }} />
-              <span className="text-sm font-semibold text-foreground">Recent XP Gains</span>
-            </div>
-            <span className="text-[10px] px-2 py-0.5 rounded-full" style={{
-              background: "rgba(0,180,216,0.1)",
-              color: "#00B4D8",
-              border: "1px solid rgba(0,180,216,0.15)",
-            }}>
-              Last {profileData.recentTransactions.length} projects
-            </span>
-          </div>
-
-          <div className="flex flex-col gap-2">
-            {profileData.recentTransactions.length === 0 ? (
-              <p className="text-sm text-center py-6" style={{ color: "hsl(var(--foreground) / 0.3)" }}>
-                No XP transactions found
-              </p>
-            ) : (
-              profileData.recentTransactions.map((tx: any, i: number) => (
-                <motion.div
-                  key={`${tx.project}-${i}`}
-                  initial={{ opacity: 0, x: -12 }}
-                  animate={{ opacity: 1, x: 0 }}
-                  transition={{ delay: 0.3 + i * 0.05 }}
-                  className="flex items-center justify-between py-2.5 px-3 rounded-xl transition-colors duration-150"
-                  style={{ background: "hsl(var(--foreground) / 0.02)" }}
-                  onMouseEnter={(e) => {
-                    e.currentTarget.style.background = "hsl(var(--foreground) / 0.05)";
-                  }}
-                  onMouseLeave={(e) => {
-                    e.currentTarget.style.background = "hsl(var(--foreground) / 0.02)";
-                  }}
-                >
-                  <div className="flex items-center gap-3 min-w-0">
-                    <div
-                      className="w-7 h-7 rounded-lg flex-shrink-0 flex items-center justify-center text-[10px] font-bold"
-                      style={{
-                        background: "rgba(0,180,216,0.1)",
-                        color: "#00B4D8",
-                      }}
-                    >
-                      {i + 1}
-                    </div>
-                    <div className="min-w-0">
-                      <p className="text-sm font-medium text-foreground truncate">
-                        {tx.project}
-                      </p>
-                      <p className="text-[10px]" style={{ color: "hsl(var(--foreground) / 0.3)" }}>
-                        {formatDate(tx.createdAt)}
-                      </p>
-                    </div>
-                  </div>
-                  <span
-                    className="text-xs font-mono font-semibold flex-shrink-0 ml-3"
-                    style={{ color: "#00E676" }}
-                  >
-                    +{formatXp(tx.amount)}
-                  </span>
-                </motion.div>
-              ))
-            )}
-          </div>
-        </BentoCell>
-
-        {/* ── XP Breakdown Mini Card ─────────────────────────── */}
-        <BentoCell className="col-span-1 lg:col-span-2 p-6" delay={0.25} glowColor="rgba(253,203,110,0.08)">
-          <div className="flex items-center gap-2 mb-4">
-            <Zap size={14} style={{ color: "hsl(var(--foreground) / 0.4)" }} />
-            <span className="text-sm font-semibold text-foreground">XP Breakdown</span>
-          </div>
-
-          {/* Visual bar chart of top 5 projects by XP */}
-          <div className="flex flex-col gap-3">
-            {profileData.recentTransactions.slice(0, 5).map((tx: any, i: number) => {
-              const maxXp = Math.max(
-                ...profileData.recentTransactions.slice(0, 5).map((t: any) => t.amount)
-              );
-              const barWidth = maxXp > 0 ? (tx.amount / maxXp) * 100 : 0;
-              const barColors = [
-                "#00B4D8",
-                "#00E676",
-                "#A29BFE",
-                "#FDCB6E",
-                "#E17055",
-              ];
-
-              return (
-                <div key={`bar-${tx.project}-${i}`} className="flex items-center gap-3">
-                  <span
-                    className="text-[10px] w-20 truncate text-right flex-shrink-0"
-                    style={{ color: "hsl(var(--foreground) / 0.5)" }}
-                  >
-                    {tx.project}
-                  </span>
-                  <div
-                    className="flex-1 h-2 rounded-full overflow-hidden"
-                    style={{ background: "hsl(var(--foreground) / 0.04)" }}
-                  >
-                    <motion.div
-                      className="h-full rounded-full"
-                      style={{ background: barColors[i % barColors.length] }}
-                      initial={{ width: 0 }}
-                      animate={{ width: `${barWidth}%` }}
-                      transition={{
-                        duration: 0.8,
-                        delay: 0.5 + i * 0.1,
-                        ease: [0.22, 1, 0.36, 1],
-                      }}
-                    />
-                  </div>
-                  <span
-                    className="text-[10px] font-mono flex-shrink-0 w-14 text-right"
-                    style={{ color: barColors[i % barColors.length] }}
-                  >
-                    {formatXp(tx.amount)}
-                  </span>
-                </div>
-              );
-            })}
-          </div>
-        </BentoCell>
+        {/* ── Skill Radar Card ───────────────────────────────── */}
+        <motion.div
+          initial={{ opacity: 0, y: 28 }}
+          animate={{ opacity: 1, y: 0 }}
+          transition={{ duration: 0.5, delay: 0.2, ease: [0.22, 1, 0.36, 1] }}
+          className="col-span-1 md:col-span-12 lg:col-span-7 flex flex-col relative overflow-hidden bg-transparent border-0 shadow-none p-0 justify-center items-center"
+        >
+          <SkillRadar skillsData={mapIntraSkills(profileData.skillsData || [])} />
+        </motion.div>
       </div>
 
       <AnimatePresence>
@@ -741,19 +696,6 @@ export default function Zone01Profile() {
                   />
                 </div>
 
-                <div>
-                  <label className="text-xs font-semibold text-slate-500 dark:text-slate-400 uppercase tracking-wider block mb-1">
-                    Skills (Comma-separated)
-                  </label>
-                  <input
-                    type="text"
-                    value={editSkills}
-                    onChange={(e) => setEditSkills(e.target.value)}
-                    placeholder="React, TypeScript, Node.js"
-                    className="w-full text-sm rounded-xl px-3 py-2.5 bg-slate-100 dark:bg-slate-800/60 border border-slate-200 dark:border-slate-700/60 text-slate-800 dark:text-white outline-none focus:border-teal-500/50 transition-colors"
-                  />
-                </div>
-
                 <div className="flex gap-3 mt-2">
                   <button
                     type="button"
@@ -778,6 +720,56 @@ export default function Zone01Profile() {
                   </button>
                 </div>
               </form>
+            </motion.div>
+          </motion.div>
+        )}
+      </AnimatePresence>
+
+      <AnimatePresence>
+        {showAllSkills && (
+          <motion.div
+            initial={{ opacity: 0 }}
+            animate={{ opacity: 1 }}
+            exit={{ opacity: 0 }}
+            className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-950/60 backdrop-blur-md"
+            onClick={() => setShowAllSkills(false)}
+          >
+            <motion.div
+              initial={{ scale: 0.95, y: 15 }}
+              animate={{ scale: 1, y: 0 }}
+              exit={{ scale: 0.95, y: 15 }}
+              className="w-full max-w-md bg-slate-900/80 backdrop-blur-xl border border-slate-800 shadow-2xl rounded-3xl p-6 relative overflow-hidden"
+              onClick={(e) => e.stopPropagation()}
+            >
+              {/* Decorative gradient orb */}
+              <div className="absolute -top-24 -left-24 w-48 h-48 bg-teal-500/10 rounded-full blur-3xl opacity-50 pointer-events-none" />
+
+              <div className="flex items-center justify-between mb-6 relative z-10">
+                <div>
+                  <h3 className="text-lg font-bold text-white">All Skills</h3>
+                  <p className="text-xs text-slate-500 mt-0.5">
+                    Tech stack & expertise of {profileData.firstName}
+                  </p>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => setShowAllSkills(false)}
+                  className="p-1.5 rounded-xl hover:bg-slate-800 text-slate-400 hover:text-white transition-colors"
+                >
+                  <X size={18} />
+                </button>
+              </div>
+
+              <div className="flex flex-wrap gap-2 max-h-[60vh] overflow-y-auto pr-2 custom-scrollbar relative z-10">
+                {skillsArray.map((skill) => (
+                  <span
+                    key={skill}
+                    className="px-3.5 py-1.5 text-xs font-semibold bg-slate-800/40 text-slate-300 border border-slate-700/40 rounded-xl hover:border-teal-500/30 hover:text-teal-400 transition-all duration-300"
+                  >
+                    {skill}
+                  </span>
+                ))}
+              </div>
             </motion.div>
           </motion.div>
         )}
