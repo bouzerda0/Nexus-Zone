@@ -160,17 +160,15 @@ function StudentCard({ profile }: { profile: any }) {
           <h3 className="text-base font-bold text-slate-800 dark:text-white mt-3 truncate w-full group-hover:text-purple-600 dark:group-hover:text-purple-400 transition-colors">
             {profile.login}
           </h3>
-          <p className="text-xs text-slate-500 dark:text-slate-400 mt-1 max-w-[95%] leading-relaxed truncate w-full">
+          <div className="text-[10px] font-semibold text-purple-700 bg-purple-100 dark:bg-purple-500/20 dark:text-purple-300 px-2.5 py-0.5 rounded-full mt-1.5 shadow-sm border border-purple-200 dark:border-purple-500/30">
+            {profile.cohort || "Cohort 1"}
+          </div>
+          <p className="text-xs text-slate-500 dark:text-slate-400 mt-2 max-w-[95%] leading-relaxed truncate w-full">
             Full stack developer | Zone 01 Oujda
           </p>
 
-          {/* Cohort Pill */}
-          <div className="mt-3 px-3 py-1 bg-purple-100 dark:bg-purple-500/20 text-purple-700 dark:text-purple-300 text-[10px] font-semibold rounded-full border border-purple-200 dark:border-purple-500/30 shadow-sm mt-auto">
-            {profile.cohort}
-          </div>
-
           {/* Footer Icons */}
-          <div className="flex items-center justify-center gap-4 border-t border-slate-200/50 dark:border-slate-700/50 w-full mt-4 pt-3">
+          <div className="flex items-center justify-center gap-4 border-t border-slate-200/50 dark:border-slate-700/50 w-full mt-auto pt-3">
             <Code2 size={14} className="text-slate-400 group-hover:text-purple-500 transition-colors" />
             {profile.githubUrl && (
               <Github size={14} className="text-slate-400 group-hover:text-purple-500 transition-colors" />

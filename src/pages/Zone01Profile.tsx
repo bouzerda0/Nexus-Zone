@@ -233,6 +233,11 @@ export default function Zone01Profile() {
   // ── Data loaded → Bento Grid Dashboard ─────────────────────
   const initials =
     (profileData.firstName?.[0] || "") + (profileData.lastName?.[0] || profileData.login?.[0] || "");
+  
+  const cohortNumber = 2; // Representing the current student cohort
+  const admissionDate = (profileData as any)?.admissionDate 
+    ? new Date((profileData as any).admissionDate).toLocaleDateString('en-GB', { year: 'numeric', month: 'long', day: 'numeric' })
+    : 'Unknown Date';
 
   return (
     <div className="min-h-screen px-6 py-8 max-w-[1200px] mx-auto">
@@ -341,13 +346,16 @@ export default function Zone01Profile() {
               <h2 className="text-2xl font-bold text-foreground mb-1">
                 {profileData.firstName} {profileData.lastName}
               </h2>
-              <div className="flex flex-col items-center gap-2 mt-1">
+              <div className="flex flex-col items-center mt-1">
                 <span className="text-sm font-medium text-cyan-400">@{profileData.login}</span>
-                {(profileData as any)?.cohortName && (
-                  <div className="px-2.5 py-1 text-xs font-black tracking-widest text-teal-400 border border-teal-500/30 bg-teal-500/10 rounded-md cursor-default">
-                    {formatCohortBadge((profileData as any).cohortName)}
+                <div className="flex items-center justify-center">
+                  <div className="mt-2 inline-flex items-center px-4 py-1.5 bg-purple-100 dark:bg-purple-500/20 text-purple-700 dark:text-purple-300 text-sm font-bold rounded-full border border-purple-200 dark:border-purple-500/30 shadow-sm">
+                    Cohort {cohortNumber}
                   </div>
-                )}
+                  <div className="mt-2 ml-2 inline-flex items-center px-4 py-1.5 bg-blue-100 dark:bg-blue-500/20 text-blue-700 dark:text-blue-300 text-sm font-bold rounded-full border border-blue-200 dark:border-blue-500/30 shadow-sm">
+                    Accepted: {admissionDate}
+                  </div>
+                </div>
               </div>
             </div>
 

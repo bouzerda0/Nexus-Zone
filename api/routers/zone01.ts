@@ -69,6 +69,14 @@ export const zone01Router = createRouter({
         query getPublicProfile($login: String!) {
           user(where: {login: {_eq: $login}}) {
             attrs
+            events {
+              event {
+                path
+              }
+            }
+            all_transactions: transactions {
+              path
+            }
             xp_transactions: transactions(
               where: {
                 type: { _eq: "xp" }
@@ -105,7 +113,23 @@ export const zone01Router = createRouter({
 
       try {
         console.log("SENDING GQL QUERY:", PUBLIC_PROFILE_QUERY, "VARIABLES:", { login: input.login });
-        const gqlRes = await fetch(`${env.intraDomain}/api/graphql-engine/v1/graphql`, {
+        const fetchWithRetry = async (url: string, options: any, retries = 3) => {
+          for (let i = 0; i < retries; i++) {
+            try {
+              const controller = new AbortController();
+              const timeoutId = setTimeout(() => controller.abort(), 10000); // 10s timeout
+              const res = await fetch(url, { ...options, signal: controller.signal });
+              clearTimeout(timeoutId);
+              return res;
+            } catch (err: any) {
+              if (i === retries - 1) throw err;
+              await new Promise(resolve => setTimeout(resolve, 1000 * (i + 1)));
+            }
+          }
+          throw new Error("Unreachable");
+        };
+
+        const gqlRes = await fetchWithRetry(`${env.intraDomain}/api/graphql-engine/v1/graphql`, {
           method: "POST",
           headers: {
             "Content-Type": "application/json",
@@ -167,18 +191,52 @@ export const zone01Router = createRouter({
           }));
 
         let parsedCohort: string | null = null;
-        if (zoneUser.attrs) {
+        let rawCohortName: string | null = null;
+
+        console.log("SERVER DEBUG - Full Events Data:", JSON.stringify(zoneUser.events, null, 2));
+
+        if (zoneUser.events && Array.isArray(zoneUser.events)) {
+          zoneUser.events.forEach((e: any) => console.log("Event Path Found:", e.event?.path));
+        }
+
+        // Try extracting from groups first
+        if (zoneUser.groups && Array.isArray(zoneUser.groups)) {
+          const cohortGroup = zoneUser.groups.find((g: any) => 
+            g.group?.path?.toLowerCase().includes("cohort")
+          );
+          if (cohortGroup && cohortGroup.group?.path) {
+            rawCohortName = cohortGroup.group.path;
+            const match = rawCohortName?.match(/cohort-(\d+)/i);
+            parsedCohort = match ? match[1] : null;
+          }
+        }
+
+        console.log("SERVER DEBUG - All Transaction Paths:", JSON.stringify(zoneUser.all_transactions?.map((t: any) => t.path), null, 2));
+
+        console.log("SERVER DEBUG - Extracted Cohort Number:", parsedCohort);
+
+        console.log("SERVER DEBUG - Full User Attrs Object:", JSON.stringify(zoneUser.attrs, null, 2));
+
+        let admissionDateIso: string | null = null;
+        if (zoneUser.xp_transactions && zoneUser.xp_transactions.length > 0) {
+          const sortedTxs = [...zoneUser.xp_transactions].sort(
+            (a: any, b: any) => new Date(a.createdAt).getTime() - new Date(b.createdAt).getTime()
+          );
+          admissionDateIso = sortedTxs[0].createdAt;
+        }
+
+        // Fallback to attrs if needed
+        if (!parsedCohort && zoneUser.attrs) {
           const rawCohort = zoneUser.attrs.cohort || zoneUser.attrs.promo || zoneUser.attrs.Promo;
           if (typeof rawCohort === "string") {
             const match = rawCohort.match(/cohort[ -_]?(\d+)/i) || rawCohort.match(/oujda-(\d+)/i) || rawCohort.match(/(\d+)/);
             parsedCohort = match ? match[1] : rawCohort;
+            rawCohortName = rawCohortName || rawCohort;
           } else if (typeof rawCohort === "number") {
             parsedCohort = rawCohort.toString();
+            rawCohortName = rawCohortName || rawCohort.toString();
           }
         }
-
-        // Emergency fallback: event_user query timed out, keeping null for now
-        const rawCohortName = null;
 
         return {
           id: user.id,
@@ -197,6 +255,7 @@ export const zone01Router = createRouter({
           skills: user.skills,
           cohort: parsedCohort,
           cohortName: rawCohortName,
+          admissionDate: admissionDateIso,
           level: zoneUser.level_transactions?.[0]?.amount ?? 0,
         };
       } catch (err: any) {
