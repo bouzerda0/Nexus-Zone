@@ -1,10 +1,12 @@
-import { useState } from "react";
+import { useState, useEffect } from "react";
 import { Link, useLocation } from "react-router";
 import { useAuth } from "@/hooks/useAuth";
-import { LogOut, Home, Car, Utensils, Activity, Sun, Moon, MessageSquare, Fingerprint, Menu, X } from "lucide-react";
+import { LogOut, Home, Car, Utensils, Activity, Sun, Moon, MessageSquare, Fingerprint, Menu, X, Bell, Zap, Calendar, BarChart, BellRing, Users } from "lucide-react";
 import { Avatar, AvatarImage, AvatarFallback } from "@/components/ui/avatar";
 import { motion, AnimatePresence } from "framer-motion";
 import { useTheme } from "@/components/ThemeProvider";
+import { trpc } from "@/providers/trpc";
+import { formatDistanceToNow } from "date-fns";
 
 export default function Header() {
   const { user, logout } = useAuth();
@@ -12,6 +14,51 @@ export default function Header() {
   const location = useLocation();
   const [hoveredPath, setHoveredPath] = useState<string | null>(null);
   const [isMobileMenuOpen, setIsMobileMenuOpen] = useState(false);
+  const [isNotificationsOpen, setIsNotificationsOpen] = useState(false);
+  const [pushPermission, setPushPermission] = useState<NotificationPermission>("default");
+
+  useEffect(() => {
+    if ("Notification" in window) {
+      setPushPermission(Notification.permission);
+    }
+  }, []);
+
+  const utils = trpc.useUtils();
+  const { data: notifications } = trpc.notifications.getUnread.useQuery(undefined, { refetchInterval: 10000 });
+  const markAsRead = trpc.notifications.markAsRead.useMutation({
+    onSuccess: () => utils.notifications.getUnread.invalidate(),
+  });
+  const savePushSubscription = trpc.notifications.savePushSubscription.useMutation();
+
+  const subscribeToPush = async () => {
+    if (!('serviceWorker' in navigator) || !('PushManager' in window)) return;
+    
+    try {
+      const permission = await Notification.requestPermission();
+      setPushPermission(permission);
+      
+      if (permission === 'granted') {
+        const registration = await navigator.serviceWorker.ready;
+        const subscription = await registration.pushManager.subscribe({
+          userVisibleOnly: true,
+          applicationServerKey: import.meta.env.VITE_PUBLIC_VAPID_KEY
+        });
+        
+        const subJson = subscription.toJSON();
+        if (subJson.endpoint && subJson.keys) {
+          savePushSubscription.mutate({
+            endpoint: subJson.endpoint,
+            keys: {
+              p256dh: subJson.keys.p256dh as string,
+              auth: subJson.keys.auth as string
+            }
+          });
+        }
+      }
+    } catch (error) {
+      console.error('Failed to subscribe to push notifications:', error);
+    }
+  };
 
   const initials = user?.login
     ? user.login.toUpperCase().slice(0, 2)
@@ -28,6 +75,7 @@ export default function Header() {
     { name: "Eats", path: "/eats", icon: Utensils, color: "#F97316" },
     { name: "Habitat", path: "/habitat", icon: Home, color: "#FDCB6E" },
     { name: "Spirit", path: "/spirit-arena", icon: Activity, color: "#55EFC4" },
+    { name: "Community", path: "/community", icon: Users, color: "#00B4D8" },
   ];
 
   return (
@@ -152,6 +200,92 @@ export default function Header() {
           >
             {theme === "dark" ? <Sun size={16} className="md:w-[18px] md:h-[18px]" /> : <Moon size={16} className="md:w-[18px] md:h-[18px]" />}
           </motion.button>
+
+          {/* Notification Bell */}
+          <div className="relative">
+            <button 
+              onClick={() => setIsNotificationsOpen(!isNotificationsOpen)}
+              className="relative p-2 rounded-full bg-white/40 dark:bg-slate-800/50 hover:bg-white/60 dark:hover:bg-slate-700/50 backdrop-blur-md border border-white/60 dark:border-slate-700/50 transition-all"
+            >
+              <Bell size={18} className="text-slate-700 dark:text-slate-300" />
+              {notifications && notifications.length > 0 && (
+                <>
+                  <span className="absolute top-0 right-0 w-2 h-2 bg-red-500 rounded-full animate-ping" />
+                  <span className="absolute top-0 right-0 w-2 h-2 bg-red-500 rounded-full" />
+                </>
+              )}
+            </button>
+
+            <AnimatePresence>
+              {isNotificationsOpen && (
+                <motion.div
+                  initial={{ opacity: 0, y: 10, scale: 0.95 }}
+                  animate={{ opacity: 1, y: 0, scale: 1 }}
+                  exit={{ opacity: 0, y: 10, scale: 0.95 }}
+                  className="fixed md:absolute top-16 md:top-auto left-4 md:left-auto right-4 md:right-0 mt-2 w-auto md:w-80 bg-white/80 dark:bg-slate-900/80 backdrop-blur-xl border border-slate-200/60 dark:border-slate-700/50 rounded-2xl shadow-2xl z-50 overflow-hidden"
+                >
+                  <div className="p-4 border-b border-slate-200/60 dark:border-slate-700/50 flex items-center justify-between">
+                    <h3 className="font-semibold text-slate-900 dark:text-white">Notifications</h3>
+                    {notifications && notifications.length > 0 && (
+                      <button 
+                        onClick={() => { markAsRead.mutate({}); setIsNotificationsOpen(false); }}
+                        className="text-xs text-indigo-500 hover:text-indigo-600 dark:text-indigo-400 dark:hover:text-indigo-300 transition-colors"
+                      >
+                        Mark all as read
+                      </button>
+                    )}
+                  </div>
+                  <div className="max-h-[300px] overflow-y-auto custom-scrollbar">
+                    {notifications && notifications.length > 0 ? (
+                      notifications.map((notif) => {
+                        const Icon = notif.type === "TRANSIT" ? Car : notif.type === "EAT" ? Utensils : notif.type === "MATCH" ? Zap : notif.type === "EVENT" ? Calendar : BarChart;
+                        const iconColor = notif.type === "TRANSIT" ? "text-cyan-500" : notif.type === "EAT" ? "text-orange-500" : notif.type === "MATCH" ? "text-pink-500" : notif.type === "EVENT" ? "text-purple-500" : "text-blue-500";
+                        const iconBg = notif.type === "TRANSIT" ? "bg-cyan-500/10" : notif.type === "EAT" ? "bg-orange-500/10" : notif.type === "MATCH" ? "bg-pink-500/10" : notif.type === "EVENT" ? "bg-purple-500/10" : "bg-blue-500/10";
+                        
+                        return (
+                          <div key={notif.id} className="p-3 border-b border-slate-200/40 dark:border-slate-700/30 hover:bg-slate-100/50 dark:hover:bg-slate-800/50 transition-colors flex gap-3 group">
+                            <div className={`p-2 rounded-xl h-fit ${iconBg}`}>
+                              <Icon size={16} className={iconColor} />
+                            </div>
+                            <div className="flex-1">
+                              <p className="text-sm font-medium text-slate-900 dark:text-slate-100 mb-0.5">{notif.title}</p>
+                              <p className="text-xs text-slate-500 dark:text-slate-400 mb-1 line-clamp-2">{notif.message}</p>
+                              <span className="text-[10px] text-slate-400 dark:text-slate-500">
+                                {formatDistanceToNow(new Date(notif.createdAt), { addSuffix: true })}
+                              </span>
+                            </div>
+                            <button 
+                              onClick={() => markAsRead.mutate({ id: notif.id })}
+                              className="opacity-0 group-hover:opacity-100 p-1.5 h-fit rounded-md hover:bg-slate-200 dark:hover:bg-slate-700 transition-all text-slate-400 hover:text-slate-600 dark:hover:text-slate-300"
+                            >
+                              <X size={14} />
+                            </button>
+                          </div>
+                        );
+                      })
+                    ) : (
+                      <div className="p-8 text-center text-slate-500 dark:text-slate-400">
+                        <Bell size={24} className="mx-auto mb-2 opacity-20" />
+                        <p className="text-sm">You're all caught up!</p>
+                      </div>
+                    )}
+                  </div>
+                  {pushPermission !== 'granted' && 'Notification' in window && (
+                    <div className="p-3 border-t border-slate-200/60 dark:border-slate-700/50 bg-slate-50/50 dark:bg-slate-800/30 flex justify-center">
+                      <button
+                        onClick={subscribeToPush}
+                        className="flex items-center gap-2 text-xs font-medium px-4 py-2 rounded-xl transition-all"
+                        style={{ background: "hsl(var(--primary) / 0.1)", color: "hsl(var(--primary))" }}
+                      >
+                        <BellRing size={14} />
+                        Enable Desktop Alerts
+                      </button>
+                    </div>
+                  )}
+                </motion.div>
+              )}
+            </AnimatePresence>
+          </div>
 
           <Link 
             to={`/profile/${user?.login}`} 

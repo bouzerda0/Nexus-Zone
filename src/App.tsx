@@ -15,6 +15,7 @@ const SpiritArena = lazy(() => import("@/pages/SpiritArena"));
 const Zone01Profile = lazy(() => import("@/pages/Zone01Profile"));
 const Eats = lazy(() => import("@/pages/Eats"));
 const Admin = lazy(() => import("@/pages/Admin"));
+const Community = lazy(() => import("@/pages/Community"));
 
 function ProtectedRoute({ children }: { children: React.ReactNode }) {
   const { isAuthenticated, isLoading } = useAuth();
@@ -125,6 +126,16 @@ export default function App() {
           <ProtectedRoute>
             <Suspense fallback={<div className="min-h-screen flex items-center justify-center"><div className="w-10 h-10 rounded-full border-2 border-transparent animate-spin" style={{ borderTopColor: "#F97316" }} /></div>}>
               <Eats />
+            </Suspense>
+          </ProtectedRoute>
+        }
+      />
+      <Route
+        path="/community"
+        element={
+          <ProtectedRoute>
+            <Suspense fallback={<div className="min-h-screen flex items-center justify-center"><div className="w-10 h-10 rounded-full border-2 border-transparent animate-spin" style={{ borderTopColor: "#A29BFE" }} /></div>}>
+              <Community />
             </Suspense>
           </ProtectedRoute>
         }

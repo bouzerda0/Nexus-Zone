@@ -22,6 +22,8 @@ import {
   Volume1,
   Volume2,
 } from "lucide-react";
+import { Skeleton } from "@/components/Skeleton";
+import { EmptyState } from "@/components/EmptyState";
 
 export default function Habitat() {
   const { user } = useAuth();
@@ -181,11 +183,7 @@ export default function Habitat() {
             {isLoadingListings ? (
               // Loading skeletons
               [1, 2, 3].map((i) => (
-                <div key={i} className="bg-white/60 dark:bg-slate-800/40 backdrop-blur-md border border-slate-200 dark:border-slate-700/50 rounded-2xl p-5 animate-pulse">
-                  <div className="h-48 bg-slate-200 dark:bg-slate-700/50 rounded-xl mb-4" />
-                  <div className="h-6 bg-slate-200 dark:bg-slate-700/50 rounded w-2/3 mb-2" />
-                  <div className="h-4 bg-slate-200 dark:bg-slate-700/50 rounded w-1/3" />
-                </div>
+                <Skeleton key={i} className="h-[300px]" />
               ))
             ) : listings?.length ? (
               listings.map((listing) => (
@@ -242,19 +240,19 @@ export default function Habitat() {
 
                   <div className="mt-auto pt-4 border-t border-slate-200 dark:border-slate-700/50 flex flex-col gap-4">
                     <div className="flex items-center justify-between">
-                      <div className="flex items-center gap-3">
+                      <Link to={`/profile/${listing.host?.login}`} className="no-underline flex items-center gap-3 group/host">
                         {listing.host?.avatarUrl ? (
                           <img src={listing.host.avatarUrl} alt={listing.host.login}
-                            className="w-8 h-8 rounded-full object-cover border border-slate-300 dark:border-slate-600" />
+                            className="w-8 h-8 rounded-full object-cover border border-slate-300 dark:border-slate-600 group-hover/host:ring-2 group-hover/host:ring-amber-500/40 transition-all" />
                         ) : (
-                          <div className="w-8 h-8 rounded-full bg-gradient-to-br from-amber-400 to-orange-500 flex items-center justify-center text-xs font-bold text-slate-900">
+                          <div className="w-8 h-8 rounded-full bg-gradient-to-br from-amber-400 to-orange-500 flex items-center justify-center text-xs font-bold text-slate-900 group-hover/host:ring-2 group-hover/host:ring-amber-500/40 transition-all">
                             {listing.host?.login?.[0]?.toUpperCase() || "?"}
                           </div>
                         )}
-                        <span className="text-sm font-medium text-slate-700 dark:text-slate-300">
+                        <span className="text-sm font-medium text-slate-700 dark:text-slate-300 group-hover/host:text-amber-500 dark:group-hover/host:text-amber-400 transition-colors">
                           {listing.host?.login}
                         </span>
-                      </div>
+                      </Link>
                       <div className="flex items-center gap-2">
                         {/* Bookers facepile */}
                         {listing.bookers?.length > 0 && (
@@ -294,9 +292,12 @@ export default function Habitat() {
                 </div>
               ))
             ) : (
-              <div className="col-span-full flex flex-col items-center justify-center py-20 text-slate-500 dark:text-slate-400">
-                <Home size={48} className="mb-4 opacity-20" />
-                <p>No listings available right now.</p>
+              <div className="col-span-full">
+                <EmptyState
+                  title="No listings available"
+                  description="There are currently no listings available."
+                  icon={Home}
+                />
               </div>
             )}
           </motion.div>
@@ -310,7 +311,7 @@ export default function Habitat() {
           >
             {isLoadingProfiles ? (
               [1, 2, 3, 4].map((i) => (
-                <div key={i} className="bg-white/60 dark:bg-slate-800/40 backdrop-blur-md border border-slate-200 dark:border-slate-700/50 rounded-3xl p-5 animate-pulse min-h-[250px]" />
+                <Skeleton key={i} className="min-h-[250px]" />
               ))
             ) : profiles?.length ? (
               profiles.map((profile) => (
@@ -392,9 +393,12 @@ export default function Habitat() {
                 </div>
               ))
             ) : (
-              <div className="col-span-full flex flex-col items-center justify-center py-20 text-slate-500 dark:text-slate-400">
-                <Users size={48} className="mb-4 opacity-20" />
-                <p>No roommate profiles available.</p>
+              <div className="col-span-full">
+                <EmptyState
+                  title="No roommate profiles"
+                  description="There are currently no roommate profiles available."
+                  icon={Users}
+                />
               </div>
             )}
           </motion.div>

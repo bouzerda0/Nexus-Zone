@@ -1,4 +1,5 @@
 import { useState } from "react";
+import { Link } from "react-router";
 import { trpc } from "@/providers/trpc";
 import { motion, AnimatePresence } from "framer-motion";
 import { MessageCircle, Send, Pencil, X } from "lucide-react";
@@ -49,17 +50,21 @@ export function PostCard({ post, onError }: { post: any; onError?: (msg: string)
     >
       {/* Author header */}
       <div className="flex items-center gap-3 mb-3">
-        {post.user?.avatarUrl ? (
-          <div className="w-10 h-10 rounded-full overflow-hidden border border-slate-200 dark:border-slate-700 flex-shrink-0">
-            <img src={post.user.avatarUrl} alt={post.user.login || "Avatar"} className="w-full h-full object-cover" />
-          </div>
-        ) : (
-          <div className="w-10 h-10 rounded-full flex-shrink-0 flex items-center justify-center font-bold text-lg bg-purple-500/10 dark:bg-purple-500/20 text-purple-600 dark:text-purple-400 border border-purple-500/20 dark:border-slate-700/50">
-            {post.user?.login?.[0]?.toUpperCase() || "?"}
-          </div>
-        )}
+        <Link to={`/profile/${post.user?.login}`} className="no-underline flex-shrink-0 group/avatar">
+          {post.user?.avatarUrl ? (
+            <div className="w-10 h-10 rounded-full overflow-hidden border border-slate-200 dark:border-slate-700 group-hover/avatar:ring-2 group-hover/avatar:ring-purple-500/40 transition-all">
+              <img src={post.user.avatarUrl} alt={post.user.login || "Avatar"} className="w-full h-full object-cover" />
+            </div>
+          ) : (
+            <div className="w-10 h-10 rounded-full flex items-center justify-center font-bold text-lg bg-purple-500/10 dark:bg-purple-500/20 text-purple-600 dark:text-purple-400 border border-purple-500/20 dark:border-slate-700/50 group-hover/avatar:ring-2 group-hover/avatar:ring-purple-500/40 transition-all">
+              {post.user?.login?.[0]?.toUpperCase() || "?"}
+            </div>
+          )}
+        </Link>
         <div>
-          <div className="text-slate-900 dark:text-slate-100 font-semibold text-sm">{post.user?.login || "Anonymous"}</div>
+          <Link to={`/profile/${post.user?.login}`} className="no-underline">
+            <div className="text-slate-900 dark:text-slate-100 font-semibold text-sm hover:text-purple-600 dark:hover:text-purple-400 transition-colors">{post.user?.login || "Anonymous"}</div>
+          </Link>
           <div className="text-slate-500 dark:text-slate-400 text-xs">
             @{post.user?.email?.split("@")[0] || "user"} · {formatDistanceToNow(new Date(post.createdAt), { addSuffix: true })}
           </div>
@@ -202,18 +207,22 @@ export function PostCard({ post, onError }: { post: any; onError?: (msg: string)
               <div className="flex flex-col gap-3">
                 {post.comments?.map((comment: any) => (
                   <div key={comment.id} className="flex gap-2">
-                    {comment.user?.avatarUrl ? (
-                      <div className="w-8 h-8 rounded-full overflow-hidden border border-slate-300 dark:border-slate-700 flex-shrink-0">
-                        <img src={comment.user.avatarUrl} alt={comment.user.login || "Avatar"} className="w-full h-full object-cover" />
-                      </div>
-                    ) : (
-                      <div className="w-8 h-8 rounded-full flex-shrink-0 flex items-center justify-center font-bold text-sm bg-purple-500/10 dark:bg-purple-500/20 text-purple-600 dark:text-purple-400 border border-slate-300 dark:border-slate-700/50">
-                        {comment.user?.login?.[0]?.toUpperCase() || "?"}
-                      </div>
-                    )}
+                    <Link to={`/profile/${comment.user?.login}`} className="no-underline flex-shrink-0 group/cavatar">
+                      {comment.user?.avatarUrl ? (
+                        <div className="w-8 h-8 rounded-full overflow-hidden border border-slate-300 dark:border-slate-700 group-hover/cavatar:ring-2 group-hover/cavatar:ring-purple-500/40 transition-all">
+                          <img src={comment.user.avatarUrl} alt={comment.user.login || "Avatar"} className="w-full h-full object-cover" />
+                        </div>
+                      ) : (
+                        <div className="w-8 h-8 rounded-full flex items-center justify-center font-bold text-sm bg-purple-500/10 dark:bg-purple-500/20 text-purple-600 dark:text-purple-400 border border-slate-300 dark:border-slate-700/50 group-hover/cavatar:ring-2 group-hover/cavatar:ring-purple-500/40 transition-all">
+                          {comment.user?.login?.[0]?.toUpperCase() || "?"}
+                        </div>
+                      )}
+                    </Link>
                     <div className="flex-1 min-w-0">
                       <div className="flex items-center gap-2">
-                        <span className="text-sm font-medium text-foreground">{comment.user?.login}</span>
+                        <Link to={`/profile/${comment.user?.login}`} className="no-underline">
+                          <span className="text-sm font-medium text-foreground hover:text-purple-600 dark:hover:text-purple-400 transition-colors">{comment.user?.login}</span>
+                        </Link>
                         <span className="text-xs" style={{ color: "hsl(var(--foreground) / 0.3)" }}>
                           {formatDistanceToNow(new Date(comment.createdAt), { addSuffix: true })}
                         </span>

@@ -307,3 +307,31 @@ export const habitatProfiles = mysqlTable("habitat_profiles", {
 });
 
 export type HabitatProfile = typeof habitatProfiles.$inferSelect;
+
+// ─── Notifications ───────────────────────────────────────────────────
+
+export const notifications = mysqlTable("notifications", {
+  id: bigint("id", { mode: "number", unsigned: true }).autoincrement().primaryKey(),
+  userId: bigint("userId", { mode: "number", unsigned: true }).notNull(),
+  title: varchar("title", { length: 255 }).notNull(),
+  message: text("message").notNull(),
+  type: mysqlEnum("type", ["POLL", "EVENT", "TRANSIT", "EAT", "MATCH"]).notNull(),
+  read: boolean("read").default(false).notNull(),
+  link: varchar("link", { length: 512 }),
+  createdAt: timestamp("createdAt").defaultNow().notNull(),
+});
+
+export type Notification = typeof notifications.$inferSelect;
+export type InsertNotification = typeof notifications.$inferInsert;
+
+export const pushSubscriptions = mysqlTable("push_subscriptions", {
+  id: bigint("id", { mode: "number", unsigned: true }).autoincrement().primaryKey(),
+  userId: bigint("userId", { mode: "number", unsigned: true }).notNull(),
+  endpoint: varchar("endpoint", { length: 512 }).notNull().unique(),
+  p256dh: varchar("p256dh", { length: 255 }).notNull(),
+  auth: varchar("auth", { length: 255 }).notNull(),
+  createdAt: timestamp("createdAt").defaultNow().notNull(),
+});
+
+export type PushSubscription = typeof pushSubscriptions.$inferSelect;
+export type InsertPushSubscription = typeof pushSubscriptions.$inferInsert;

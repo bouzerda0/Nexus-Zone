@@ -207,19 +207,19 @@ function SessionCard({ session, onSelect, onEdit }: { session: any; onSelect: ()
         </div>
       </div>
 
-      <div className="flex items-center gap-2">
+      <Link to={`/profile/${session.host?.login}`} className="no-underline flex items-center gap-2 group/host" onClick={(e) => e.stopPropagation()}>
         {session.host?.avatarUrl ? (
-          <img src={session.host.avatarUrl} alt="" className="w-6 h-6 rounded-full object-cover" />
+          <img src={session.host.avatarUrl} alt="" className="w-6 h-6 rounded-full object-cover group-hover/host:ring-2 group-hover/host:ring-orange-500/40 transition-all" />
         ) : (
-          <div className="w-6 h-6 rounded-full flex items-center justify-center text-[10px] font-bold text-white"
+          <div className="w-6 h-6 rounded-full flex items-center justify-center text-[10px] font-bold text-white group-hover/host:ring-2 group-hover/host:ring-orange-500/40 transition-all"
             style={{ background: `linear-gradient(135deg, ${ACCENT}, #FB923C)` }}>
             {session.host?.login?.[0]?.toUpperCase() || "?"}
           </div>
         )}
-        <span className="text-sm" style={{ color: "hsl(var(--foreground) / 0.6)" }}>
+        <span className="text-sm group-hover/host:text-orange-500 transition-colors" style={{ color: "hsl(var(--foreground) / 0.6)" }}>
           {session.host?.login || "Unknown"}
         </span>
-      </div>
+      </Link>
 
       <div className="flex items-center justify-between" style={{ color: "hsl(var(--foreground) / 0.5)" }}>
         <div className="flex items-center gap-1.5 text-xs">
@@ -308,14 +308,16 @@ function SessionDetails({ id, onBack, showToast, onEdit }: { id: number; onBack:
               <div key={item.id} className="flex items-center justify-between px-3 py-2.5 rounded-xl"
                 style={{ background: "hsl(var(--foreground) / 0.03)", border: "1px solid hsl(var(--foreground) / 0.05)" }}>
                 <div className="flex items-center gap-2.5">
-                  {item.user?.avatarUrl ? (
-                    <img src={item.user.avatarUrl} alt="" className="w-6 h-6 rounded-full object-cover" />
-                  ) : (
-                    <div className="w-6 h-6 rounded-full flex items-center justify-center text-[10px] font-bold text-white"
-                      style={{ background: `linear-gradient(135deg, ${ACCENT}, #FB923C)` }}>
-                      {item.user?.login?.[0]?.toUpperCase() || "?"}
-                    </div>
-                  )}
+                  <Link to={`/profile/${item.user?.login}`} className="no-underline flex-shrink-0 group/iuser">
+                    {item.user?.avatarUrl ? (
+                      <img src={item.user.avatarUrl} alt="" className="w-6 h-6 rounded-full object-cover group-hover/iuser:ring-2 group-hover/iuser:ring-orange-500/40 transition-all" />
+                    ) : (
+                      <div className="w-6 h-6 rounded-full flex items-center justify-center text-[10px] font-bold text-white group-hover/iuser:ring-2 group-hover/iuser:ring-orange-500/40 transition-all"
+                        style={{ background: `linear-gradient(135deg, ${ACCENT}, #FB923C)` }}>
+                        {item.user?.login?.[0]?.toUpperCase() || "?"}
+                      </div>
+                    )}
+                  </Link>
                   <div>
                     <span className="text-sm font-medium" style={{ color: "hsl(var(--foreground))" }}>{item.itemName}</span>
                     {item.notes && <p className="text-xs italic" style={{ color: "hsl(var(--foreground) / 0.4)" }}>{item.notes}</p>}

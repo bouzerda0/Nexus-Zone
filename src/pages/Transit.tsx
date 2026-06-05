@@ -7,6 +7,8 @@ import { Car, ArrowRight, Clock, MapPin, Plus, Minus, X, Pencil, CircleCheck as 
 import { format } from "date-fns";
 import { useTheme } from "@/components/ThemeProvider";
 import { ErrorBoundary } from "@/components/ErrorBoundary";
+import { Skeleton } from "@/components/Skeleton";
+import { EmptyState as BaseEmptyState } from "@/components/EmptyState";
 
 type FilterType = "all" | "aller" | "retour" | "mine";
 
@@ -151,12 +153,7 @@ function TransitComponent() {
       {isLoading ? (
         <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-6">
           {[1, 2, 3].map((i) => (
-            <div key={i} className="glass-card p-6 animate-pulse" style={{ background: "hsl(var(--foreground) / 0.03)" }}>
-              <div className="h-4 rounded w-1/3 mb-4" style={{ background: "hsl(var(--foreground) / 0.05)" }} />
-              <div className="h-3 rounded w-2/3 mb-2" style={{ background: "hsl(var(--foreground) / 0.05)" }} />
-              <div className="h-3 rounded w-1/2 mb-4" style={{ background: "hsl(var(--foreground) / 0.05)" }} />
-              <div className="h-8 rounded w-full" style={{ background: "hsl(var(--foreground) / 0.05)" }} />
-            </div>
+            <Skeleton key={i} className="h-[280px]" />
           ))}
         </div>
       ) : posts && posts.length > 0 ? (
@@ -222,19 +219,19 @@ function TransitComponent() {
                 </div>
 
                 {/* Driver */}
-                <div className="flex items-center gap-2">
+                <Link to={`/profile/${post.user?.login}`} className="no-underline flex items-center gap-2 group/driver">
                   {post.user?.avatarUrl ? (
-                    <img src={post.user.avatarUrl} alt={post.user?.login || "Driver"} className="w-7 h-7 rounded-full object-cover" />
+                    <img src={post.user.avatarUrl} alt={post.user?.login || "Driver"} className="w-7 h-7 rounded-full object-cover group-hover/driver:ring-2 group-hover/driver:ring-cyan-500/40 transition-all" />
                   ) : (
-                    <div className="w-7 h-7 rounded-full flex items-center justify-center text-xs font-semibold text-white"
+                    <div className="w-7 h-7 rounded-full flex items-center justify-center text-xs font-semibold text-white group-hover/driver:ring-2 group-hover/driver:ring-cyan-500/40 transition-all"
                       style={{ background: "linear-gradient(135deg, #6C5CE7, #A29BFE)" }}>
                       {post.user?.login?.[0]?.toUpperCase() || "?"}
                     </div>
                   )}
-                  <span className="text-sm" style={{ color: "hsl(var(--foreground) / 0.7)" }}>
+                  <span className="text-sm group-hover/driver:text-cyan-500 transition-colors" style={{ color: "hsl(var(--foreground) / 0.7)" }}>
                     {post.user?.login || "Unknown"}
                   </span>
-                </div>
+                </Link>
 
                 {/* Passengers */}
                 <div className="flex items-center gap-2">
@@ -444,14 +441,12 @@ function EditRideModal({ post, onClose, onSave, isPending }: {
 
 function EmptyState({ onCreate }: { onCreate: () => void }) {
   return (
-    <div className="flex flex-col items-center justify-center py-20">
-      <div className="w-20 h-20 rounded-full flex items-center justify-center mb-4" style={{ background: "rgba(0,206,201,0.1)" }}>
-        <Car size={40} color="rgba(0,206,201,0.4)" />
-      </div>
-      <h3 className="text-lg font-medium text-foreground mb-2">No rides yet</h3>
-      <p className="text-sm mb-6 text-center" style={{ color: "hsl(var(--foreground) / 0.5)" }}>
-        Be the first to offer a ride and help your classmates get to campus!
-      </p>
+    <BaseEmptyState
+      title="No rides yet"
+      description="Be the first to offer a ride and help your classmates get to campus!"
+      icon={Car}
+      className="my-12"
+    >
       <button
         onClick={onCreate}
         className="flex items-center gap-2 px-5 h-11 rounded-xl font-medium text-sm transition-all hover:shadow-lg"
@@ -460,7 +455,7 @@ function EmptyState({ onCreate }: { onCreate: () => void }) {
         <Plus size={18} />
         Offer a Ride
       </button>
-    </div>
+    </BaseEmptyState>
   );
 }
 
