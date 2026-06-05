@@ -1,12 +1,15 @@
 import { createRouter, authedQuery } from "../middleware";
 import { getDb } from "../queries/connection";
 import { users } from "@db/schema";
-import { like, or, desc } from "drizzle-orm";
+import { asc } from "drizzle-orm";
 import { z } from "zod";
 
 export const communityRouter = createRouter({
   getAllPublicProfiles: authedQuery
-    .input(z.object({ search: z.string().optional() }).optional())
+    .input(z.object({ 
+      search: z.string().optional(),
+      cohort: z.string().optional().nullable()
+    }).optional())
     .query(async ({ input }) => {
       const db = getDb();
 
@@ -22,12 +25,25 @@ export const communityRouter = createRouter({
           createdAt: users.createdAt,
         })
         .from(users)
-        .orderBy(desc(users.lastSignInAt));
+        .orderBy(asc(users.id));
 
-      return allUsers.map((u) => ({
-        ...u,
-        avatarUrl: u.avatarUrl || null,
-        skills: u.skills ? (() => { try { return JSON.parse(u.skills); } catch { return []; } })() : [],
-      }));
+      const mappedUsers = allUsers.map((u) => {
+        // Mocking cohort deterministically for now based on user ID
+        const cohortNumber = (u.id % 6) + 1;
+        const cohortString = `Cohort ${cohortNumber}`;
+        
+        return {
+          ...u,
+          cohort: cohortString,
+          avatarUrl: u.avatarUrl || null,
+          skills: u.skills ? (() => { try { return JSON.parse(u.skills); } catch { return []; } })() : [],
+        };
+      });
+
+      if (input?.cohort) {
+        return mappedUsers.filter(u => u.cohort === input.cohort);
+      }
+
+      return mappedUsers;
     }),
 });

@@ -8,6 +8,7 @@ import { EmptyState } from "@/components/EmptyState";
 import { ErrorBoundary } from "@/components/ErrorBoundary";
 
 const ACCENT = "#A29BFE";
+const COHORTS = ["All", "Cohort 1", "Cohort 2", "Cohort 3", "Cohort 4", "Cohort 5", "Cohort 6"];
 
 export default function Community() {
   return <ErrorBoundary><CommunityPage /></ErrorBoundary>;
@@ -15,7 +16,11 @@ export default function Community() {
 
 function CommunityPage() {
   const [search, setSearch] = useState("");
-  const { data: profiles, isLoading } = trpc.community.getAllPublicProfiles.useQuery();
+  const [selectedCohort, setSelectedCohort] = useState("All");
+  
+  const { data: profiles, isLoading } = trpc.community.getAllPublicProfiles.useQuery({
+    cohort: selectedCohort === "All" ? null : selectedCohort,
+  });
 
   const filtered = useMemo(() => {
     if (!profiles) return [];
@@ -24,7 +29,6 @@ function CommunityPage() {
     return (profiles || []).filter((p) => {
       if (p?.login?.toLowerCase()?.includes(q)) return true;
       if (p?.bio?.toLowerCase()?.includes(q)) return true;
-      if (Array.isArray(p?.skills) && p.skills.some((s: string) => s?.toLowerCase()?.includes(q))) return true;
       return false;
     });
   }, [profiles, search]);
@@ -45,6 +49,23 @@ function CommunityPage() {
         <p className="text-base mt-2" style={{ color: "hsl(var(--foreground) / 0.5)" }}>
           Discover and connect with {profiles?.length || "fellow"} Zone 01 Oujda students
         </p>
+      </div>
+
+      {/* Control Bar */}
+      <div className="flex gap-2 overflow-x-auto pb-2 mb-6 hide-scrollbar">
+        {COHORTS.map((c) => (
+          <button
+            key={c}
+            onClick={() => setSelectedCohort(c)}
+            className={`whitespace-nowrap px-4 py-1.5 rounded-full text-sm font-medium transition-all ${
+              selectedCohort === c
+                ? "bg-purple-500/20 text-purple-600 dark:text-purple-400 border border-purple-500/30"
+                : "bg-white/40 dark:bg-slate-900/40 text-slate-600 dark:text-slate-400 border border-slate-200 dark:border-slate-700 hover:bg-white/60 dark:hover:bg-slate-800/60 backdrop-blur-xl"
+            }`}
+          >
+            {c}
+          </button>
+        ))}
       </div>
 
       {/* Search Bar */}
@@ -114,75 +135,49 @@ function StudentCard({ profile }: { profile: any }) {
     >
       <Link
         to={`/profile/${profile.login}`}
-        className="block no-underline group"
+        className="block no-underline"
       >
         <div
-          className="relative bg-white/60 dark:bg-slate-900/40 backdrop-blur-xl border border-slate-200 dark:border-slate-700/50 rounded-2xl p-5 transition-all duration-300 group-hover:border-purple-500/40 dark:group-hover:border-purple-500/30 group-hover:shadow-lg group-hover:shadow-purple-500/5 dark:group-hover:shadow-purple-500/10 group-hover:-translate-y-1 h-full flex flex-col"
+          className="group relative flex flex-col items-center text-center p-4 bg-white/20 dark:bg-slate-800/20 backdrop-blur-xl border border-white/40 dark:border-slate-700/50 rounded-3xl hover:-translate-y-2 hover:shadow-2xl hover:bg-white/30 dark:hover:bg-slate-800/40 transition-all duration-300 h-full max-w-[260px] mx-auto w-full"
         >
-          {/* Avatar + Name */}
-          <div className="flex items-center gap-3 mb-3">
-            {avatarUrl ? (
-              <img
-                src={avatarUrl}
-                alt={profile.login}
-                className="w-12 h-12 rounded-full object-cover border-2 border-white dark:border-slate-700 shadow-sm group-hover:shadow-md transition-shadow"
-              />
-            ) : (
-              <div
-                className="w-12 h-12 rounded-full flex items-center justify-center text-lg font-bold text-white shadow-sm"
-                style={{ background: "linear-gradient(135deg, #6C5CE7, #A29BFE)" }}
-              >
-                {profile.login?.[0]?.toUpperCase() || "?"}
-              </div>
-            )}
-            <div className="min-w-0">
-              <h3 className="text-sm font-semibold text-slate-900 dark:text-slate-100 truncate group-hover:text-purple-600 dark:group-hover:text-purple-400 transition-colors">
-                {profile.login}
-              </h3>
-              <p className="text-xs text-slate-500 dark:text-slate-400 truncate">
-                Zone 01 Student
-              </p>
+          {/* Avatar */}
+          {avatarUrl ? (
+            <img
+              src={avatarUrl}
+              alt={profile.login}
+              className="w-14 h-14 rounded-full object-cover ring-2 ring-purple-500/30 group-hover:ring-purple-500 transition-all shadow-lg"
+            />
+          ) : (
+            <div
+              className="w-14 h-14 rounded-full flex items-center justify-center text-2xl font-bold text-white ring-2 ring-purple-500/30 group-hover:ring-purple-500 transition-all shadow-lg"
+              style={{ background: "linear-gradient(135deg, #6C5CE7, #A29BFE)" }}
+            >
+              {profile.login?.[0]?.toUpperCase() || "?"}
             </div>
+          )}
+          
+          {/* Typography */}
+          <h3 className="text-base font-bold text-slate-800 dark:text-white mt-3 truncate w-full group-hover:text-purple-600 dark:group-hover:text-purple-400 transition-colors">
+            {profile.login}
+          </h3>
+          <p className="text-xs text-slate-500 dark:text-slate-400 mt-1 max-w-[95%] leading-relaxed truncate w-full">
+            Full stack developer | Zone 01 Oujda
+          </p>
+
+          {/* Cohort Pill */}
+          <div className="mt-3 px-3 py-1 bg-purple-100 dark:bg-purple-500/20 text-purple-700 dark:text-purple-300 text-[10px] font-semibold rounded-full border border-purple-200 dark:border-purple-500/30 shadow-sm mt-auto">
+            {profile.cohort}
           </div>
 
-          {/* Bio */}
-          {profile.bio && (
-            <p className="text-xs text-slate-600 dark:text-slate-400 line-clamp-2 mb-3 leading-relaxed">
-              {profile.bio}
-            </p>
-          )}
-
-          {/* Skills */}
-          {profile.skills && profile.skills.length > 0 && (
-            <div className="flex flex-wrap gap-1.5 mt-auto">
-              {profile.skills.slice(0, 3).map((skill: string, i: number) => (
-                <span
-                  key={i}
-                  className="text-[10px] px-2 py-0.5 rounded-full font-medium bg-purple-500/10 dark:bg-purple-500/15 text-purple-600 dark:text-purple-400 border border-purple-500/20 dark:border-purple-500/20"
-                >
-                  {skill}
-                </span>
-              ))}
-              {profile.skills.length > 3 && (
-                <span className="text-[10px] px-2 py-0.5 rounded-full text-slate-500 dark:text-slate-400">
-                  +{profile.skills.length - 3}
-                </span>
-              )}
-            </div>
-          )}
-
-          {/* Social icons */}
-          <div className="flex items-center gap-2 mt-3 pt-3 border-t border-slate-200/60 dark:border-slate-700/40">
-            <Code2 size={12} className="text-slate-400 dark:text-slate-500" />
+          {/* Footer Icons */}
+          <div className="flex items-center justify-center gap-4 border-t border-slate-200/50 dark:border-slate-700/50 w-full mt-4 pt-3">
+            <Code2 size={14} className="text-slate-400 group-hover:text-purple-500 transition-colors" />
             {profile.githubUrl && (
-              <Github size={12} className="text-slate-400 dark:text-slate-500" />
+              <Github size={14} className="text-slate-400 group-hover:text-purple-500 transition-colors" />
             )}
             {profile.linkedinUrl && (
-              <Linkedin size={12} className="text-slate-400 dark:text-slate-500" />
+              <Linkedin size={14} className="text-slate-400 group-hover:text-purple-500 transition-colors" />
             )}
-            <span className="ml-auto text-[10px] text-slate-400 dark:text-slate-500 opacity-0 group-hover:opacity-100 transition-opacity">
-              View Profile →
-            </span>
           </div>
         </div>
       </Link>
