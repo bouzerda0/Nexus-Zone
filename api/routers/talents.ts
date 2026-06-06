@@ -4,9 +4,9 @@ import { users } from "@db/schema";
 import { asc } from "drizzle-orm";
 import { z } from "zod";
 
-export const communityRouter = createRouter({
+export const TalentsRouter = createRouter({
   getAllPublicProfiles: authedQuery
-    .input(z.object({ 
+    .input(z.object({
       search: z.string().optional(),
       cohort: z.string().optional().nullable()
     }).optional())
@@ -31,7 +31,7 @@ export const communityRouter = createRouter({
         // Mocking cohort deterministically for now based on user ID
         const cohortNumber = (u.id % 6) + 1;
         const cohortString = `Cohort ${cohortNumber}`;
-        
+
         return {
           ...u,
           cohort: cohortString,

@@ -69,6 +69,17 @@ function formatDate(dateStr: string): string {
   });
 }
 
+const getCohortLabel = (admissionDate: string | null | undefined) => {
+  if (!admissionDate) return "Unknown Cohort";
+  const date = new Date(admissionDate);
+  if (date < new Date('2024-05-01')) return "Cohort 1";
+  if (date < new Date('2024-07-01')) return "Cohort 2";
+  if (date < new Date('2024-11-01')) return "Cohort 3";
+  if (date < new Date('2025-04-01')) return "Cohort 4";
+  if (date < new Date('2025-09-01')) return "Cohort 5";
+  return "Cohort 6";
+};
+
 // ── Animated XP Counter ──────────────────────────────────────────────
 function AnimatedXpCounter({ value }: { value: number }) {
   const spring = useSpring(0, { stiffness: 40, damping: 20 });
@@ -234,10 +245,8 @@ export default function Zone01Profile() {
   const initials =
     (profileData.firstName?.[0] || "") + (profileData.lastName?.[0] || profileData.login?.[0] || "");
   
-  const cohortNumber = 2; // Representing the current student cohort
-  const admissionDate = (profileData as any)?.admissionDate 
-    ? new Date((profileData as any).admissionDate).toLocaleDateString('en-GB', { year: 'numeric', month: 'long', day: 'numeric' })
-    : 'Unknown Date';
+  const admissionDateRaw = (profileData as any)?.admissionDate;
+  const cohortLabel = getCohortLabel(admissionDateRaw);
 
   return (
     <div className="min-h-screen px-6 py-8 max-w-[1200px] mx-auto">
@@ -256,7 +265,7 @@ export default function Zone01Profile() {
             <ArrowLeft size={16} />
           </Link>
           <div>
-            <h1 className="text-2xl font-bold text-foreground">Student Dashboard</h1>
+            <h1 className="text-2xl font-bold text-foreground">Talent Dashboard</h1>
             <p className="text-xs" style={{ color: "hsl(var(--foreground) / 0.4)" }}>
               Zone 01 Oujda — Intra Profile
             </p>
@@ -350,10 +359,7 @@ export default function Zone01Profile() {
                 <span className="text-sm font-medium text-cyan-400">@{profileData.login}</span>
                 <div className="flex items-center justify-center">
                   <div className="mt-2 inline-flex items-center px-4 py-1.5 bg-purple-100 dark:bg-purple-500/20 text-purple-700 dark:text-purple-300 text-sm font-bold rounded-full border border-purple-200 dark:border-purple-500/30 shadow-sm">
-                    Cohort {cohortNumber}
-                  </div>
-                  <div className="mt-2 ml-2 inline-flex items-center px-4 py-1.5 bg-blue-100 dark:bg-blue-500/20 text-blue-700 dark:text-blue-300 text-sm font-bold rounded-full border border-blue-200 dark:border-blue-500/30 shadow-sm">
-                    Accepted: {admissionDate}
+                    {cohortLabel}
                   </div>
                 </div>
               </div>

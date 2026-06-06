@@ -31,11 +31,11 @@ export default function Forum() {
   const [showCreate, setShowCreate] = useState(false);
   const [toast, setToast] = useState<{ message: string; type: "success" | "error" } | null>(null);
   const utils = trpc.useUtils();
-  
+
   const queryInput = filter !== "all"
     ? (filter === "EVENT"
-       ? { postType: "EVENT" as const }
-       : { type: filter as "Post" | "poll" | "discussion", postType: "DEFAULT" as const })
+      ? { postType: "EVENT" as const }
+      : { type: filter as "Post" | "poll" | "discussion", postType: "DEFAULT" as const })
     : undefined;
 
   const { data: posts, isLoading } = trpc.forum.list.useQuery(queryInput);
@@ -90,13 +90,13 @@ export default function Forum() {
             post.postType === "EVENT" ? (
               <EventCard key={post.id} event={post} />
             ) : (
-              <PostCard 
-                key={post.id} 
-                post={post} 
+              <PostCard
+                key={post.id}
+                post={post}
                 onError={(msg) => {
                   setToast({ message: msg, type: "error" });
                   setTimeout(() => setToast(null), 3000);
-                }} 
+                }}
               />
             )
           ))}
@@ -107,7 +107,7 @@ export default function Forum() {
             <MessageSquare size={40} color="rgba(162,155,254,0.4)" />
           </div>
           <h3 className="text-lg font-medium text-foreground mb-2">No posts yet</h3>
-          <p className="text-sm mb-6 text-center" style={{ color: "hsl(var(--foreground) / 0.5)" }}>Be the first to share something with the community!</p>
+          <p className="text-sm mb-6 text-center" style={{ color: "hsl(var(--foreground) / 0.5)" }}>Be the first to share something with the Talent!</p>
           <button onClick={() => setShowCreate(true)} className="flex items-center gap-2 px-5 h-11 rounded-xl font-medium text-sm"
             style={{ background: "#A29BFE", color: "#0A0A0F" }}><Plus size={18} />New Post</button>
         </div>
@@ -318,16 +318,16 @@ function CreateForumModal({ onClose, setToast }: { onClose: () => void; setToast
                     <span className="absolute inset-y-0 left-0 pl-3 flex items-center pointer-events-none text-slate-400">
                       <Image size={16} />
                     </span>
-                    <input 
-                      type="text" 
-                      value={imageUrl} 
+                    <input
+                      type="text"
+                      value={imageUrl}
                       onChange={(e) => {
                         setImageUrl(e.target.value);
                         if (previewUrl && !imageFile) setPreviewUrl(e.target.value);
-                      }} 
-                      className={`${inputClass} pl-10`} 
-                      style={inputStyle} 
-                      placeholder="Paste cover image URL..." 
+                      }}
+                      className={`${inputClass} pl-10`}
+                      style={inputStyle}
+                      placeholder="Paste cover image URL..."
                     />
                   </div>
                 </div>
@@ -372,13 +372,13 @@ function CreateForumModal({ onClose, setToast }: { onClose: () => void; setToast
                   <span className="absolute inset-y-0 left-0 pl-3 flex items-center pointer-events-none text-slate-400">
                     <Link2 size={16} />
                   </span>
-                  <input 
-                    type="text" 
-                    value={originalLink} 
-                    onChange={(e) => setOriginalLink(e.target.value)} 
-                    className={`${inputClass} pl-10`} 
-                    style={inputStyle} 
-                    placeholder="Paste the original Facebook/Meetup event link" 
+                  <input
+                    type="text"
+                    value={originalLink}
+                    onChange={(e) => setOriginalLink(e.target.value)}
+                    className={`${inputClass} pl-10`}
+                    style={inputStyle}
+                    placeholder="Paste the original Facebook/Meetup event link"
                   />
                 </div>
               </div>

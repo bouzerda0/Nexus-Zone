@@ -38,7 +38,7 @@ export function EventCard({ event }: { event: any }) {
             <div className="absolute inset-0 bg-black/5 dark:bg-slate-950/20" />
           </div>
         )}
-        
+
         {/* Floating Date Badge (Top Left over image) */}
         <div className="absolute top-4 left-4 flex flex-col items-center justify-center w-14 h-16 rounded-xl bg-white/80 dark:bg-slate-950/70 border border-slate-200 dark:border-white/10 backdrop-blur-md overflow-hidden shadow-lg">
           <div className="w-full bg-indigo-500/10 dark:bg-indigo-500/30 text-center py-0.5 text-[10px] font-bold tracking-wider text-indigo-600 dark:text-indigo-300 uppercase">
@@ -57,7 +57,7 @@ export function EventCard({ event }: { event: any }) {
       <div className="p-5 flex-grow flex flex-col">
         <div className="flex items-center gap-2 mb-2 text-indigo-600 dark:text-indigo-400 font-bold text-xs uppercase tracking-wider">
           <Calendar size={12} />
-          <span>Community Event</span>
+          <span>Talents Event</span>
         </div>
 
         <h3 className="text-xl font-bold text-slate-900 dark:text-white leading-snug mb-2 tracking-tight">
@@ -83,11 +83,10 @@ export function EventCard({ event }: { event: any }) {
           <div className="flex items-center gap-4">
             <button
               onClick={() => setRsvped(!rsvped)}
-              className={`font-bold rounded-xl px-5 py-2 text-xs transition-all flex items-center gap-1.5 shadow-md ${
-                rsvped
-                  ? "bg-emerald-500 hover:bg-emerald-600 text-white shadow-emerald-500/20"
-                  : "bg-indigo-500 hover:bg-indigo-600 text-white shadow-indigo-500/20"
-              }`}
+              className={`font-bold rounded-xl px-5 py-2 text-xs transition-all flex items-center gap-1.5 shadow-md ${rsvped
+                ? "bg-emerald-500 hover:bg-emerald-600 text-white shadow-emerald-500/20"
+                : "bg-indigo-500 hover:bg-indigo-600 text-white shadow-indigo-500/20"
+                }`}
             >
               {rsvped ? (
                 <>

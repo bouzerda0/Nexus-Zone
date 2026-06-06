@@ -7,61 +7,89 @@ import { Skeleton } from "@/components/Skeleton";
 import { EmptyState } from "@/components/EmptyState";
 import { ErrorBoundary } from "@/components/ErrorBoundary";
 
-const ACCENT = "#A29BFE";
-const COHORTS = ["All", "Cohort 1", "Cohort 2", "Cohort 3", "Cohort 4", "Cohort 5", "Cohort 6"];
+const ACCENT = "#4c1d95";
+const ALL_COHORTS = ["All", "Cohort 1", "Cohort 2", "Cohort 3", "Cohort 4", "Cohort 5", "Cohort 6"];
+const getCohortLabel = (admissionDate: string | Date | null | undefined) => {
+  if (!admissionDate) return "Unknown Cohort";
+  const date = new Date(admissionDate);
+  if (date < new Date('2024-05-01')) return "Cohort 1";
+  if (date < new Date('2024-07-01')) return "Cohort 2";
+  if (date < new Date('2024-11-01')) return "Cohort 3";
+  if (date < new Date('2025-04-01')) return "Cohort 4";
+  if (date < new Date('2025-09-01')) return "Cohort 5";
+  return "Cohort 6";
+};
 
-export default function Community() {
-  return <ErrorBoundary><CommunityPage /></ErrorBoundary>;
+export default function Talents() {
+  return <ErrorBoundary><TalentsPage /></ErrorBoundary>;
 }
 
-function CommunityPage() {
+function TalentsPage() {
   const [search, setSearch] = useState("");
   const [selectedCohort, setSelectedCohort] = useState("All");
-  
-  const { data: profiles, isLoading } = trpc.community.getAllPublicProfiles.useQuery({
-    cohort: selectedCohort === "All" ? null : selectedCohort,
-  });
+
+  const { data: allProfiles, isLoading } = trpc.Talents.getAllPublicProfiles.useQuery();
+
+  console.log("Fetched users:", allProfiles);
 
   const filtered = useMemo(() => {
-    if (!profiles) return [];
-    if (!search?.trim()) return profiles || [];
-    const q = search.toLowerCase();
-    return (profiles || []).filter((p) => {
-      if (p?.login?.toLowerCase()?.includes(q)) return true;
-      if (p?.bio?.toLowerCase()?.includes(q)) return true;
-      return false;
-    });
-  }, [profiles, search]);
+    if (!allProfiles) return [];
+
+    let result = allProfiles;
+
+    // 1. Search Filter First
+    if (search?.trim()) {
+      const searchStr = search.toLowerCase();
+      result = result.filter((user) => {
+        const loginStr = user.login || "";
+        const firstNameStr = (user as any).firstName || "";
+        const lastNameStr = (user as any).lastName || "";
+
+        return (
+          loginStr.toLowerCase().includes(searchStr) ||
+          firstNameStr.toLowerCase().includes(searchStr) ||
+          lastNameStr.toLowerCase().includes(searchStr) ||
+          `${firstNameStr} ${lastNameStr}`.toLowerCase().includes(searchStr)
+        );
+      });
+    }
+
+    // 2. Cohort Filter Second
+    if (selectedCohort !== "All") {
+      result = result.filter(p => getCohortLabel((p as any).firstLevelTransactionDate || p.createdAt) === selectedCohort);
+    }
+
+    return result;
+  }, [allProfiles, search, selectedCohort]);
 
   return (
     <div className="min-h-screen px-4 md:px-6 py-8" style={{ maxWidth: 1200, margin: "0 auto" }}>
       {/* Breadcrumb */}
       <div className="text-sm mb-2" style={{ color: "hsl(var(--foreground) / 0.4)" }}>
         <Link to="/hub" className="transition-colors hover:text-foreground" style={{ color: "hsl(var(--foreground) / 0.4)" }}>Hub</Link>
-        <span className="mx-2">/</span><span>Community</span>
+        <span className="mx-2">/</span><span>Talent</span>
       </div>
 
       {/* Header */}
       <div className="mb-8">
-        <h1 className="text-4xl font-bold pl-4" style={{ color: "hsl(var(--foreground))", borderLeft: `4px solid ${ACCENT}` }}>
-          Student Directory
+        <h1 className="text-4xl font-bold pl-4 !text-[#4c1d95]" style={{ borderLeft: `4px solid ${ACCENT}` }}>
+          Talent Directory
         </h1>
         <p className="text-base mt-2" style={{ color: "hsl(var(--foreground) / 0.5)" }}>
-          Discover and connect with {profiles?.length || "fellow"} Zone 01 Oujda students
+          Discover and connect with {allProfiles?.length || "fellow"} Zone 01 Oujda talents
         </p>
       </div>
 
       {/* Control Bar */}
       <div className="flex gap-2 overflow-x-auto pb-2 mb-6 hide-scrollbar">
-        {COHORTS.map((c) => (
+        {ALL_COHORTS.map((c) => (
           <button
             key={c}
             onClick={() => setSelectedCohort(c)}
-            className={`whitespace-nowrap px-4 py-1.5 rounded-full text-sm font-medium transition-all ${
-              selectedCohort === c
-                ? "bg-purple-500/20 text-purple-600 dark:text-purple-400 border border-purple-500/30"
-                : "bg-white/40 dark:bg-slate-900/40 text-slate-600 dark:text-slate-400 border border-slate-200 dark:border-slate-700 hover:bg-white/60 dark:hover:bg-slate-800/60 backdrop-blur-xl"
-            }`}
+            className={`whitespace-nowrap px-4 py-1.5 rounded-full text-sm font-medium transition-all ${selectedCohort === c
+              ? "!bg-[#4c1d95] text-white !border-[#4c1d95]"
+              : "bg-white/40 dark:bg-slate-900/40 text-slate-600 dark:text-slate-400 border border-slate-200 dark:border-slate-700 hover:bg-white/60 dark:hover:bg-slate-800/60 backdrop-blur-xl"
+              }`}
           >
             {c}
           </button>
@@ -106,13 +134,13 @@ function CommunityPage() {
           variants={{ hidden: {}, visible: { transition: { staggerChildren: 0.04 } } }}
         >
           {(filtered || []).map((profile) => (
-            <StudentCard key={profile?.id || Math.random()} profile={profile} />
+            <TalentCard key={profile?.id || Math.random()} profile={profile} />
           ))}
         </motion.div>
       ) : (
         <EmptyState
-          title="No students found"
-          description={search ? `No students match "${search}". Try a different search term.` : "No students registered yet."}
+          title="No talents found"
+          description={search ? `No talents match "${search}". Try a different search term.` : selectedCohort !== "All" ? "No talents found in this cohort." : "No talents registered yet."}
           icon={Users}
         />
       )}
@@ -120,7 +148,7 @@ function CommunityPage() {
   );
 }
 
-function StudentCard({ profile }: { profile: any }) {
+function TalentCard({ profile }: { profile: any }) {
   if (!profile) return null;
 
   const avatarUrl = profile?.avatarUrl
@@ -155,13 +183,13 @@ function StudentCard({ profile }: { profile: any }) {
               {profile.login?.[0]?.toUpperCase() || "?"}
             </div>
           )}
-          
+
           {/* Typography */}
           <h3 className="text-base font-bold text-slate-800 dark:text-white mt-3 truncate w-full group-hover:text-purple-600 dark:group-hover:text-purple-400 transition-colors">
             {profile.login}
           </h3>
           <div className="text-[10px] font-semibold text-purple-700 bg-purple-100 dark:bg-purple-500/20 dark:text-purple-300 px-2.5 py-0.5 rounded-full mt-1.5 shadow-sm border border-purple-200 dark:border-purple-500/30">
-            {profile.cohort || "Cohort 1"}
+            {getCohortLabel(profile.firstLevelTransactionDate || profile.createdAt)}
           </div>
           <p className="text-xs text-slate-500 dark:text-slate-400 mt-2 max-w-[95%] leading-relaxed truncate w-full">
             Full stack developer | Zone 01 Oujda

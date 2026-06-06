@@ -8,7 +8,7 @@ import { eatsRouter } from "./routers/eats";
 import { hubRouter } from "./routers/hub";
 import { adminRouter } from "./routers/admin";
 import { notificationsRouter } from "./routers/notifications";
-import { communityRouter } from "./routers/community";
+import { TalentsRouter } from "./routers/talents";
 import { createRouter, publicQuery } from "./middleware";
 
 export const appRouter = createRouter({
@@ -23,7 +23,7 @@ export const appRouter = createRouter({
   hub: hubRouter,
   admin: adminRouter,
   notifications: notificationsRouter,
-  community: communityRouter,
+  Talents: TalentsRouter,
 });
 
 export type AppRouter = typeof appRouter;

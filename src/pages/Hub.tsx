@@ -70,7 +70,7 @@ export default function Hub() {
 
   const combinedFeed = useMemo(() => {
     const feed: any[] = [];
-    
+
     if (upcomingMatches) {
       const liveMatches = upcomingMatches.map(m => ({
         ...m,
@@ -88,7 +88,7 @@ export default function Hub() {
       }));
       feed.push(...liveMatches);
     }
-    
+
     if (forumPosts) {
       const livePosts = forumPosts
         .filter(p => (p.type === "poll" || p.type === "discussion") && p.postType !== "EVENT")
@@ -108,7 +108,7 @@ export default function Hub() {
       }));
       feed.push(...liveEvents);
     }
-    
+
     return feed.sort((a, b) => b.sortDate.getTime() - a.sortDate.getTime());
   }, [upcomingMatches, forumPosts, eventActivities]);
 
@@ -121,7 +121,7 @@ export default function Hub() {
         className="text-center mb-12"
       >
         <h1 className="text-3xl font-semibold mb-2" style={{ color: "hsl(var(--foreground))" }}>
-          Welcome back, {user?.login || "Student"}
+          Welcome back, {user?.login || "Talent"}
         </h1>
         <p className="text-base" style={{ color: "hsl(var(--foreground) / 0.5)" }}>
           Choose your Nexus module
@@ -194,7 +194,7 @@ export default function Hub() {
               <Activity size={20} />
             </div>
             <h2 className="text-lg md:text-xl font-semibold text-slate-800 dark:text-white">
-              Latest Community Activity
+              Latest Talent Activity
             </h2>
           </div>
 
@@ -231,7 +231,7 @@ export default function Hub() {
                 if (item.feedType === "EVENT") {
                   return <HubEventActivityItem key={item.id} event={item} />;
                 }
-                
+
                 return null;
               })
             )}
@@ -243,14 +243,14 @@ export default function Hub() {
 }
 
 function HubEventActivityItem({ event }: { event: any }) {
-  const eventDateStr = event.eventDate 
-    ? new Date(event.eventDate).toLocaleDateString(undefined, { 
-        weekday: 'long', 
-        month: 'short', 
-        day: 'numeric',
-        hour: '2-digit',
-        minute: '2-digit'
-      })
+  const eventDateStr = event.eventDate
+    ? new Date(event.eventDate).toLocaleDateString(undefined, {
+      weekday: 'long',
+      month: 'short',
+      day: 'numeric',
+      hour: '2-digit',
+      minute: '2-digit'
+    })
     : "TBD";
 
   return (
