@@ -5,11 +5,18 @@ import {
   users,
   forumPosts,
   forumComments,
+  forumPolls,
+  forumPollOptions,
+  forumPollVotes,
   transitPosts,
+  transitBookings,
   habitatPosts,
   habitatListings,
+  habitatBookings,
   eatsOrderSessions,
+  eatsOrderItems,
   arenaMatches,
+  arenaMatchPlayers,
 } from "@db/schema";
 import { eq, desc, sql, count, ilike, or } from "drizzle-orm";
 import { TRPCError } from "@trpc/server";
@@ -103,8 +110,18 @@ export const adminRouter = createRouter({
     .input(z.object({ postId: z.number() }))
     .mutation(async ({ input }) => {
       const db = getDb();
-      // Delete comments first, then the post
+      // Hard delete comments first
       await db.delete(forumComments).where(eq(forumComments.postId, input.postId));
+      
+      // Cascade delete polls and options if they exist
+      const polls = await db.select({ id: forumPolls.id }).from(forumPolls).where(eq(forumPolls.postId, input.postId));
+      for (const poll of polls) {
+        await db.delete(forumPollVotes).where(eq(forumPollVotes.pollId, poll.id));
+        await db.delete(forumPollOptions).where(eq(forumPollOptions.pollId, poll.id));
+      }
+      await db.delete(forumPolls).where(eq(forumPolls.postId, input.postId));
+
+      // Hard delete the post
       await db.delete(forumPosts).where(eq(forumPosts.id, input.postId));
       return { success: true };
     }),
@@ -160,6 +177,9 @@ export const adminRouter = createRouter({
     .input(z.object({ matchId: z.number() }))
     .mutation(async ({ input }) => {
       const db = getDb();
+      // Hard delete joined players first (Cascade)
+      await db.delete(arenaMatchPlayers).where(eq(arenaMatchPlayers.matchId, input.matchId));
+      // Hard delete the match
       await db.delete(arenaMatches).where(eq(arenaMatches.id, input.matchId));
       return { success: true };
     }),
@@ -217,7 +237,124 @@ export const adminRouter = createRouter({
     .input(z.object({ rideId: z.number() }))
     .mutation(async ({ input }) => {
       const db = getDb();
+      // Hard delete transit bookings first (Cascade)
+      await db.delete(transitBookings).where(eq(transitBookings.postId, input.rideId));
+      // Hard delete the ride
       await db.delete(transitPosts).where(eq(transitPosts.id, input.rideId));
+      return { success: true };
+    }),
+
+  // ── Get All Listings ────────────────────────────────────────────
+  getAllListings: adminQuery
+    .input(z.object({
+      page: z.number().default(1),
+      limit: z.number().default(50),
+      search: z.string().optional()
+    }).optional().default({ page: 1, limit: 50 }))
+    .query(async ({ input }) => {
+      const db = getDb();
+      const { page, limit, search } = input;
+      const offset = (page - 1) * limit;
+
+      const whereClause = search ? 
+        or(
+          ilike(habitatListings.title, `%${search}%`),
+          ilike(habitatListings.location, `%${search}%`),
+          sql`${habitatListings.hostId} IN (SELECT id FROM users WHERE login ILIKE ${"%" + search + "%"})`
+        ) : undefined;
+
+      const listings = await db
+        .select({
+          id: habitatListings.id,
+          hostId: habitatListings.hostId,
+          title: habitatListings.title,
+          price: habitatListings.price,
+          status: habitatListings.status,
+          createdAt: habitatListings.createdAt,
+        })
+        .from(habitatListings)
+        .where(whereClause)
+        .orderBy(desc(habitatListings.createdAt))
+        .limit(limit)
+        .offset(offset);
+
+      const userIds = [...new Set(listings.map((l) => l.hostId))];
+      let userMap = new Map<number, string>();
+      if (userIds.length > 0) {
+        const listingUsers = await db.select({ id: users.id, login: users.login }).from(users);
+        userMap = new Map(listingUsers.map((u) => [u.id, u.login]));
+      }
+
+      return listings.map((l) => ({
+        ...l,
+        login: userMap.get(l.hostId) || "unknown",
+      }));
+    }),
+
+  // ── Delete Listing ──────────────────────────────────────────────
+  deleteListing: adminQuery
+    .input(z.object({ listingId: z.number() }))
+    .mutation(async ({ input }) => {
+      const db = getDb();
+      // Hard delete bookings first
+      await db.delete(habitatBookings).where(eq(habitatBookings.listingId, input.listingId));
+      await db.delete(habitatListings).where(eq(habitatListings.id, input.listingId));
+      return { success: true };
+    }),
+
+  // ── Get All Eats Sessions ───────────────────────────────────────
+  getAllEatsSessions: adminQuery
+    .input(z.object({
+      page: z.number().default(1),
+      limit: z.number().default(50),
+      search: z.string().optional()
+    }).optional().default({ page: 1, limit: 50 }))
+    .query(async ({ input }) => {
+      const db = getDb();
+      const { page, limit, search } = input;
+      const offset = (page - 1) * limit;
+
+      const whereClause = search ? 
+        or(
+          ilike(eatsOrderSessions.restaurantName, `%${search}%`),
+          sql`${eatsOrderSessions.hostId} IN (SELECT id FROM users WHERE login ILIKE ${"%" + search + "%"})`
+        ) : undefined;
+
+      const sessions = await db
+        .select({
+          id: eatsOrderSessions.id,
+          hostId: eatsOrderSessions.hostId,
+          restaurantName: eatsOrderSessions.restaurantName,
+          status: eatsOrderSessions.status,
+          createdAt: eatsOrderSessions.createdAt,
+        })
+        .from(eatsOrderSessions)
+        .where(whereClause)
+        .orderBy(desc(eatsOrderSessions.createdAt))
+        .limit(limit)
+        .offset(offset);
+
+      const userIds = [...new Set(sessions.map((s) => s.hostId))];
+      let userMap = new Map<number, string>();
+      if (userIds.length > 0) {
+        const sessionUsers = await db.select({ id: users.id, login: users.login }).from(users);
+        userMap = new Map(sessionUsers.map((u) => [u.id, u.login]));
+      }
+
+      return sessions.map((s) => ({
+        ...s,
+        login: userMap.get(s.hostId) || "unknown",
+      }));
+    }),
+
+  // ── Delete Eats Session ─────────────────────────────────────────
+  deleteEatsSession: adminQuery
+    .input(z.object({ sessionId: z.number() }))
+    .mutation(async ({ input }) => {
+      const db = getDb();
+      // Hard delete items first
+      await db.delete(eatsOrderItems).where(eq(eatsOrderItems.sessionId, input.sessionId));
+      await db.delete(eatsOrderSessions).where(eq(eatsOrderSessions.id, input.sessionId));
       return { success: true };
     }),
 });
