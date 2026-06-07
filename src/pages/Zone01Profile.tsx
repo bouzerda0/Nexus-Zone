@@ -18,6 +18,7 @@ import {
 import { Link, useParams } from "react-router";
 import { useAuth } from "@/hooks/useAuth";
 import { lazy, Suspense } from "react";
+import { formatDistanceToNow } from "date-fns";
 const SkillRadar = lazy(() => import("@/components/SkillRadar"));
 
 // ── XP level calculation ─────────────────────────────────────────────
@@ -108,6 +109,11 @@ export default function Zone01Profile() {
   const { data: profileData, isLoading, error, refetch } = trpc.zone01.getProfile.useQuery(
     { login: login || "" },
     { enabled: !!login, retry: false }
+  );
+
+  const { data: userPosts, isLoading: isLoadingPosts } = trpc.forum.getUserPosts.useQuery(
+    { userId: profileData?.id || 0 },
+    { enabled: !!profileData?.id }
   );
 
   useEffect(() => {
@@ -605,6 +611,94 @@ export default function Zone01Profile() {
           </Suspense>
         </motion.div>
       </div>
+
+      {/* ── Recent Activity / Latest Posts Section ────────────────── */}
+      <motion.div
+        initial={{ opacity: 0, y: 28 }}
+        animate={{ opacity: 1, y: 0 }}
+        transition={{ duration: 0.5, delay: 0.25, ease: [0.22, 1, 0.36, 1] }}
+        className="mt-12 w-full"
+      >
+        <div className="flex items-center justify-between mb-6">
+          <div>
+            <h2 className="text-xl font-bold text-slate-800 dark:text-slate-100">
+              Recent Activity
+            </h2>
+            <p className="text-xs text-slate-500 dark:text-slate-400 mt-1">
+              Latest contributions and updates from this student across the platform.
+            </p>
+          </div>
+          <span className="text-xs px-2.5 py-1 rounded-full bg-slate-200/50 dark:bg-slate-800/50 text-slate-600 dark:text-slate-400 font-medium">
+            {userPosts?.length || 0} posts
+          </span>
+        </div>
+
+        {isLoadingPosts ? (
+          <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-6">
+            {[...Array(3)].map((_, i) => (
+              <div
+                key={i}
+                className="h-48 rounded-2xl border border-slate-200/50 dark:border-white/10 bg-white/40 dark:bg-slate-900/40 backdrop-blur-xl animate-pulse"
+              />
+            ))}
+          </div>
+        ) : userPosts && userPosts.length > 0 ? (
+          <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-6">
+            {userPosts.map((post) => {
+              const isForum = post.module === "Forum";
+              const targetUrl = isForum ? `/forum/${post.id}` : `/transit/${post.id}`;
+              return (
+                <Link
+                  key={`${post.module}-${post.id}`}
+                  to={targetUrl}
+                  className="no-underline text-inherit block cursor-pointer"
+                  style={{ textDecoration: 'none', color: 'inherit' }}
+                >
+                  <div
+                    className="group relative flex flex-col justify-between overflow-hidden rounded-2xl p-6 bg-white/40 dark:bg-slate-900/40 backdrop-blur-xl border border-slate-200/50 dark:border-white/10 shadow-[0_8px_32px_rgba(0,0,0,0.02)] dark:shadow-xl transition-all duration-300 hover:scale-[1.02] hover:shadow-xl cursor-pointer"
+                  >
+                    <div>
+                      {/* Badge */}
+                      <div className="flex items-center justify-between mb-4">
+                        <span
+                          className={`text-[10px] font-black tracking-wider border rounded-md px-2 py-0.5 uppercase ${
+                            isForum
+                              ? "text-purple-600 dark:text-purple-400 border-purple-200 dark:border-purple-500/20 bg-purple-500/10"
+                              : "text-teal-600 dark:text-teal-400 border-teal-200 dark:border-teal-500/20 bg-teal-500/10"
+                          }`}
+                        >
+                          {post.module}
+                        </span>
+                      </div>
+
+                      {/* Title */}
+                      <h3 className="text-base font-bold text-slate-800 dark:text-slate-100 group-hover:text-teal-500 dark:group-hover:text-teal-400 transition-colors line-clamp-1">
+                        {post.title}
+                      </h3>
+
+                      {/* Content */}
+                      <p className="text-sm text-slate-500 dark:text-slate-400 line-clamp-3 mt-2 leading-relaxed">
+                        {post.content}
+                      </p>
+                    </div>
+
+                    {/* Relative Timestamp */}
+                    <span className="text-xs text-slate-400 dark:text-slate-500 mt-4 block">
+                      {formatDistanceToNow(new Date(post.createdAt), { addSuffix: true })}
+                    </span>
+                  </div>
+                </Link>
+              );
+            })}
+          </div>
+        ) : (
+          <div className="flex flex-col items-center justify-center p-12 text-center rounded-2xl border border-slate-200/50 dark:border-white/10 bg-white/40 dark:bg-slate-900/40 backdrop-blur-xl">
+            <p className="text-sm text-slate-500 dark:text-slate-400">
+              No recent activity found for this student.
+            </p>
+          </div>
+        )}
+      </motion.div>
 
       <AnimatePresence>
         {showEditModal && (

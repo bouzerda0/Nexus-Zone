@@ -9,6 +9,7 @@ import {
   forumPollOptions,
   forumPollVotes,
   users,
+  transitPosts,
 } from "@db/schema";
 import { eq, and, desc, sql, inArray } from "drizzle-orm";
 
@@ -407,5 +408,54 @@ export const forumRouter = createRouter({
       await db.update(forumPosts).set(updateData).where(eq(forumPosts.id, input.id));
 
       return { success: true, message: "Post updated" };
+    }),
+
+  getUserPosts: authedQuery
+    .input(z.object({ userId: z.number() }))
+    .query(async ({ input }) => {
+      const db = getDb();
+
+      // 1. Fetch Forum Posts
+      const fPosts = await db
+        .select()
+        .from(forumPosts)
+        .where(eq(forumPosts.userId, input.userId))
+        .orderBy(desc(forumPosts.createdAt))
+        .limit(10);
+
+      // 2. Fetch Transit Posts
+      const tPosts = await db
+        .select()
+        .from(transitPosts)
+        .where(eq(transitPosts.userId, input.userId))
+        .orderBy(desc(transitPosts.createdAt))
+        .limit(10);
+
+      const combined: any[] = [];
+
+      fPosts.forEach((post) => {
+        combined.push({
+          id: post.id,
+          module: "Forum",
+          title: post.title,
+          content: post.content,
+          createdAt: post.createdAt,
+        });
+      });
+
+      tPosts.forEach((post) => {
+        combined.push({
+          id: post.id,
+          module: "Transit",
+          title: `Ride to ${post.toLocation} (${post.direction === "aller" ? "Going" : "Return"})`,
+          content: `Traveling from ${post.fromLocation} to ${post.toLocation}. Meeting at ${post.meetingPoint}. ${post.notes || ""}`,
+          createdAt: post.createdAt,
+        });
+      });
+
+      // Sort by createdAt descending and limit to 10
+      combined.sort((a, b) => new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime());
+
+      return combined.slice(0, 10);
     }),
 });
