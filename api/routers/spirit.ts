@@ -2,7 +2,7 @@ import { z } from "zod";
 import { createRouter, authedQuery } from "../middleware";
 import { getDb } from "../queries/connection";
 import { prayerTimesCache, arenaMatches, arenaMatchPlayers, users } from "@db/schema";
-import { eq, and, sql, gte, lt, inArray, asc } from "drizzle-orm";
+import { eq, and, sql, inArray, asc } from "drizzle-orm";
 
 // Prayer times calculation using simplified algorithm for Oujda
 function calculatePrayerTimes(date: Date) {

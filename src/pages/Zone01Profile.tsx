@@ -3,7 +3,6 @@ import { motion, useSpring, useTransform, AnimatePresence } from "framer-motion"
 import { trpc } from "@/providers/trpc";
 import {
   TrendingUp,
-  Zap,
   EyeOff,
   ArrowLeft,
   Loader2,
@@ -11,7 +10,6 @@ import {
   Trophy,
   Github,
   Linkedin,
-  MessageSquare,
   Globe,
   Edit,
   X,
@@ -49,11 +47,7 @@ const getSkillBadge = (skillName: string) => {
   return { label: skillName.replace('skill_', '').toUpperCase(), color: 'text-slate-600 dark:text-slate-300 border-slate-300 dark:border-slate-600 bg-slate-100 dark:bg-slate-800/50' }; // Fallback
 };
 
-const formatCohortBadge = (name: string | null) => {
-  if (!name) return null;
-  const match = name.match(/cohort\s*(\d+)/i) || name.match(/div\s*-\s*0(\d+)/i) || name.match(/c(\d+)/i);
-  return match ? `C${match[1]}` : name.split(' ')[0].toUpperCase();
-};
+
 
 function formatXp(xp: number): string {
   if (xp >= 1_000_000) return `${(xp / 1_000_000).toFixed(2)} MB`;
@@ -61,13 +55,7 @@ function formatXp(xp: number): string {
   return `${xp} B`;
 }
 
-function formatDate(dateStr: string): string {
-  return new Date(dateStr).toLocaleDateString("en-US", {
-    month: "short",
-    day: "numeric",
-    year: "numeric",
-  });
-}
+
 
 const getCohortLabel = (admissionDate: string | null | undefined) => {
   if (!admissionDate) return "Unknown Cohort";
@@ -101,40 +89,7 @@ function AnimatedXpCounter({ value }: { value: number }) {
 
 
 
-// ── Bento Grid Cell wrapper ──────────────────────────────────────────
-function BentoCell({
-  children,
-  className = "",
-  delay = 0,
-  glowColor = "rgba(0,180,216,0.08)",
-}: {
-  children: React.ReactNode;
-  className?: string;
-  delay?: number;
-  glowColor?: string;
-}) {
-  return (
-    <motion.div
-      initial={{ opacity: 0, y: 28 }}
-      animate={{ opacity: 1, y: 0 }}
-      transition={{ duration: 0.5, delay, ease: [0.22, 1, 0.36, 1] }}
-      className={`relative rounded-3xl overflow-hidden ${className}`}
-      style={{
-        background: "hsl(var(--foreground) / 0.04)",
-        backdropFilter: "blur(24px)",
-        WebkitBackdropFilter: "blur(24px)",
-        border: "1px solid hsl(var(--foreground) / 0.07)",
-        boxShadow: `0 8px 32px rgba(0,0,0,0.3), inset 0 1px 0 hsl(var(--foreground) / 0.04)`,
-      }}
-      whileHover={{
-        borderColor: "rgba(0,180,216,0.25)",
-        boxShadow: `0 12px 48px rgba(0,0,0,0.35), 0 0 60px ${glowColor}`,
-      }}
-    >
-      {children}
-    </motion.div>
-  );
-}
+
 
 // ── Main Page Component ──────────────────────────────────────────────
 export default function Zone01Profile() {

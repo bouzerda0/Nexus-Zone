@@ -1,7 +1,7 @@
 import {
   mysqlTable,
   mysqlEnum,
-  serial,
+
   varchar,
   text,
   longtext,

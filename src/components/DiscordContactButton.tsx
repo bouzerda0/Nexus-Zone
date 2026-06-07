@@ -10,7 +10,7 @@ export function DiscordContactButton({ userLogin }: DiscordContactButtonProps) {
       await navigator.clipboard.writeText(userLogin);
       toast.success("Discord username copied!");
       window.open("https://discord.com/app", "_blank");
-    } catch (err) {
+    } catch {
       toast.error("Failed to copy username");
     }
   };

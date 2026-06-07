@@ -22,7 +22,6 @@ export default function Transit() {
 
 function TransitComponent() {
   const { user } = useAuth();
-  const { theme } = useTheme();
   const [filter, setFilter] = useState<FilterType>("all");
   const [showCreate, setShowCreate] = useState(false);
   const [editingPost, setEditingPost] = useState<any | null>(null);

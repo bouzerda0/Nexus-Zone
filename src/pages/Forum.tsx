@@ -10,15 +10,10 @@ import {
   AlertCircle,
   Image,
   BarChart3,
-  MessageCircle,
-  Send,
   UploadCloud,
   Calendar,
-  MapPin,
   Link2,
 } from "lucide-react";
-import { formatDistanceToNow } from "date-fns";
-import { useTheme } from "@/components/ThemeProvider";
 import { PostCard } from "@/components/Forum/PostCard";
 import { EventCard } from "@/components/Forum/EventCard";
 
@@ -26,11 +21,9 @@ type FilterType = "all" | "Post" | "poll" | "discussion" | "EVENT";
 type CreateType = "Post" | "poll" | "discussion" | "EVENT";
 
 export default function Forum() {
-  const { theme } = useTheme();
   const [filter, setFilter] = useState<FilterType>("all");
   const [showCreate, setShowCreate] = useState(false);
   const [toast, setToast] = useState<{ message: string; type: "success" | "error" } | null>(null);
-  const utils = trpc.useUtils();
 
   const queryInput = filter !== "all"
     ? (filter === "EVENT"

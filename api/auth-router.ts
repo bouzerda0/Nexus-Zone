@@ -5,7 +5,7 @@ import { SignJWT } from "jose";
 import { eq } from "drizzle-orm";
 import { Session } from "@contracts/constants";
 import { getSessionCookieOptions } from "./lib/cookies";
-import { createRouter, authedQuery, publicQuery, rateLimitedPublicMutation } from "./middleware";
+import { createRouter, authedQuery, rateLimitedPublicMutation } from "./middleware";
 import { env } from "./lib/env";
 import { getDb } from "./queries/connection";
 import { users } from "@db/schema";
@@ -129,7 +129,7 @@ export const authRouter = createRouter({
         } else {
           jwt = text.replace(/"/g, "");
         }
-      } catch (err) {
+      } catch {
         throw new TRPCError({
           code: "INTERNAL_SERVER_ERROR",
           message: "Failed to parse Intra token",

@@ -1,11 +1,11 @@
-import { useState, useMemo } from "react";
+import { useMemo } from "react";
 import { MatchCard } from "@/components/MatchCard";
 import { PostCard } from "@/components/Forum/PostCard";
 import { trpc } from "@/providers/trpc";
 import { useNavigate, Link } from "react-router";
 import { useAuth } from "@/hooks/useAuth";
 import { motion } from "framer-motion";
-import { Car, Home, Utensils, MessageSquare, Activity, GraduationCap, Trophy, BarChart, Loader2, Calendar, CalendarDays, ChevronRight } from "lucide-react";
+import { Car, Home, Utensils, MessageSquare, Activity, GraduationCap, Loader2, CalendarDays, ChevronRight } from "lucide-react";
 
 
 
@@ -64,53 +64,8 @@ export default function Hub() {
   const { user } = useAuth();
   const navigate = useNavigate();
 
-  const { data: upcomingMatches, isLoading: matchesLoading } = trpc.spirit.matchUpcoming.useQuery();
-  const { data: forumPosts, isLoading: postsLoading } = trpc.forum.list.useQuery();
-  const { data: eventActivities, isLoading: eventsLoading } = trpc.hub.activityFeed.useQuery();
-
-  const combinedFeed = useMemo(() => {
-    const feed: any[] = [];
-
-    if (upcomingMatches) {
-      const liveMatches = upcomingMatches.map(m => ({
-        ...m,
-        id: m.id,
-        feedType: "MATCH" as const,
-        sortDate: new Date(m.createdAt),
-        matchType: m.matchType,
-        location: m.location,
-        teamA: (m as any).teamA,
-        teamB: (m as any).teamB,
-        currentPlayers: m._count?.players ?? m.players?.length ?? 0,
-        maxPlayers: m.maxPlayers,
-        description: m.notes,
-        matchDay: (m as any).matchDay,
-      }));
-      feed.push(...liveMatches);
-    }
-
-    if (forumPosts) {
-      const livePosts = forumPosts
-        .filter(p => (p.type === "poll" || p.type === "discussion") && p.postType !== "EVENT")
-        .map(p => ({
-          ...p,
-          feedType: "FORUM" as const,
-          sortDate: new Date(p.createdAt),
-        }));
-      feed.push(...livePosts);
-    }
-
-    if (eventActivities) {
-      const liveEvents = eventActivities.map(e => ({
-        ...e,
-        feedType: "EVENT" as const,
-        sortDate: new Date(e.createdAt),
-      }));
-      feed.push(...liveEvents);
-    }
-
-    return feed.sort((a, b) => b.sortDate.getTime() - a.sortDate.getTime());
-  }, [upcomingMatches, forumPosts, eventActivities]);
+  const { data: activityFeed, isLoading: feedLoading } = trpc.hub.activityFeed.useQuery();
+  const combinedFeed = activityFeed || [];
 
   return (
     <div className="min-h-screen flex flex-col items-center justify-center px-6 py-12">
@@ -199,7 +154,7 @@ export default function Hub() {
           </div>
 
           <div className="flex flex-col gap-1">
-            {matchesLoading && postsLoading && combinedFeed.length === 0 ? (
+            {feedLoading && combinedFeed.length === 0 ? (
               <div className="flex justify-center p-8">
                 <Loader2 className="w-8 h-8 animate-spin text-teal-500" />
               </div>
@@ -230,6 +185,14 @@ export default function Hub() {
 
                 if (item.feedType === "EVENT") {
                   return <HubEventActivityItem key={item.id} event={item} />;
+                }
+
+                if (item.feedType === "TRANSIT") {
+                  return <HubTransitActivityItem key={`transit-${item.id}`} ride={item} />;
+                }
+
+                if (item.feedType === "EATS") {
+                  return <HubEatsActivityItem key={`eats-${item.id}`} session={item} />;
                 }
 
                 return null;
@@ -269,6 +232,54 @@ function HubEventActivityItem({ event }: { event: any }) {
           <span className="text-slate-600 dark:text-slate-400 text-sm flex items-center gap-1.5 mt-1">
             <CalendarDays size={14} className="text-indigo-500/80 dark:text-indigo-400/80" />
             {eventDateStr}
+          </span>
+        </div>
+        <ChevronRight size={18} className="text-slate-400 dark:text-slate-500 group-hover:text-slate-900 dark:group-hover:text-white group-hover:translate-x-1 transition-all shrink-0" />
+      </div>
+    </Link>
+  );
+}
+
+function HubTransitActivityItem({ ride }: { ride: any }) {
+  return (
+    <Link to="/transit" className="block mb-3 select-none">
+      <div className="bg-white/60 dark:bg-slate-900/40 backdrop-blur-md border border-slate-200 dark:border-slate-800 rounded-2xl p-4 flex items-center gap-4 relative overflow-hidden transition-all hover:bg-slate-50 dark:hover:bg-slate-800/60 hover:border-cyan-400 dark:hover:border-cyan-500/50 group cursor-pointer border-l-4 border-l-cyan-500">
+        <div className="bg-cyan-500/10 border border-cyan-500/20 text-cyan-600 dark:text-cyan-400 p-3 rounded-xl shadow-[0_0_15px_rgba(6,182,212,0.1)]">
+          <Car size={20} />
+        </div>
+        <div className="flex-1 flex flex-col min-w-0">
+          <span className="text-xs text-cyan-600 dark:text-cyan-400 font-bold uppercase tracking-wider mb-1">
+            New Ride Offered
+          </span>
+          <h4 className="text-slate-900 dark:text-white font-bold text-base line-clamp-1">
+            To: {ride.toLocation}
+          </h4>
+          <span className="text-slate-600 dark:text-slate-400 text-sm flex items-center gap-1.5 mt-1">
+            {new Date(ride.departureTime).toLocaleString(undefined, { weekday: 'short', hour: '2-digit', minute: '2-digit' })} • {ride.seats} seats
+          </span>
+        </div>
+        <ChevronRight size={18} className="text-slate-400 dark:text-slate-500 group-hover:text-slate-900 dark:group-hover:text-white group-hover:translate-x-1 transition-all shrink-0" />
+      </div>
+    </Link>
+  );
+}
+
+function HubEatsActivityItem({ session }: { session: any }) {
+  return (
+    <Link to="/eats" className="block mb-3 select-none">
+      <div className="bg-white/60 dark:bg-slate-900/40 backdrop-blur-md border border-slate-200 dark:border-slate-800 rounded-2xl p-4 flex items-center gap-4 relative overflow-hidden transition-all hover:bg-slate-50 dark:hover:bg-slate-800/60 hover:border-orange-400 dark:hover:border-orange-500/50 group cursor-pointer border-l-4 border-l-orange-500">
+        <div className="bg-orange-500/10 border border-orange-500/20 text-orange-600 dark:text-orange-400 p-3 rounded-xl shadow-[0_0_15px_rgba(249,115,22,0.1)]">
+          <Utensils size={20} />
+        </div>
+        <div className="flex-1 flex flex-col min-w-0">
+          <span className="text-xs text-orange-600 dark:text-orange-400 font-bold uppercase tracking-wider mb-1">
+            Group Order
+          </span>
+          <h4 className="text-slate-900 dark:text-white font-bold text-base line-clamp-1">
+            {session.restaurantName}
+          </h4>
+          <span className="text-slate-600 dark:text-slate-400 text-sm flex items-center gap-1.5 mt-1">
+            Closes at {new Date(session.closesAt).toLocaleTimeString(undefined, { hour: '2-digit', minute: '2-digit' })}
           </span>
         </div>
         <ChevronRight size={18} className="text-slate-400 dark:text-slate-500 group-hover:text-slate-900 dark:group-hover:text-white group-hover:translate-x-1 transition-all shrink-0" />

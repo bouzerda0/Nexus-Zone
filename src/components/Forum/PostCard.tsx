@@ -36,6 +36,17 @@ export function PostCard({ post, onError }: { post: any; onError?: (msg: string)
   const voteMutation = trpc.forum.votePoll.useMutation({
     onSuccess: () => {
       utils.forum.invalidate();
+      utils.hub.activityFeed.invalidate();
+    },
+    onError: (err) => {
+      if (onError) onError(err.message);
+    },
+  });
+
+  const removeVoteMutation = trpc.forum.removeVote.useMutation({
+    onSuccess: () => {
+      utils.forum.invalidate();
+      utils.hub.activityFeed.invalidate();
     },
     onError: (err) => {
       if (onError) onError(err.message);
@@ -163,7 +174,18 @@ export function PostCard({ post, onError }: { post: any; onError?: (msg: string)
               {post.poll.totalVotes} vote{post.poll.totalVotes !== 1 ? "s" : ""}
             </span>
             <span>
-              {post.poll.hasVoted ? "✓ Voted (Click another to change)" : "Click an option to vote"}
+              {post.poll.hasVoted ? (
+                <span className="flex items-center gap-2">
+                  ✓ Voted
+                  <button 
+                    onClick={() => removeVoteMutation.mutate({ pollId: post.poll!.id })}
+                    disabled={removeVoteMutation.isPending}
+                    className="ml-1 text-red-500 hover:text-red-600 dark:text-red-400 dark:hover:text-red-300 font-semibold underline transition-colors disabled:opacity-50 cursor-pointer"
+                  >
+                    Remove vote
+                  </button>
+                </span>
+              ) : "Click an option to vote"}
             </span>
           </div>
         </div>

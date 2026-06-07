@@ -3,9 +3,9 @@ import { motion, AnimatePresence } from "framer-motion";
 import { toast } from "sonner";
 import { trpc } from "@/providers/trpc";
 import {
-  LayoutDashboard, Users, FileText, Shield, Lock, Eye, EyeOff,
-  Activity, Zap, Server, Search, Trash2,
-  ChevronLeft, ChevronRight, LogOut, UserX, Crown,
+  LayoutDashboard, FileText, Shield, Lock, Eye, EyeOff,
+  Activity, Zap, Search, Trash2,
+  ChevronLeft, ChevronRight, LogOut, Crown,
   MessageSquare, Car, Home, Swords, UtensilsCrossed, Loader2, ShieldAlert, TrendingUp,
 } from "lucide-react";
 import { BarChart, Bar, XAxis, YAxis, CartesianGrid, Tooltip, ResponsiveContainer } from "recharts";

@@ -3,7 +3,7 @@ import { TRPCError } from "@trpc/server";
 import { createRouter, authedQuery } from "../middleware";
 import { getDb } from "../queries/connection";
 import { eatsOrderSessions, eatsOrderItems, users } from "@db/schema";
-import { eq, and, desc, sql, inArray, or } from "drizzle-orm";
+import { eq, desc, sql, inArray, or } from "drizzle-orm";
 
 export const eatsRouter = createRouter({
   // ─── Create a new group order session ──────────────────────────────

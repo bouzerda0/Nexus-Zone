@@ -10,7 +10,6 @@ import {
   forumPollVotes,
   transitPosts,
   transitBookings,
-  habitatPosts,
   habitatListings,
   habitatBookings,
   eatsOrderSessions,

@@ -12,7 +12,7 @@ export function EventCard({ event }: { event: any }) {
   try {
     month = format(eventDate, "MMM").toUpperCase();
     day = format(eventDate, "dd");
-  } catch (e) {
+  } catch {
     // Fallback if parsing fails
   }
 

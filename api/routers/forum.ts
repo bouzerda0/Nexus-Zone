@@ -337,6 +337,23 @@ export const forumRouter = createRouter({
       };
     }),
 
+  removeVote: authedQuery
+    .input(z.object({ pollId: z.number() }))
+    .mutation(async ({ ctx, input }) => {
+      const db = getDb();
+
+      await db
+        .delete(forumPollVotes)
+        .where(
+          and(
+            eq(forumPollVotes.pollId, input.pollId),
+            eq(forumPollVotes.userId, ctx.user.id)
+          )
+        );
+
+      return { success: true };
+    }),
+
   // ─── Update a forum post ──────────────────────────────────────────
   update: authedQuery
     .input(
