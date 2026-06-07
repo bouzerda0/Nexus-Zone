@@ -2,7 +2,7 @@ import { z } from "zod";
 import { createRouter, authedQuery } from "../middleware";
 import { getDb } from "../queries/connection";
 import { notifications, pushSubscriptions } from "@db/schema";
-import { eq, desc } from "drizzle-orm";
+import { eq, desc, and } from "drizzle-orm";
 import webpush from "web-push";
 
 const vapidPublicKey = process.env.VITE_PUBLIC_VAPID_KEY;
@@ -12,7 +12,6 @@ const vapidContact = process.env.CONTACT_EMAIL || "mailto:admin@nexus-zone.app";
 if (vapidPublicKey && vapidPrivateKey) {
   webpush.setVapidDetails(vapidContact, vapidPublicKey, vapidPrivateKey);
 }
-import { eq, desc } from "drizzle-orm";
 
 export const notificationsRouter = createRouter({
   getUnread: authedQuery.query(async ({ ctx }) => {
@@ -20,8 +19,7 @@ export const notificationsRouter = createRouter({
     const unreadNotifications = await db
       .select()
       .from(notifications)
-      .where(eq(notifications.userId, ctx.user.id))
-      .where(eq(notifications.read, false))
+      .where(and(eq(notifications.userId, ctx.user.id), eq(notifications.read, false)))
       .orderBy(desc(notifications.createdAt));
       
     return unreadNotifications;
@@ -35,8 +33,7 @@ export const notificationsRouter = createRouter({
         await db
           .update(notifications)
           .set({ read: true })
-          .where(eq(notifications.id, input.id))
-          .where(eq(notifications.userId, ctx.user.id));
+          .where(and(eq(notifications.id, input.id), eq(notifications.userId, ctx.user.id)));
       } else {
         await db
           .update(notifications)

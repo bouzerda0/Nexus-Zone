@@ -1,4 +1,3 @@
-import { useMemo } from "react";
 import { MatchCard } from "@/components/MatchCard";
 import { PostCard } from "@/components/Forum/PostCard";
 import { trpc } from "@/providers/trpc";

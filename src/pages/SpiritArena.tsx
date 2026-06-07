@@ -191,7 +191,7 @@ export default function SpiritArena() {
           ) : matches.length > 0 ? (
             <div className="flex flex-col gap-6">
                {matches.map((match) => {
-                 const isMatchPlayer = match.players?.some((p: any) => p.userId === user?.id) || false;
+
                  const isMatchOwner = match.userId === user?.id;
  
                  const teamAPlayers = match.players?.filter((p: any) => p.team === "A") || [];

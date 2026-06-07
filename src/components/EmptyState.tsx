@@ -4,7 +4,7 @@ import { cn } from "@/lib/utils";
 interface EmptyStateProps extends React.HTMLAttributes<HTMLDivElement> {
   title: string;
   description: string;
-  icon?: React.ElementType;
+  icon?: React.ComponentType<{ className?: string }>;
 }
 
 export function EmptyState({ title, description, icon: Icon, className, ...props }: EmptyStateProps) {

@@ -4,11 +4,11 @@ import type { InsertUser } from "@db/schema";
 import { getDb } from "./connection";
 import { env } from "../lib/env";
 
-export async function findUserByUnionId(unionId: string) {
+export async function findUserByIntraId(intraId: number) {
   const rows = await getDb()
     .select()
     .from(schema.users)
-    .where(eq(schema.users.unionId, unionId))
+    .where(eq(schema.users.intraId, intraId))
     .limit(1);
   return rows.at(0);
 }
@@ -19,15 +19,6 @@ export async function upsertUser(data: InsertUser) {
     lastSignInAt: new Date(),
     ...data,
   };
-
-  if (
-    values.role === undefined &&
-    values.unionId &&
-    values.unionId === env.ownerUnionId
-  ) {
-    values.role = "admin";
-    updateSet.role = "admin";
-  }
 
   await getDb()
     .insert(schema.users)

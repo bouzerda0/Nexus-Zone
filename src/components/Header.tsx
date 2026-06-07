@@ -238,7 +238,7 @@ export default function Header() {
                   </div>
                   <div className="max-h-[300px] overflow-y-auto custom-scrollbar">
                     {notifications && notifications.length > 0 ? (
-                      notifications.map((notif) => {
+                      notifications.map((notif: any) => {
                         const Icon = notif.type === "TRANSIT" ? Car : notif.type === "EAT" ? Utensils : notif.type === "MATCH" ? Zap : notif.type === "EVENT" ? Calendar : BarChart;
                         const iconColor = notif.type === "TRANSIT" ? "text-cyan-500" : notif.type === "EAT" ? "text-orange-500" : notif.type === "MATCH" ? "text-pink-500" : notif.type === "EVENT" ? "text-purple-500" : "text-blue-500";
                         const iconBg = notif.type === "TRANSIT" ? "bg-cyan-500/10" : notif.type === "EAT" ? "bg-orange-500/10" : notif.type === "MATCH" ? "bg-pink-500/10" : notif.type === "EVENT" ? "bg-purple-500/10" : "bg-blue-500/10";
