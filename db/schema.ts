@@ -222,6 +222,7 @@ export const arenaMatchPlayers = mysqlTable(
     id: bigint("id", { mode: "number", unsigned: true }).autoincrement().primaryKey(),
     matchId: bigint("matchId", { mode: "number", unsigned: true }).notNull(),
     userId: bigint("userId", { mode: "number", unsigned: true }).notNull(),
+    team: mysqlEnum("team", ["A", "B"]).default("A").notNull(),
     createdAt: timestamp("createdAt").defaultNow().notNull(),
   },
   (table) => [

@@ -3,6 +3,7 @@ import { createRouter, authedQuery } from "../middleware";
 import { getDb } from "../queries/connection";
 import { prayerTimesCache, arenaMatches, arenaMatchPlayers, users } from "@db/schema";
 import { eq, and, sql, inArray, asc } from "drizzle-orm";
+import { TRPCError } from "@trpc/server";
 
 // Prayer times calculation using simplified algorithm for Oujda
 function calculatePrayerTimes(date: Date) {
@@ -226,59 +227,69 @@ export const spiritRouter = createRouter({
       });
 
       const insertedId = Number(result[0]?.insertId ?? 0);
-
-      // Automatically add creator to match players
-      await db.insert(arenaMatchPlayers).values({
-        matchId: insertedId,
-        userId: ctx.user.id,
-      });
-
-      return { id: insertedId };
-    }),
-
-  joinMatch: authedQuery
-    .input(z.object({ matchId: z.number() }))
-    .mutation(async ({ ctx, input }) => {
-      const db = getDb();
-
-      const [match] = await db
-        .select()
-        .from(arenaMatches)
-        .where(eq(arenaMatches.id, input.matchId));
-
-      if (!match) throw new Error("Match not found");
-      if (match.status === "cancelled")
-        throw new Error("This match has been cancelled");
-
-      const existing = await db
-        .select()
-        .from(arenaMatchPlayers)
-        .where(
-          and(
-            eq(arenaMatchPlayers.matchId, input.matchId),
-            eq(arenaMatchPlayers.userId, ctx.user.id)
-          )
-        );
-      if (existing.length > 0)
-        throw new Error("You are already in this match");
-
-      const playerCount = await db
-        .select({ count: sql<number>`count(*)` })
-        .from(arenaMatchPlayers)
-        .where(eq(arenaMatchPlayers.matchId, input.matchId));
-      const count = Number(playerCount[0].count);
-
-      if (count >= match.maxPlayers) {
-        throw new Error("This match is full");
-      }
-
-      await db.insert(arenaMatchPlayers).values({
-        matchId: input.matchId,
-        userId: ctx.user.id,
-      });
-
-      return { success: true, message: "Joined the match!" };
-    }),
+ 
+       // Automatically add creator to match players
+       await db.insert(arenaMatchPlayers).values({
+         matchId: insertedId,
+         userId: ctx.user.id,
+         team: "A",
+       });
+ 
+       return { id: insertedId };
+     }),
+ 
+   joinMatch: authedQuery
+     .input(z.object({ matchId: z.number(), team: z.enum(["A", "B"]) }))
+     .mutation(async ({ ctx, input }) => {
+       const db = getDb();
+ 
+       const [match] = await db
+         .select()
+         .from(arenaMatches)
+         .where(eq(arenaMatches.id, input.matchId));
+ 
+       if (!match) throw new Error("Match not found");
+       if (match.status === "cancelled")
+         throw new Error("This match has been cancelled");
+ 
+       const existing = await db
+         .select()
+         .from(arenaMatchPlayers)
+         .where(
+           and(
+             eq(arenaMatchPlayers.matchId, input.matchId),
+             eq(arenaMatchPlayers.userId, ctx.user.id)
+           )
+         );
+       if (existing.length > 0)
+         throw new Error("You are already in this match");
+ 
+       const teamPlayerCount = await db
+         .select({ count: sql<number>`count(*)` })
+         .from(arenaMatchPlayers)
+         .where(
+           and(
+             eq(arenaMatchPlayers.matchId, input.matchId),
+             eq(arenaMatchPlayers.team, input.team)
+           )
+         );
+       const teamCount = Number(teamPlayerCount[0].count);
+ 
+       if (teamCount >= 6) {
+         throw new TRPCError({
+           code: "BAD_REQUEST",
+           message: "TEAM_FULL",
+         });
+       }
+ 
+       await db.insert(arenaMatchPlayers).values({
+         matchId: input.matchId,
+         userId: ctx.user.id,
+         team: input.team,
+       });
+ 
+       return { success: true, message: "Joined the match!" };
+     }),
 
   leaveMatch: authedQuery
     .input(z.object({ matchId: z.number() }))

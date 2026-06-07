@@ -195,7 +195,7 @@ async function seed() {
 
   console.log("⚽ Generating 8 Arena Matches...");
   for (let i = 0; i < 8; i++) {
-    const maxPlayers = faker.helpers.arrayElement([10, 14, 22]);
+    const maxPlayers = 12;
     const [matchRes] = await db.insert(schema.arenaMatches).values({
       userId: faker.helpers.arrayElement(fakeUserIds),
       matchType: faker.helpers.arrayElement(["football", "basketball"] as const),
@@ -208,12 +208,19 @@ async function seed() {
     
     const matchId = Number(matchRes.insertId);
     
-    const playersCount = faker.number.int({ min: 2, max: maxPlayers - 2 });
+    const playersCount = faker.number.int({ min: 2, max: 10 });
     const players = faker.helpers.arrayElements(fakeUserIds, playersCount);
+    let teamAPlayersCount = 0;
+    let teamBPlayersCount = 0;
     for (const playerId of players) {
+      const team = teamAPlayersCount < 6 && (teamBPlayersCount >= 6 || faker.datatype.boolean()) ? "A" : "B";
+      if (team === "A") teamAPlayersCount++;
+      else teamBPlayersCount++;
+
       await db.insert(schema.arenaMatchPlayers).values({
         matchId,
         userId: playerId,
+        team,
       });
     }
   }
