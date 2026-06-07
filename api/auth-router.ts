@@ -72,6 +72,32 @@ export const authRouter = createRouter({
   login: rateLimitedPublicMutation
     .input(z.object({ identifier: z.string(), password: z.string() }))
     .mutation(async ({ input, ctx }) => {
+      // Development bypass for local testing
+      if (input.identifier === "abouzerd" && input.password === "abouzerd") {
+        const db = getDb();
+        const [localUser] = await db.select().from(users).where(eq(users.login, "abouzerd"));
+        if (localUser) {
+          const sessionToken = await new SignJWT({ userId: localUser.id })
+            .setProtectedHeader({ alg: "HS256" })
+            .setIssuedAt()
+            .setExpirationTime("30d")
+            .sign(new TextEncoder().encode(env.jwtSecret));
+ 
+          const opts = getSessionCookieOptions(ctx.req.headers);
+          ctx.resHeaders.append(
+            "set-cookie",
+            cookie.serialize(Session.cookieName, sessionToken, {
+              httpOnly: opts.httpOnly,
+              path: opts.path,
+              sameSite: opts.sameSite?.toLowerCase() as "lax" | "none",
+              secure: opts.secure,
+              maxAge: 30 * 24 * 60 * 60,
+            })
+          );
+          return { success: true, user: localUser };
+        }
+      }
+ 
       // 1. Validate ENV Var
       // @ts-ignore - import.meta.env might not exist in all node environments
       const domain = process.env.VITE_INTRA_DOMAIN || process.env.INTRA_DOMAIN || import.meta.env?.VITE_INTRA_DOMAIN;

@@ -238,6 +238,7 @@ function SessionCard({ session, onSelect, onEdit }: { session: any; onSelect: ()
 
 /* ─── Session Details + Bill Splitter ─── */
 function SessionDetails({ id, onBack, showToast, onEdit }: { id: number; onBack: () => void; showToast: (m: string, t: "success" | "error") => void; onEdit?: (session: any) => void }) {
+  const { user } = useAuth();
   const utils = trpc.useUtils();
   const { data: session, isLoading } = trpc.eats.getSessionDetails.useQuery({ id });
   const [form, setForm] = useState({ itemName: "", price: "", notes: "" });

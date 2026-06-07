@@ -21,6 +21,7 @@ import {
   VolumeX,
   Volume1,
   Volume2,
+  ExternalLink,
 } from "lucide-react";
 import { Skeleton } from "@/components/Skeleton";
 import { EmptyState } from "@/components/EmptyState";
@@ -31,6 +32,7 @@ export default function Habitat() {
   const [showCreateListing, setShowCreateListing] = useState(false);
   const [showEditProfile, setShowEditProfile] = useState(false);
   const [editingListing, setEditingListing] = useState<any | null>(null);
+  const [viewingBookingsListing, setViewingBookingsListing] = useState<any | null>(null);
   const [toast, setToast] = useState<{ message: string; type: "success" | "error" } | null>(null);
 
   const utils = trpc.useUtils();
@@ -70,6 +72,18 @@ export default function Habitat() {
     onSuccess: async () => {
       await utils.habitat.getListings.invalidate();
       setToast({ message: "Spot booked successfully!", type: "success" });
+      setTimeout(() => setToast(null), 3000);
+    },
+    onError: (err) => {
+      setToast({ message: err.message, type: "error" });
+      setTimeout(() => setToast(null), 3000);
+    },
+  });
+
+  const cancelBookingMutation = trpc.habitat.cancelBooking.useMutation({
+    onSuccess: async () => {
+      await utils.habitat.getListings.invalidate();
+      setToast({ message: "Booking cancelled successfully!", type: "success" });
       setTimeout(() => setToast(null), 3000);
     },
     onError: (err) => {
@@ -276,18 +290,35 @@ export default function Habitat() {
                           </div>
                         )}
                         <div className="px-3 py-1 rounded-full bg-slate-100 dark:bg-slate-800 border border-slate-300 dark:border-slate-600/50 text-xs font-semibold text-slate-700 dark:text-slate-300">
-                          {listing.availableSpots} / {listing.totalSpots}
+                          {(listing.bookers?.length || 0)} / {listing.totalSpots}
                         </div>
                       </div>
                     </div>
                     
-                    <button
-                      disabled={listing.availableSpots === 0 || listing.hostId === user?.id || bookListingMutation.isPending}
-                      onClick={() => bookListingMutation.mutate({ listingId: listing.id })}
-                      className="w-full h-10 rounded-xl text-sm font-bold transition-all disabled:opacity-50 disabled:cursor-not-allowed bg-amber-400 hover:bg-amber-300 text-slate-900"
-                    >
-                      {listing.availableSpots === 0 ? "Full" : listing.hostId === user?.id ? "Your Listing" : "Book a Spot"}
-                    </button>
+                    {listing.hostId === user?.id ? (
+                      <button
+                        onClick={() => setViewingBookingsListing(listing)}
+                        className="w-full h-10 rounded-xl text-sm font-bold transition-all bg-slate-800/80 hover:bg-slate-750 text-amber-400 border border-amber-500/30 flex items-center justify-center gap-2"
+                      >
+                        <Users size={16} /> Manage Bookings
+                      </button>
+                    ) : listing.bookers?.some((b: any) => b?.id === user?.id) ? (
+                      <button
+                        disabled={cancelBookingMutation.isPending}
+                        onClick={() => cancelBookingMutation.mutate({ listingId: listing.id })}
+                        className="w-full h-10 rounded-xl text-sm font-bold transition-all disabled:opacity-50 disabled:cursor-not-allowed bg-transparent border border-red-500/50 text-red-400 hover:bg-red-500/10 transition-colors"
+                      >
+                        {cancelBookingMutation.isPending ? "Cancelling..." : "Cancel Booking"}
+                      </button>
+                    ) : (
+                      <button
+                        disabled={(listing.bookers?.length || 0) >= listing.totalSpots || bookListingMutation.isPending}
+                        onClick={() => bookListingMutation.mutate({ listingId: listing.id })}
+                        className="w-full h-10 rounded-xl text-sm font-bold transition-all disabled:opacity-50 disabled:cursor-not-allowed bg-amber-400 hover:bg-amber-300 text-slate-900"
+                      >
+                        {(listing.bookers?.length || 0) >= listing.totalSpots ? "Full" : "Book a Spot"}
+                      </button>
+                    )}
                   </div>
                 </div>
               ))
@@ -315,14 +346,33 @@ export default function Habitat() {
               ))
             ) : profiles?.length ? (
               profiles.map((profile) => (
-                <div
+                <Link
                   key={profile.id}
-                  className="bg-white/60 dark:bg-slate-800/40 backdrop-blur-md border border-slate-200 dark:border-slate-700/50 rounded-3xl p-5 hover:bg-slate-50 dark:hover:bg-slate-800/60 transition-all hover:-translate-y-1 hover:shadow-xl hover:shadow-indigo-500/10 flex flex-col"
+                  to={`/profile/${profile.user?.login}`}
+                  className="bg-white/60 dark:bg-slate-800/40 backdrop-blur-md border border-slate-200 dark:border-slate-700/50 rounded-3xl p-5 hover:bg-slate-50 dark:hover:bg-slate-800/60 transition-all duration-300 hover:scale-[1.02] hover:shadow-2xl hover:border-indigo-500/30 flex flex-col cursor-pointer no-underline text-inherit"
                 >
                   <div className="flex items-center gap-4 mb-4">
-                    <div className="w-12 h-12 rounded-2xl bg-gradient-to-br from-indigo-500 to-purple-600 flex items-center justify-center text-lg font-bold text-white shadow-lg shadow-indigo-500/20">
-                      {profile.user?.login?.[0]?.toUpperCase() || "?"}
-                    </div>
+                    {profile.user?.avatarUrl ? (
+                      <>
+                        <img
+                          src={profile.user.avatarUrl}
+                          alt={profile.user.login}
+                          onError={(e) => {
+                            (e.currentTarget as HTMLImageElement).style.display = "none";
+                            const sib = (e.currentTarget as HTMLImageElement).nextElementSibling;
+                            if (sib) sib.classList.remove("hidden");
+                          }}
+                          className="w-10 h-10 rounded-full object-cover border border-white/10 shadow-lg"
+                        />
+                        <div className="w-10 h-10 rounded-full bg-gradient-to-br from-indigo-500 to-purple-600 flex items-center justify-center text-sm font-bold text-white shadow-lg shadow-indigo-500/20 hidden">
+                          {profile.user?.login?.[0]?.toUpperCase() || "?"}
+                        </div>
+                      </>
+                    ) : (
+                      <div className="w-10 h-10 rounded-full bg-gradient-to-br from-indigo-500 to-purple-600 flex items-center justify-center text-sm font-bold text-white shadow-lg shadow-indigo-500/20">
+                        {profile.user?.login?.[0]?.toUpperCase() || "?"}
+                      </div>
+                    )}
                     <div>
                       <h3 className="text-lg font-bold text-slate-900 dark:text-slate-100">
                         {profile.user?.login}
@@ -390,7 +440,7 @@ export default function Habitat() {
                       </div>
                     </div>
                   </div>
-                </div>
+                </Link>
               ))
             ) : (
               <div className="col-span-full">
@@ -430,8 +480,105 @@ export default function Habitat() {
             isPending={updateListingMutation.isPending}
           />
         )}
+        {viewingBookingsListing && (
+          <ManageBookingsModal
+            title="Listing Attendees"
+            usersList={viewingBookingsListing.bookers || []}
+            onClose={() => setViewingBookingsListing(null)}
+          />
+        )}
       </AnimatePresence>
     </div>
+  );
+}
+ 
+function ManageBookingsModal({
+  onClose,
+  title,
+  usersList,
+}: {
+  onClose: () => void;
+  title: string;
+  usersList: { id: number; login: string; avatarUrl: string | null }[];
+}) {
+  const formatFullName = (login: string) => {
+    return login
+      .split(".")
+      .map((part) => part.charAt(0).toUpperCase() + part.slice(1))
+      .join(" ");
+  };
+ 
+  return (
+    <motion.div
+      initial={{ opacity: 0 }}
+      animate={{ opacity: 1 }}
+      exit={{ opacity: 0 }}
+      className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-950/70 backdrop-blur-xl"
+      onClick={onClose}
+    >
+      <motion.div
+        initial={{ scale: 0.95, opacity: 0, y: 20 }}
+        animate={{ scale: 1, opacity: 1, y: 0 }}
+        exit={{ scale: 0.95, opacity: 0, y: 20 }}
+        className="w-full max-w-md p-6 rounded-3xl bg-slate-900/60 backdrop-blur-2xl border border-white/10 shadow-2xl text-white"
+        onClick={(e) => e.stopPropagation()}
+      >
+        <div className="flex items-center justify-between mb-6 border-b border-white/10 pb-4">
+          <h2 className="text-xl font-bold bg-clip-text text-transparent bg-gradient-to-r from-white to-slate-400">
+            {title}
+          </h2>
+          <button
+            onClick={onClose}
+            className="text-slate-400 hover:text-white transition-colors p-1 rounded-full hover:bg-white/5"
+          >
+            <X size={20} />
+          </button>
+        </div>
+ 
+        <div className="flex flex-col gap-3 max-h-[300px] overflow-y-auto pr-1">
+          {usersList.length > 0 ? (
+            usersList.map((usr) => (
+              <Link
+                key={usr.id}
+                to={`/profile/${usr.login}`}
+                className="flex items-center justify-between p-3 rounded-2xl bg-white/5 border border-white/5 hover:border-white/10 hover:bg-white/10 transition-all group no-underline text-white"
+              >
+                <div className="flex items-center gap-3">
+                  {usr.avatarUrl ? (
+                    <img
+                      src={usr.avatarUrl}
+                      alt={usr.login}
+                      className="w-10 h-10 rounded-full object-cover border border-white/10 group-hover:scale-105 transition-transform"
+                    />
+                  ) : (
+                    <div
+                      className="w-10 h-10 rounded-full flex items-center justify-center text-sm font-bold bg-gradient-to-br from-cyan-500 to-indigo-500 border border-white/10 group-hover:scale-105 transition-transform"
+                    >
+                      {usr.login[0]?.toUpperCase()}
+                    </div>
+                  )}
+                  <div className="text-left">
+                    <div className="font-semibold text-sm group-hover:text-cyan-400 transition-colors">
+                      {formatFullName(usr.login)}
+                    </div>
+                    <div className="text-xs text-slate-400">
+                      @{usr.login}
+                    </div>
+                  </div>
+                </div>
+                <ExternalLink size={14} className="text-slate-500 group-hover:text-white transition-colors" />
+              </Link>
+            ))
+          ) : (
+            <div className="flex flex-col items-center justify-center py-10 text-center text-slate-400">
+              <Users size={36} className="text-slate-600 mb-2" />
+              <p className="text-sm font-medium">No spots booked yet</p>
+              <p className="text-xs text-slate-500">Waiting for participants...</p>
+            </div>
+          )}
+        </div>
+      </motion.div>
+    </motion.div>
   );
 }
 

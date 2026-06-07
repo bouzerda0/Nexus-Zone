@@ -3,7 +3,7 @@ import { Link } from "react-router";
 import { trpc } from "@/providers/trpc";
 import { useAuth } from "@/hooks/useAuth";
 import { motion, AnimatePresence } from "framer-motion";
-import { Car, ArrowRight, Clock, MapPin, Plus, Minus, X, Pencil, CircleCheck as CheckCircle2, Users, CircleAlert as AlertCircle, Bike } from "lucide-react";
+import { Car, ArrowRight, Clock, MapPin, Plus, Minus, X, Pencil, CircleCheck as CheckCircle2, Users, CircleAlert as AlertCircle, Bike, ExternalLink } from "lucide-react";
 import { format } from "date-fns";
 import { useTheme } from "@/components/ThemeProvider";
 import { ErrorBoundary } from "@/components/ErrorBoundary";
@@ -25,6 +25,7 @@ function TransitComponent() {
   const [filter, setFilter] = useState<FilterType>("all");
   const [showCreate, setShowCreate] = useState(false);
   const [editingPost, setEditingPost] = useState<any | null>(null);
+  const [viewingBookingsPost, setViewingBookingsPost] = useState<any | null>(null);
   const [toast, setToast] = useState<{ message: string; type: "success" | "error" } | null>(null);
 
   const utils = trpc.useUtils();
@@ -268,7 +269,15 @@ function TransitComponent() {
                     </span>
                   </div>
 
-                  {userBooked ? (
+                  {userIsOwner ? (
+                    <button
+                      onClick={() => setViewingBookingsPost(post)}
+                      className="w-full h-10 rounded-xl text-sm font-medium transition-all hover:opacity-80 flex items-center justify-center gap-2"
+                      style={{ background: "rgba(0,206,201,0.15)", color: "#00CEC9", border: "1px solid rgba(0,206,201,0.3)" }}
+                    >
+                      <Users size={16} /> Manage Bookings
+                    </button>
+                  ) : userBooked ? (
                     <button
                       onClick={() => cancelBookingMutation.mutate({ postId: post.id })}
                       className="w-full h-10 rounded-xl text-sm font-medium transition-all hover:opacity-80"
@@ -279,11 +288,11 @@ function TransitComponent() {
                   ) : (
                     <button
                       onClick={() => bookMutation.mutate({ postId: post.id })}
-                      disabled={isFull || isCancelled || isPast || userIsOwner || bookMutation.isPending}
+                      disabled={isFull || isCancelled || isPast || bookMutation.isPending}
                       className="w-full h-10 rounded-xl text-sm font-medium transition-all hover:shadow-lg disabled:opacity-40 disabled:cursor-not-allowed"
                       style={{ background: "#00CEC9", color: "#0A0A0F" }}
                     >
-                      {bookMutation.isPending ? "Booking..." : userIsOwner ? "Your Ride" : isFull ? "Full" : isPast ? "Departed" : "Book Seat"}
+                      {bookMutation.isPending ? "Booking..." : isFull ? "Full" : isPast ? "Departed" : "Book Seat"}
                     </button>
                   )}
                 </div>
@@ -316,8 +325,105 @@ function TransitComponent() {
             isPending={updateMutation.isPending}
           />
         )}
+        {viewingBookingsPost && (
+          <ManageBookingsModal
+            title="Ride Bookings"
+            usersList={viewingBookingsPost.bookings?.map((b: any) => b.user).filter(Boolean) || []}
+            onClose={() => setViewingBookingsPost(null)}
+          />
+        )}
       </AnimatePresence>
     </div>
+  );
+}
+ 
+function ManageBookingsModal({
+  onClose,
+  title,
+  usersList,
+}: {
+  onClose: () => void;
+  title: string;
+  usersList: { id: number; login: string; avatarUrl: string | null }[];
+}) {
+  const formatFullName = (login: string) => {
+    return login
+      .split(".")
+      .map((part) => part.charAt(0).toUpperCase() + part.slice(1))
+      .join(" ");
+  };
+ 
+  return (
+    <motion.div
+      initial={{ opacity: 0 }}
+      animate={{ opacity: 1 }}
+      exit={{ opacity: 0 }}
+      className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-950/70 backdrop-blur-xl"
+      onClick={onClose}
+    >
+      <motion.div
+        initial={{ scale: 0.95, opacity: 0, y: 20 }}
+        animate={{ scale: 1, opacity: 1, y: 0 }}
+        exit={{ scale: 0.95, opacity: 0, y: 20 }}
+        className="w-full max-w-md p-6 rounded-3xl bg-slate-900/60 backdrop-blur-2xl border border-white/10 shadow-2xl text-white"
+        onClick={(e) => e.stopPropagation()}
+      >
+        <div className="flex items-center justify-between mb-6 border-b border-white/10 pb-4">
+          <h2 className="text-xl font-bold bg-clip-text text-transparent bg-gradient-to-r from-white to-slate-400">
+            {title}
+          </h2>
+          <button
+            onClick={onClose}
+            className="text-slate-400 hover:text-white transition-colors p-1 rounded-full hover:bg-white/5"
+          >
+            <X size={20} />
+          </button>
+        </div>
+ 
+        <div className="flex flex-col gap-3 max-h-[300px] overflow-y-auto pr-1">
+          {usersList.length > 0 ? (
+            usersList.map((usr) => (
+              <Link
+                key={usr.id}
+                to={`/profile/${usr.login}`}
+                className="flex items-center justify-between p-3 rounded-2xl bg-white/5 border border-white/5 hover:border-white/10 hover:bg-white/10 transition-all group no-underline text-white"
+              >
+                <div className="flex items-center gap-3">
+                  {usr.avatarUrl ? (
+                    <img
+                      src={usr.avatarUrl}
+                      alt={usr.login}
+                      className="w-10 h-10 rounded-full object-cover border border-white/10 group-hover:scale-105 transition-transform"
+                    />
+                  ) : (
+                    <div
+                      className="w-10 h-10 rounded-full flex items-center justify-center text-sm font-bold bg-gradient-to-br from-cyan-500 to-indigo-500 border border-white/10 group-hover:scale-105 transition-transform"
+                    >
+                      {usr.login[0]?.toUpperCase()}
+                    </div>
+                  )}
+                  <div className="text-left">
+                    <div className="font-semibold text-sm group-hover:text-cyan-400 transition-colors">
+                      {formatFullName(usr.login)}
+                    </div>
+                    <div className="text-xs text-slate-400">
+                      @{usr.login}
+                    </div>
+                  </div>
+                </div>
+                <ExternalLink size={14} className="text-slate-500 group-hover:text-white transition-colors" />
+              </Link>
+            ))
+          ) : (
+            <div className="flex flex-col items-center justify-center py-10 text-center text-slate-400">
+              <Users size={36} className="text-slate-600 mb-2" />
+              <p className="text-sm font-medium">No spots booked yet</p>
+              <p className="text-xs text-slate-500">Waiting for participants...</p>
+            </div>
+          )}
+        </div>
+      </motion.div>
+    </motion.div>
   );
 }
 

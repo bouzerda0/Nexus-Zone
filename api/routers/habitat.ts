@@ -418,8 +418,57 @@ export const habitatRouter = createRouter({
           listingId: input.listingId,
           userId: ctx.user.id,
         });
-
+ 
         return { success: true, availableSpots: listing.availableSpots - 1 };
+      });
+    }),
+ 
+  cancelBooking: authedQuery
+    .input(z.object({ listingId: z.number() }))
+    .mutation(async ({ ctx, input }) => {
+      const db = getDb();
+ 
+      return db.transaction(async (tx) => {
+        const [listing] = await tx
+          .select()
+          .from(habitatListings)
+          .where(eq(habitatListings.id, input.listingId));
+ 
+        if (!listing) throw new TRPCError({ code: "NOT_FOUND", message: "Listing not found" });
+ 
+        const [existingBooking] = await tx
+          .select()
+          .from(habitatBookings)
+          .where(
+            and(
+              eq(habitatBookings.listingId, input.listingId),
+              eq(habitatBookings.userId, ctx.user.id),
+            )
+          );
+        if (!existingBooking) {
+          throw new TRPCError({ code: "BAD_REQUEST", message: "You have not booked this listing" });
+        }
+ 
+        await tx
+          .delete(habitatBookings)
+          .where(
+            and(
+              eq(habitatBookings.listingId, input.listingId),
+              eq(habitatBookings.userId, ctx.user.id),
+            )
+          );
+ 
+        const newAvailableSpots = listing.availableSpots + 1;
+        await tx
+          .update(habitatListings)
+          .set({
+            availableSpots: newAvailableSpots,
+            status: "AVAILABLE" as const,
+            filledAt: null,
+          })
+          .where(eq(habitatListings.id, input.listingId));
+ 
+        return { success: true, availableSpots: newAvailableSpots };
       });
     }),
 
