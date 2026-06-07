@@ -1,5 +1,5 @@
 import { z } from "zod";
-import { createRouter, adminQuery } from "../middleware";
+import { createRouter, adminQuery, authedQuery } from "../middleware";
 import { getDb } from "../queries/connection";
 import {
   users,
@@ -11,7 +11,7 @@ import {
   eatsOrderSessions,
   arenaMatches,
 } from "@db/schema";
-import { eq, desc, sql, count } from "drizzle-orm";
+import { eq, desc, sql, count, ilike, or } from "drizzle-orm";
 import { TRPCError } from "@trpc/server";
 
 // ─── Admin Router ─────────────────────────────────────────────────
@@ -21,11 +21,20 @@ import { TRPCError } from "@trpc/server";
 // Unauthorized requests get an instant FORBIDDEN error.
 
 export const adminRouter = createRouter({
+  // ── Development Bypass ──────────────────────────────────────────
+  makeMeAdmin: authedQuery.mutation(async ({ ctx }) => {
+    if (process.env.NODE_ENV !== "development") {
+      throw new TRPCError({ code: "FORBIDDEN", message: "Only available in development." });
+    }
+    const db = getDb();
+    await db.update(users).set({ role: "admin" }).where(eq(users.id, ctx.user.id));
+    return { success: true };
+  }),
+
   // ── Dashboard Stats ─────────────────────────────────────────────
-  getStats: adminQuery.query(async () => {
+  getLocalStats: adminQuery.query(async () => {
     const db = getDb();
 
-    const [userCount] = await db.select({ count: count() }).from(users);
     const [postCount] = await db.select({ count: count() }).from(forumPosts);
     const [transitCount] = await db.select({ count: count() }).from(transitPosts);
     const [listingCount] = await db.select({ count: count() }).from(habitatListings);
@@ -33,7 +42,6 @@ export const adminRouter = createRouter({
     const [sessionCount] = await db.select({ count: count() }).from(eatsOrderSessions);
 
     return {
-      totalUsers: userCount?.count ?? 0,
       totalPosts: postCount?.count ?? 0,
       totalRides: transitCount?.count ?? 0,
       totalListings: listingCount?.count ?? 0,
@@ -42,98 +50,53 @@ export const adminRouter = createRouter({
     };
   }),
 
-  // ── Get All Users ───────────────────────────────────────────────
-  getAllUsers: adminQuery.query(async () => {
-    const db = getDb();
-    const allUsers = await db
-      .select({
-        id: users.id,
-        login: users.login,
-        email: users.email,
-        avatarUrl: users.avatarUrl,
-        role: users.role,
-        createdAt: users.createdAt,
-        lastSignInAt: users.lastSignInAt,
-      })
-      .from(users)
-      .orderBy(desc(users.lastSignInAt));
 
-    return allUsers;
-  }),
-
-  // ── Update User Role ────────────────────────────────────────────
-  updateUserRole: adminQuery
-    .input(
-      z.object({
-        userId: z.number(),
-        role: z.enum(["user", "admin"]),
-      })
-    )
-    .mutation(async ({ input, ctx }) => {
-      const db = getDb();
-
-      // Prevent admin from demoting themselves
-      if (input.userId === ctx.user.id && input.role === "user") {
-        throw new TRPCError({
-          code: "BAD_REQUEST",
-          message: "You cannot demote yourself.",
-        });
-      }
-
-      await db
-        .update(users)
-        .set({ role: input.role })
-        .where(eq(users.id, input.userId));
-
-      return { success: true };
-    }),
-
-  // ── Delete User ─────────────────────────────────────────────────
-  deleteUser: adminQuery
-    .input(z.object({ userId: z.number() }))
-    .mutation(async ({ input, ctx }) => {
-      const db = getDb();
-
-      // Prevent admin from deleting themselves
-      if (input.userId === ctx.user.id) {
-        throw new TRPCError({
-          code: "BAD_REQUEST",
-          message: "You cannot delete your own account.",
-        });
-      }
-
-      await db.delete(users).where(eq(users.id, input.userId));
-      return { success: true };
-    }),
 
   // ── Get All Forum Posts ─────────────────────────────────────────
-  getAllPosts: adminQuery.query(async () => {
-    const db = getDb();
-    const posts = await db
-      .select({
-        id: forumPosts.id,
-        userId: forumPosts.userId,
-        title: forumPosts.title,
-        type: forumPosts.type,
-        createdAt: forumPosts.createdAt,
-      })
-      .from(forumPosts)
-      .orderBy(desc(forumPosts.createdAt))
-      .limit(50);
+  getAllPosts: adminQuery
+    .input(z.object({
+      page: z.number().default(1),
+      limit: z.number().default(50),
+      search: z.string().optional()
+    }).optional().default({ page: 1, limit: 50 }))
+    .query(async ({ input }) => {
+      const db = getDb();
+      const { page, limit, search } = input;
+      const offset = (page - 1) * limit;
 
-    // Attach usernames
-    const userIds = [...new Set(posts.map((p) => p.userId))];
-    let userMap = new Map<number, string>();
-    if (userIds.length > 0) {
-      const postUsers = await db.select({ id: users.id, login: users.login }).from(users);
-      userMap = new Map(postUsers.map((u) => [u.id, u.login]));
-    }
+      const whereClause = search ? 
+        or(
+          ilike(forumPosts.title, `%${search}%`),
+          sql`${forumPosts.userId} IN (SELECT id FROM users WHERE login ILIKE ${"%" + search + "%"})`
+        ) : undefined;
 
-    return posts.map((p) => ({
-      ...p,
-      login: userMap.get(p.userId) || "unknown",
-    }));
-  }),
+      const posts = await db
+        .select({
+          id: forumPosts.id,
+          userId: forumPosts.userId,
+          title: forumPosts.title,
+          type: forumPosts.type,
+          createdAt: forumPosts.createdAt,
+        })
+        .from(forumPosts)
+        .where(whereClause)
+        .orderBy(desc(forumPosts.createdAt))
+        .limit(limit)
+        .offset(offset);
+
+      // Attach usernames
+      const userIds = [...new Set(posts.map((p) => p.userId))];
+      let userMap = new Map<number, string>();
+      if (userIds.length > 0) {
+        const postUsers = await db.select({ id: users.id, login: users.login }).from(users);
+        userMap = new Map(postUsers.map((u) => [u.id, u.login]));
+      }
+
+      return posts.map((p) => ({
+        ...p,
+        login: userMap.get(p.userId) || "unknown",
+      }));
+    }),
 
   // ── Delete Forum Post ───────────────────────────────────────────
   deletePost: adminQuery
@@ -143,6 +106,118 @@ export const adminRouter = createRouter({
       // Delete comments first, then the post
       await db.delete(forumComments).where(eq(forumComments.postId, input.postId));
       await db.delete(forumPosts).where(eq(forumPosts.id, input.postId));
+      return { success: true };
+    }),
+
+  // ── Get All Matches ─────────────────────────────────────────────
+  getAllMatches: adminQuery
+    .input(z.object({
+      page: z.number().default(1),
+      limit: z.number().default(50),
+      search: z.string().optional()
+    }).optional().default({ page: 1, limit: 50 }))
+    .query(async ({ input }) => {
+      const db = getDb();
+      const { page, limit, search } = input;
+      const offset = (page - 1) * limit;
+
+      const whereClause = search ? 
+        or(
+          ilike(arenaMatches.location, `%${search}%`),
+          sql`${arenaMatches.userId} IN (SELECT id FROM users WHERE login ILIKE ${"%" + search + "%"})`
+        ) : undefined;
+
+      const matches = await db
+        .select({
+          id: arenaMatches.id,
+          userId: arenaMatches.userId,
+          matchType: arenaMatches.matchType,
+          location: arenaMatches.location,
+          status: arenaMatches.status,
+          createdAt: arenaMatches.createdAt,
+        })
+        .from(arenaMatches)
+        .where(whereClause)
+        .orderBy(desc(arenaMatches.createdAt))
+        .limit(limit)
+        .offset(offset);
+
+      const userIds = [...new Set(matches.map((m) => m.userId))];
+      let userMap = new Map<number, string>();
+      if (userIds.length > 0) {
+        const matchUsers = await db.select({ id: users.id, login: users.login }).from(users);
+        userMap = new Map(matchUsers.map((u) => [u.id, u.login]));
+      }
+
+      return matches.map((m) => ({
+        ...m,
+        login: userMap.get(m.userId) || "unknown",
+      }));
+    }),
+
+  // ── Delete Match ────────────────────────────────────────────────
+  deleteMatch: adminQuery
+    .input(z.object({ matchId: z.number() }))
+    .mutation(async ({ input }) => {
+      const db = getDb();
+      await db.delete(arenaMatches).where(eq(arenaMatches.id, input.matchId));
+      return { success: true };
+    }),
+
+  // ── Get All Rides ───────────────────────────────────────────────
+  getAllRides: adminQuery
+    .input(z.object({
+      page: z.number().default(1),
+      limit: z.number().default(50),
+      search: z.string().optional()
+    }).optional().default({ page: 1, limit: 50 }))
+    .query(async ({ input }) => {
+      const db = getDb();
+      const { page, limit, search } = input;
+      const offset = (page - 1) * limit;
+
+      const whereClause = search ? 
+        or(
+          ilike(transitPosts.fromLocation, `%${search}%`),
+          ilike(transitPosts.toLocation, `%${search}%`),
+          sql`${transitPosts.userId} IN (SELECT id FROM users WHERE login ILIKE ${"%" + search + "%"})`
+        ) : undefined;
+
+      const rides = await db
+        .select({
+          id: transitPosts.id,
+          userId: transitPosts.userId,
+          fromLocation: transitPosts.fromLocation,
+          toLocation: transitPosts.toLocation,
+          direction: transitPosts.direction,
+          status: transitPosts.status,
+          createdAt: transitPosts.createdAt,
+        })
+        .from(transitPosts)
+        .where(whereClause)
+        .orderBy(desc(transitPosts.createdAt))
+        .limit(limit)
+        .offset(offset);
+
+      const userIds = [...new Set(rides.map((r) => r.userId))];
+      let userMap = new Map<number, string>();
+      if (userIds.length > 0) {
+        const rideUsers = await db.select({ id: users.id, login: users.login }).from(users);
+        userMap = new Map(rideUsers.map((u) => [u.id, u.login]));
+      }
+
+      return rides.map((r) => ({
+        ...r,
+        login: userMap.get(r.userId) || "unknown",
+      }));
+    }),
+
+  // ── Delete Ride ─────────────────────────────────────────────────
+  deleteRide: adminQuery
+    .input(z.object({ rideId: z.number() }))
+    .mutation(async ({ input }) => {
+      const db = getDb();
+      await db.delete(transitPosts).where(eq(transitPosts.id, input.rideId));
       return { success: true };
     }),
 });

@@ -1,4 +1,4 @@
-import { useState } from "react";
+import React, { useState, useEffect, useCallback, useMemo } from "react";
 import { motion, AnimatePresence } from "framer-motion";
 import { toast } from "sonner";
 import { trpc } from "@/providers/trpc";
@@ -41,10 +41,10 @@ const GlassCard = ({ children, className = "", ...props }: React.HTMLAttributes<
 
 // ─── Sidebar ──────────────────────────────────────────────────────
 const sidebarItems = [
-  { id: "dashboard", label: "Dashboard", icon: LayoutDashboard },
-  { id: "users", label: "Users", icon: Users },
-  { id: "posts", label: "Forum Posts", icon: FileText },
-  { id: "settings", label: "Settings", icon: Shield },
+  { id: "dashboard", label: "Overview", icon: LayoutDashboard },
+  { id: "posts", label: "Forum Management", icon: FileText },
+  { id: "matches", label: "Matches", icon: Swords },
+  { id: "transit", label: "Transit", icon: Car },
 ];
 
 function Sidebar({ active, onSelect, collapsed, onToggle }: {
@@ -156,25 +156,91 @@ function AdminLogin({ onLogin }: { onLogin: (u: string, p: string) => boolean })
   );
 }
 
-// ─── Dashboard Tab (Real Stats) ───────────────────────────────────
-function DashboardTab() {
-  const { data: stats, isLoading, isError, error } = trpc.admin.getStats.useQuery();
+// ─── Skeletons ──────────────────────────────────────────────────────
+const StatCardSkeleton = () => (
+  <GlassCard className="col-span-1 md:col-span-4 lg:col-span-2 relative overflow-hidden group h-24">
+    <div className="flex items-center justify-between mb-2">
+      <div className="h-3 w-16 bg-slate-200 dark:bg-slate-700/50 rounded animate-pulse" />
+      <div className="h-4 w-4 bg-slate-200 dark:bg-slate-700/50 rounded-full animate-pulse" />
+    </div>
+    <div className="h-8 w-24 bg-slate-200 dark:bg-slate-700/50 rounded animate-pulse mt-1" />
+  </GlassCard>
+);
 
-  if (isLoading || !stats) {
-    return <div className="flex items-center justify-center py-20"><Loader2 className="animate-spin text-purple-500" size={32} /></div>;
-  }
+const TableSkeleton = () => (
+  <GlassCard>
+    <div className="flex flex-col sm:flex-row items-start sm:items-center justify-between gap-4 mb-5">
+      <div className="h-5 w-32 bg-slate-200 dark:bg-slate-700/50 rounded animate-pulse" />
+      <div className="h-9 w-full sm:w-64 bg-slate-200 dark:bg-slate-700/50 rounded-xl animate-pulse" />
+    </div>
+    <div className="w-full space-y-3">
+      {[1, 2, 3, 4, 5].map((i) => (
+        <div key={i} className="h-12 w-full bg-slate-100/50 dark:bg-slate-800/30 rounded-lg animate-pulse" />
+      ))}
+    </div>
+  </GlassCard>
+);
 
-  if (isError) return (
-    <div className="flex flex-col items-center justify-center p-12 text-center">
+// ─── Empty State ────────────────────────────────────────────────────
+const EmptyState = ({ icon: Icon, message }: { icon: any, message: string }) => (
+  <GlassCard className="flex flex-col items-center justify-center py-16 text-center border-dashed border-2">
+    <div className="w-16 h-16 rounded-full bg-slate-100 dark:bg-slate-800 flex items-center justify-center mb-4 shadow-inner">
+      <Icon className="w-8 h-8 text-slate-400 dark:text-slate-500" />
+    </div>
+    <h3 className="text-lg font-bold text-slate-700 dark:text-slate-300 mb-1">No Data Found</h3>
+    <p className="text-sm text-slate-500 max-w-sm mx-auto">{message}</p>
+  </GlassCard>
+);
+
+// ─── Admin Error State ─────────────────────────────────────────────
+const AdminErrorState = ({ error }: { error: any }) => {
+  const utils = trpc.useUtils();
+  const makeMeAdminMut = trpc.admin.makeMeAdmin.useMutation({
+    onSuccess: () => {
+      toast.success("You are now an Admin! Refreshing...");
+      utils.admin.invalidate();
+      setTimeout(() => window.location.reload(), 1000);
+    },
+    onError: (err) => toast.error(err.message),
+  });
+
+  return (
+    <div className="flex flex-col items-center justify-center p-12 text-center max-w-md mx-auto">
       <div className="text-red-400 mb-4"><ShieldAlert className="w-12 h-12" /></div>
-      <h2 className="text-xl font-bold text-slate-800 dark:text-white mb-2">Access Denied or Fetch Error</h2>
-      <p className="text-slate-500 dark:text-slate-400 text-sm">{error?.message || "You do not have the required database admin role to view this data."}</p>
+      <h2 className="text-xl font-bold text-slate-800 dark:text-white mb-2">Access Denied</h2>
+      <p className="text-slate-500 dark:text-slate-400 text-sm mb-6">
+        {error?.message || "You do not have the required database admin role to view this data."}
+      </p>
+      {import.meta.env.DEV && (
+        <button
+          onClick={() => makeMeAdminMut.mutate()}
+          disabled={makeMeAdminMut.isPending}
+          className="px-4 py-2 bg-gradient-to-r from-purple-600 to-indigo-600 hover:shadow-lg hover:shadow-purple-500/25 text-white rounded-xl text-sm font-semibold transition-all flex items-center justify-center gap-2 cursor-pointer w-full"
+        >
+          {makeMeAdminMut.isPending ? <Loader2 className="w-4 h-4 animate-spin" /> : <Crown className="w-4 h-4" />}
+          Developer Bypass: Make Me Admin
+        </button>
+      )}
     </div>
   );
+};
+
+// ─── Dashboard Tab (Real Stats) ───────────────────────────────────
+function DashboardTab() {
+  const { data: stats, isLoading, isError, error } = trpc.admin.getLocalStats.useQuery(undefined, { refetchOnWindowFocus: false });
+
+  if (isLoading || !stats) {
+    return (
+      <div className="grid grid-cols-1 md:grid-cols-12 gap-4">
+        {[1, 2, 3, 4, 5, 6].map((i) => <StatCardSkeleton key={i} />)}
+      </div>
+    );
+  }
+
+  if (isError) return <AdminErrorState error={error} />;
 
   return (
     <div className="grid grid-cols-1 md:grid-cols-12 gap-4">
-      <StatCard label="Users" value={stats.totalUsers} icon={Users} color="text-cyan-500" />
       <StatCard label="Forum Posts" value={stats.totalPosts} icon={MessageSquare} color="text-purple-500" />
       <StatCard label="Rides" value={stats.totalRides} icon={Car} color="text-emerald-500" />
       <StatCard label="Listings" value={stats.totalListings} icon={Home} color="text-amber-500" />
@@ -184,143 +250,70 @@ function DashboardTab() {
   );
 }
 
-// ─── Users Tab (Real CRUD) ────────────────────────────────────────
-function UsersTab() {
-  const [search, setSearch] = useState("");
-  const utils = trpc.useUtils();
-  const { data: allUsers, isLoading, isError, error } = trpc.admin.getAllUsers.useQuery();
-
-  const updateRoleMut = trpc.admin.updateUserRole.useMutation({
-    onSuccess: () => { toast.success("Role updated"); utils.admin.getAllUsers.invalidate(); },
-    onError: (err) => toast.error(err.message),
-  });
-
-  const deleteUserMut = trpc.admin.deleteUser.useMutation({
-    onSuccess: () => { toast.success("User deleted"); utils.admin.getAllUsers.invalidate(); utils.admin.getStats.invalidate(); },
-    onError: (err) => toast.error(err.message),
-  });
-
-  const filtered = (allUsers || []).filter((u) => u.login.toLowerCase().includes(search.toLowerCase()));
-
-  if (isLoading) {
-    return <div className="flex items-center justify-center py-20"><Loader2 className="animate-spin text-purple-500" size={32} /></div>;
-  }
-
-  if (isError) return (
-    <div className="flex flex-col items-center justify-center p-12 text-center">
-      <div className="text-red-400 mb-4"><ShieldAlert className="w-12 h-12" /></div>
-      <h2 className="text-xl font-bold text-slate-800 dark:text-white mb-2">Access Denied or Fetch Error</h2>
-      <p className="text-slate-500 dark:text-slate-400 text-sm">{error?.message || "You do not have the required database admin role to view this data."}</p>
-    </div>
-  );
-
-  return (
-    <GlassCard>
-      <div className="flex flex-col sm:flex-row items-start sm:items-center justify-between gap-4 mb-5">
-        <h3 className="text-sm font-bold text-slate-800 dark:text-slate-200 uppercase tracking-wider flex items-center gap-2">
-          <Users size={14} className="text-cyan-500" /> All Users ({allUsers?.length ?? 0})
-        </h3>
-        <div className="relative w-full sm:w-64">
-          <Search size={14} className="absolute left-3 top-1/2 -translate-y-1/2 text-slate-400" />
-          <input type="text" placeholder="Search users..." value={search} onChange={(e) => setSearch(e.target.value)}
-            className="w-full text-sm rounded-xl pl-9 pr-3 py-2 bg-slate-100 dark:bg-slate-800/60 border border-slate-200 dark:border-slate-700/60 text-slate-800 dark:text-white outline-none focus:border-purple-500/50 transition-colors" />
-        </div>
-      </div>
-
-      <div className="overflow-x-auto">
-        <table className="w-full text-sm">
-          <thead>
-            <tr className="text-left text-xs text-slate-500 uppercase tracking-wider border-b border-slate-200 dark:border-slate-700/50">
-              <th className="pb-3 pl-3">User</th>
-              <th className="pb-3">Email</th>
-              <th className="pb-3">Role</th>
-              <th className="pb-3">Last Login</th>
-              <th className="pb-3 text-right pr-3">Actions</th>
-            </tr>
-          </thead>
-          <tbody>
-            {filtered.map((user) => (
-              <tr key={user.id} className="border-b border-slate-100 dark:border-slate-800/30 hover:bg-slate-500/5 transition-colors">
-                <td className="py-3 pl-3">
-                  <div className="flex items-center gap-2">
-                    {user.avatarUrl ? (
-                      <img src={user.avatarUrl} className="w-7 h-7 rounded-lg object-cover" alt="" />
-                    ) : (
-                      <div className="w-7 h-7 rounded-lg bg-gradient-to-br from-purple-500 to-indigo-600 flex items-center justify-center text-white text-xs font-bold">{user.login[0]?.toUpperCase()}</div>
-                    )}
-                    <span className="font-semibold text-slate-800 dark:text-slate-200">{user.login}</span>
-                  </div>
-                </td>
-                <td className="text-slate-500 dark:text-slate-400 text-xs">{user.email || "—"}</td>
-                <td>
-                  <span className={`text-xs font-bold px-2 py-0.5 rounded-md ${user.role === "admin" ? "bg-purple-500/10 text-purple-500 border border-purple-500/20" : "bg-slate-500/10 text-slate-500 border border-slate-500/20"}`}>
-                    {user.role}
-                  </span>
-                </td>
-                <td className="text-slate-500 dark:text-slate-400 text-xs">
-                  {user.lastSignInAt ? new Date(user.lastSignInAt).toLocaleDateString() : "—"}
-                </td>
-                <td className="py-3 pr-3">
-                  <div className="flex items-center justify-end gap-1">
-                    <button
-                      title={user.role === "admin" ? "Demote to User" : "Promote to Admin"}
-                      onClick={() => updateRoleMut.mutate({ userId: user.id, role: user.role === "admin" ? "user" : "admin" })}
-                      className="p-1.5 rounded-lg text-slate-400 hover:text-amber-500 hover:bg-amber-500/10 transition-all cursor-pointer"
-                    >
-                      <Crown size={14} />
-                    </button>
-                    <button
-                      title="Delete User"
-                      onClick={() => {
-                        if (confirm(`Permanently delete user "${user.login}"?`)) {
-                          deleteUserMut.mutate({ userId: user.id });
-                        }
-                      }}
-                      className="p-1.5 rounded-lg text-slate-400 hover:text-red-500 hover:bg-red-500/10 transition-all cursor-pointer"
-                    >
-                      <UserX size={14} />
-                    </button>
-                  </div>
-                </td>
-              </tr>
-            ))}
-          </tbody>
-        </table>
-      </div>
-    </GlassCard>
-  );
-}
-
 // ─── Posts Tab (Real CRUD) ────────────────────────────────────────
+const PostTableRow = React.memo(({ post, onDelete }: any) => {
+  return (
+    <tr className="border-b border-slate-100 dark:border-slate-800/30 hover:bg-slate-500/5 transition-colors">
+      <td className="py-3 pl-3 font-semibold text-slate-800 dark:text-slate-200 max-w-[200px] truncate">{post.title}</td>
+      <td className="text-slate-500 dark:text-slate-400 text-xs">{post.login}</td>
+      <td>
+        <span className="text-xs font-bold px-2 py-0.5 rounded-md bg-indigo-500/10 text-indigo-500 border border-indigo-500/20">{post.type}</span>
+      </td>
+      <td className="text-slate-500 dark:text-slate-400 text-xs">{new Date(post.createdAt).toLocaleDateString()}</td>
+      <td className="py-3 pr-3 text-right">
+        <button
+          title="Delete Post"
+          onClick={() => onDelete(post.id, post.title)}
+          className="p-1.5 rounded-lg text-slate-400 hover:text-red-500 hover:bg-red-500/10 transition-all cursor-pointer"
+        >
+          <Trash2 size={14} />
+        </button>
+      </td>
+    </tr>
+  );
+});
+
 function PostsTab() {
   const [search, setSearch] = useState("");
+  const [debouncedSearch, setDebouncedSearch] = useState("");
+  const [page, setPage] = useState(1);
+  const limit = 50;
+
+  useEffect(() => {
+    const timer = setTimeout(() => {
+      setDebouncedSearch(search);
+      setPage(1);
+    }, 300);
+    return () => clearTimeout(timer);
+  }, [search]);
+
   const utils = trpc.useUtils();
-  const { data: posts, isLoading, isError, error } = trpc.admin.getAllPosts.useQuery();
+  const queryInput = useMemo(() => ({
+    page, limit, search: debouncedSearch || undefined
+  }), [page, limit, debouncedSearch]);
+
+  const { data: posts, isLoading, isError, error } = trpc.admin.getAllPosts.useQuery(queryInput, { refetchOnWindowFocus: false });
 
   const deletePostMut = trpc.admin.deletePost.useMutation({
-    onSuccess: () => { toast.success("Post deleted"); utils.admin.getAllPosts.invalidate(); utils.admin.getStats.invalidate(); },
+    onSuccess: () => { toast.success("Post deleted"); utils.admin.getAllPosts.invalidate(); utils.admin.getLocalStats.invalidate(); },
     onError: (err) => toast.error(err.message),
   });
 
-  const filtered = (posts || []).filter((p) => p.title.toLowerCase().includes(search.toLowerCase()) || p.login.toLowerCase().includes(search.toLowerCase()));
+  const handleDeletePost = useCallback((postId: number, title: string) => {
+    if (confirm(`Delete post "${title}"?`)) {
+      deletePostMut.mutate({ postId });
+    }
+  }, [deletePostMut]);
 
-  if (isLoading) {
-    return <div className="flex items-center justify-center py-20"><Loader2 className="animate-spin text-purple-500" size={32} /></div>;
-  }
+  if (isLoading) return <TableSkeleton />;
 
-  if (isError) return (
-    <div className="flex flex-col items-center justify-center p-12 text-center">
-      <div className="text-red-400 mb-4"><ShieldAlert className="w-12 h-12" /></div>
-      <h2 className="text-xl font-bold text-slate-800 dark:text-white mb-2">Access Denied or Fetch Error</h2>
-      <p className="text-slate-500 dark:text-slate-400 text-sm">{error?.message || "You do not have the required database admin role to view this data."}</p>
-    </div>
-  );
+  if (isError) return <AdminErrorState error={error} />;
 
   return (
     <GlassCard>
       <div className="flex flex-col sm:flex-row items-start sm:items-center justify-between gap-4 mb-5">
         <h3 className="text-sm font-bold text-slate-800 dark:text-slate-200 uppercase tracking-wider flex items-center gap-2">
-          <FileText size={14} className="text-purple-500" /> Forum Posts ({posts?.length ?? 0})
+          <FileText size={14} className="text-purple-500" /> Forum Posts (Page {page})
         </h3>
         <div className="relative w-full sm:w-64">
           <Search size={14} className="absolute left-3 top-1/2 -translate-y-1/2 text-slate-400" />
@@ -329,44 +322,284 @@ function PostsTab() {
         </div>
       </div>
 
-      <div className="overflow-x-auto">
-        <table className="w-full text-sm">
-          <thead>
-            <tr className="text-left text-xs text-slate-500 uppercase tracking-wider border-b border-slate-200 dark:border-slate-700/50">
-              <th className="pb-3 pl-3">Title</th>
-              <th className="pb-3">Author</th>
-              <th className="pb-3">Type</th>
-              <th className="pb-3">Date</th>
-              <th className="pb-3 text-right pr-3">Actions</th>
-            </tr>
-          </thead>
-          <tbody>
-            {filtered.map((post) => (
-              <tr key={post.id} className="border-b border-slate-100 dark:border-slate-800/30 hover:bg-slate-500/5 transition-colors">
-                <td className="py-3 pl-3 font-semibold text-slate-800 dark:text-slate-200 max-w-[200px] truncate">{post.title}</td>
-                <td className="text-slate-500 dark:text-slate-400 text-xs">{post.login}</td>
-                <td>
-                  <span className="text-xs font-bold px-2 py-0.5 rounded-md bg-indigo-500/10 text-indigo-500 border border-indigo-500/20">{post.type}</span>
-                </td>
-                <td className="text-slate-500 dark:text-slate-400 text-xs">{new Date(post.createdAt).toLocaleDateString()}</td>
-                <td className="py-3 pr-3 text-right">
-                  <button
-                    title="Delete Post"
-                    onClick={() => {
-                      if (confirm(`Delete post "${post.title}"?`)) {
-                        deletePostMut.mutate({ postId: post.id });
-                      }
-                    }}
-                    className="p-1.5 rounded-lg text-slate-400 hover:text-red-500 hover:bg-red-500/10 transition-all cursor-pointer"
-                  >
-                    <Trash2 size={14} />
-                  </button>
-                </td>
+      {posts && posts.length === 0 ? (
+        <EmptyState icon={FileText} message="No forum posts yet. Once users start posting, they will appear here." />
+      ) : (
+        <div className="overflow-x-auto">
+          <table className="w-full text-sm">
+            <thead>
+              <tr className="text-left text-xs text-slate-500 uppercase tracking-wider border-b border-slate-200 dark:border-slate-700/50">
+                <th className="pb-3 pl-3">Title</th>
+                <th className="pb-3">Author</th>
+                <th className="pb-3">Type</th>
+                <th className="pb-3">Date</th>
+                <th className="pb-3 text-right pr-3">Actions</th>
               </tr>
-            ))}
-          </tbody>
-        </table>
+            </thead>
+            <tbody>
+              {(posts || []).map((post) => (
+                <PostTableRow key={post.id} post={post} onDelete={handleDeletePost} />
+              ))}
+            </tbody>
+          </table>
+        </div>
+      )}
+
+      {posts && posts.length > 0 && (
+        <div className="flex items-center justify-between mt-6 pt-4 border-t border-slate-200/50 dark:border-slate-700/30">
+          <button
+            disabled={page === 1}
+            onClick={() => setPage(p => Math.max(1, p - 1))}
+            className="flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold rounded-lg bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-300 hover:bg-slate-200 dark:hover:bg-slate-700 disabled:opacity-50 transition-colors"
+          >
+            <ChevronLeft size={14} /> Previous
+          </button>
+          <span className="text-xs font-medium text-slate-500">Page {page}</span>
+          <button
+            disabled={!posts || posts.length < limit}
+            onClick={() => setPage(p => p + 1)}
+            className="flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold rounded-lg bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-300 hover:bg-slate-200 dark:hover:bg-slate-700 disabled:opacity-50 transition-colors"
+          >
+            Next <ChevronRight size={14} />
+          </button>
+        </div>
+      )}
+    </GlassCard>
+  );
+}
+
+// ─── Matches Tab ──────────────────────────────────────────────────
+const MatchTableRow = React.memo(({ match, onDelete }: any) => {
+  return (
+    <tr className="border-b border-slate-100 dark:border-slate-800/30 hover:bg-slate-500/5 transition-colors">
+      <td className="py-3 pl-3 font-semibold text-slate-800 dark:text-slate-200 max-w-[200px] truncate">{match.location}</td>
+      <td className="text-slate-500 dark:text-slate-400 text-xs">{match.login}</td>
+      <td>
+        <span className="text-xs font-bold px-2 py-0.5 rounded-md bg-rose-500/10 text-rose-500 border border-rose-500/20">{match.matchType}</span>
+      </td>
+      <td className="text-slate-500 dark:text-slate-400 text-xs">{new Date(match.createdAt).toLocaleDateString()}</td>
+      <td className="py-3 pr-3 text-right">
+        <button
+          title="Delete Match"
+          onClick={() => onDelete(match.id, match.location)}
+          className="p-1.5 rounded-lg text-slate-400 hover:text-red-500 hover:bg-red-500/10 transition-all cursor-pointer"
+        >
+          <Trash2 size={14} />
+        </button>
+      </td>
+    </tr>
+  );
+});
+
+function MatchesTab() {
+  const [search, setSearch] = useState("");
+  const [debouncedSearch, setDebouncedSearch] = useState("");
+  const [page, setPage] = useState(1);
+  const limit = 50;
+
+  useEffect(() => {
+    const timer = setTimeout(() => {
+      setDebouncedSearch(search);
+      setPage(1);
+    }, 300);
+    return () => clearTimeout(timer);
+  }, [search]);
+
+  const utils = trpc.useUtils();
+  const queryInput = useMemo(() => ({
+    page, limit, search: debouncedSearch || undefined
+  }), [page, limit, debouncedSearch]);
+
+  const { data: matches, isLoading, isError, error } = trpc.admin.getAllMatches.useQuery(queryInput, { refetchOnWindowFocus: false });
+
+  const deleteMatchMut = trpc.admin.deleteMatch.useMutation({
+    onSuccess: () => { toast.success("Match deleted"); utils.admin.getAllMatches.invalidate(); utils.admin.getLocalStats.invalidate(); },
+    onError: (err) => toast.error(err.message),
+  });
+
+  const handleDeleteMatch = useCallback((matchId: number, location: string) => {
+    if (confirm(`Delete match at "${location}"?`)) {
+      deleteMatchMut.mutate({ matchId });
+    }
+  }, [deleteMatchMut]);
+
+  if (isLoading) return <TableSkeleton />;
+
+  if (isError) return <AdminErrorState error={error} />;
+
+  return (
+    <GlassCard>
+      <div className="flex flex-col sm:flex-row items-start sm:items-center justify-between gap-4 mb-5">
+        <h3 className="text-sm font-bold text-slate-800 dark:text-slate-200 uppercase tracking-wider flex items-center gap-2">
+          <Swords size={14} className="text-rose-500" /> Arena Matches (Page {page})
+        </h3>
+        <div className="relative w-full sm:w-64">
+          <Search size={14} className="absolute left-3 top-1/2 -translate-y-1/2 text-slate-400" />
+          <input type="text" placeholder="Search matches..." value={search} onChange={(e) => setSearch(e.target.value)}
+            className="w-full text-sm rounded-xl pl-9 pr-3 py-2 bg-slate-100 dark:bg-slate-800/60 border border-slate-200 dark:border-slate-700/60 text-slate-800 dark:text-white outline-none focus:border-rose-500/50 transition-colors" />
+        </div>
       </div>
+
+      {matches && matches.length === 0 ? (
+        <EmptyState icon={Swords} message="No arena matches yet. Once users create matches, they will appear here." />
+      ) : (
+        <div className="overflow-x-auto">
+          <table className="w-full text-sm">
+            <thead>
+              <tr className="text-left text-xs text-slate-500 uppercase tracking-wider border-b border-slate-200 dark:border-slate-700/50">
+                <th className="pb-3 pl-3">Location</th>
+                <th className="pb-3">Creator</th>
+                <th className="pb-3">Type</th>
+                <th className="pb-3">Date</th>
+                <th className="pb-3 text-right pr-3">Actions</th>
+              </tr>
+            </thead>
+            <tbody>
+              {(matches || []).map((match) => (
+                <MatchTableRow key={match.id} match={match} onDelete={handleDeleteMatch} />
+              ))}
+            </tbody>
+          </table>
+        </div>
+      )}
+
+      {matches && matches.length > 0 && (
+        <div className="flex items-center justify-between mt-6 pt-4 border-t border-slate-200/50 dark:border-slate-700/30">
+          <button
+            disabled={page === 1}
+            onClick={() => setPage(p => Math.max(1, p - 1))}
+            className="flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold rounded-lg bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-300 hover:bg-slate-200 dark:hover:bg-slate-700 disabled:opacity-50 transition-colors"
+          >
+            <ChevronLeft size={14} /> Previous
+          </button>
+          <span className="text-xs font-medium text-slate-500">Page {page}</span>
+          <button
+            disabled={!matches || matches.length < limit}
+            onClick={() => setPage(p => p + 1)}
+            className="flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold rounded-lg bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-300 hover:bg-slate-200 dark:hover:bg-slate-700 disabled:opacity-50 transition-colors"
+          >
+            Next <ChevronRight size={14} />
+          </button>
+        </div>
+      )}
+    </GlassCard>
+  );
+}
+
+// ─── Transit Tab ──────────────────────────────────────────────────
+const RideTableRow = React.memo(({ ride, onDelete }: any) => {
+  return (
+    <tr className="border-b border-slate-100 dark:border-slate-800/30 hover:bg-slate-500/5 transition-colors">
+      <td className="py-3 pl-3 font-semibold text-slate-800 dark:text-slate-200 max-w-[200px] truncate">{ride.fromLocation} → {ride.toLocation}</td>
+      <td className="text-slate-500 dark:text-slate-400 text-xs">{ride.login}</td>
+      <td>
+        <span className="text-xs font-bold px-2 py-0.5 rounded-md bg-emerald-500/10 text-emerald-500 border border-emerald-500/20">{ride.direction}</span>
+      </td>
+      <td className="text-slate-500 dark:text-slate-400 text-xs">{new Date(ride.createdAt).toLocaleDateString()}</td>
+      <td className="py-3 pr-3 text-right">
+        <button
+          title="Delete Ride"
+          onClick={() => onDelete(ride.id, `${ride.fromLocation} to ${ride.toLocation}`)}
+          className="p-1.5 rounded-lg text-slate-400 hover:text-red-500 hover:bg-red-500/10 transition-all cursor-pointer"
+        >
+          <Trash2 size={14} />
+        </button>
+      </td>
+    </tr>
+  );
+});
+
+function TransitTab() {
+  const [search, setSearch] = useState("");
+  const [debouncedSearch, setDebouncedSearch] = useState("");
+  const [page, setPage] = useState(1);
+  const limit = 50;
+
+  useEffect(() => {
+    const timer = setTimeout(() => {
+      setDebouncedSearch(search);
+      setPage(1);
+    }, 300);
+    return () => clearTimeout(timer);
+  }, [search]);
+
+  const utils = trpc.useUtils();
+  const queryInput = useMemo(() => ({
+    page, limit, search: debouncedSearch || undefined
+  }), [page, limit, debouncedSearch]);
+
+  const { data: rides, isLoading, isError, error } = trpc.admin.getAllRides.useQuery(queryInput, { refetchOnWindowFocus: false });
+
+  const deleteRideMut = trpc.admin.deleteRide.useMutation({
+    onSuccess: () => { toast.success("Ride deleted"); utils.admin.getAllRides.invalidate(); utils.admin.getLocalStats.invalidate(); },
+    onError: (err) => toast.error(err.message),
+  });
+
+  const handleDeleteRide = useCallback((rideId: number, title: string) => {
+    if (confirm(`Delete ride "${title}"?`)) {
+      deleteRideMut.mutate({ rideId });
+    }
+  }, [deleteRideMut]);
+
+  if (isLoading) return <TableSkeleton />;
+
+  if (isError) return <AdminErrorState error={error} />;
+
+  return (
+    <GlassCard>
+      <div className="flex flex-col sm:flex-row items-start sm:items-center justify-between gap-4 mb-5">
+        <h3 className="text-sm font-bold text-slate-800 dark:text-slate-200 uppercase tracking-wider flex items-center gap-2">
+          <Car size={14} className="text-emerald-500" /> Transit Rides (Page {page})
+        </h3>
+        <div className="relative w-full sm:w-64">
+          <Search size={14} className="absolute left-3 top-1/2 -translate-y-1/2 text-slate-400" />
+          <input type="text" placeholder="Search rides..." value={search} onChange={(e) => setSearch(e.target.value)}
+            className="w-full text-sm rounded-xl pl-9 pr-3 py-2 bg-slate-100 dark:bg-slate-800/60 border border-slate-200 dark:border-slate-700/60 text-slate-800 dark:text-white outline-none focus:border-emerald-500/50 transition-colors" />
+        </div>
+      </div>
+
+      {rides && rides.length === 0 ? (
+        <EmptyState icon={Car} message="No transit rides yet. Once users offer or request rides, they will appear here." />
+      ) : (
+        <div className="overflow-x-auto">
+          <table className="w-full text-sm">
+            <thead>
+              <tr className="text-left text-xs text-slate-500 uppercase tracking-wider border-b border-slate-200 dark:border-slate-700/50">
+                <th className="pb-3 pl-3">Route</th>
+                <th className="pb-3">Driver</th>
+                <th className="pb-3">Direction</th>
+                <th className="pb-3">Date</th>
+                <th className="pb-3 text-right pr-3">Actions</th>
+              </tr>
+            </thead>
+            <tbody>
+              {(rides || []).map((ride) => (
+                <RideTableRow key={ride.id} ride={ride} onDelete={handleDeleteRide} />
+              ))}
+            </tbody>
+          </table>
+        </div>
+      )}
+
+      {rides && rides.length > 0 && (
+        <div className="flex items-center justify-between mt-6 pt-4 border-t border-slate-200/50 dark:border-slate-700/30">
+          <button
+            disabled={page === 1}
+            onClick={() => setPage(p => Math.max(1, p - 1))}
+            className="flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold rounded-lg bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-300 hover:bg-slate-200 dark:hover:bg-slate-700 disabled:opacity-50 transition-colors"
+          >
+            <ChevronLeft size={14} /> Previous
+          </button>
+          <span className="text-xs font-medium text-slate-500">Page {page}</span>
+          <button
+            disabled={!rides || rides.length < limit}
+            onClick={() => setPage(p => p + 1)}
+            className="flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold rounded-lg bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-300 hover:bg-slate-200 dark:hover:bg-slate-700 disabled:opacity-50 transition-colors"
+          >
+            Next <ChevronRight size={14} />
+          </button>
+        </div>
+      )}
     </GlassCard>
   );
 }
@@ -382,8 +615,9 @@ export default function Admin() {
   const renderTab = () => {
     switch (activeTab) {
       case "dashboard": return <DashboardTab />;
-      case "users": return <UsersTab />;
       case "posts": return <PostsTab />;
+      case "matches": return <MatchesTab />;
+      case "transit": return <TransitTab />;
       default: return (
         <GlassCard className="text-center py-16">
           <Shield size={48} className="mx-auto mb-4 text-slate-400" />
