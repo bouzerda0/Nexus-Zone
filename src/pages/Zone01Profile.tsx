@@ -99,6 +99,7 @@ export default function Zone01Profile() {
   
   const [showEditModal, setShowEditModal] = useState(false);
   const [showAllSkills, setShowAllSkills] = useState(false);
+  const [showProjectsModal, setShowProjectsModal] = useState(false);
   const [editBio, setEditBio] = useState("");
   const [editGithubUrl, setEditGithubUrl] = useState("");
   const [editLinkedinUrl, setEditLinkedinUrl] = useState("");
@@ -333,8 +334,9 @@ export default function Zone01Profile() {
                 <Star size={12} />
                 Level {displayLevel}
               </span>
-              <span
-                className="flex items-center gap-1.5 text-xs px-3 py-1.5 rounded-full"
+              <button
+                onClick={() => setShowProjectsModal(true)}
+                className="flex items-center gap-1.5 text-xs px-3 py-1.5 rounded-full hover:scale-105 active:scale-95 transition-all duration-300 cursor-pointer"
                 style={{
                   background: "rgba(0,230,118,0.1)",
                   border: "1px solid rgba(0,230,118,0.2)",
@@ -342,8 +344,8 @@ export default function Zone01Profile() {
                 }}
               >
                 <Trophy size={12} />
-                {profileData.recentTransactions.length}+ Projects
-              </span>
+                {(profileData as any).projects?.length || 0} Projects
+              </button>
             </div>
 
             {/* About & Socials Divider */}
@@ -757,6 +759,76 @@ export default function Zone01Profile() {
               </div>
             </div>
           </div>
+        )}
+      </AnimatePresence>
+
+      <AnimatePresence>
+        {showProjectsModal && (
+          <motion.div
+            initial={{ opacity: 0 }}
+            animate={{ opacity: 1 }}
+            exit={{ opacity: 0 }}
+            className="fixed inset-0 z-[100] flex items-center justify-center p-4 bg-slate-950/20 dark:bg-slate-950/60 backdrop-blur-md"
+            onClick={() => setShowProjectsModal(false)}
+          >
+            <motion.div
+              initial={{ scale: 0.95, y: 15 }}
+              animate={{ scale: 1, y: 0 }}
+              exit={{ scale: 0.95, y: 15 }}
+              transition={{ duration: 0.2, ease: "easeOut" }}
+              className="relative w-full max-w-lg p-6 bg-[#0f172a]/90 backdrop-blur-xl border border-white/10 shadow-2xl rounded-2xl text-white flex flex-col max-h-[80vh]"
+              onClick={(e) => e.stopPropagation()}
+            >
+              <div className="flex items-center justify-between mb-6 shrink-0">
+                <h3 className="text-sm font-black tracking-widest uppercase text-teal-400 flex items-center gap-2">
+                  <Trophy size={16} className="text-teal-400" />
+                  Completed Projects
+                </h3>
+                <button
+                  onClick={() => setShowProjectsModal(false)}
+                  className="w-8 h-8 flex items-center justify-center rounded-full bg-white/5 text-slate-400 hover:text-white hover:bg-white/10 transition-all cursor-pointer"
+                >
+                  ✕
+                </button>
+              </div>
+
+              <div className="flex flex-col gap-2.5 overflow-y-auto pr-2 custom-scrollbar">
+                {(profileData as any).projects && (profileData as any).projects.length > 0 ? (
+                  (profileData as any).projects.map((proj: any, idx: number) => (
+                    <div
+                      key={idx}
+                      className="flex items-center justify-between p-3.5 rounded-xl bg-white/5 hover:bg-white/10 border border-white/5 hover:border-white/10 transition-all duration-200 group"
+                    >
+                      <div className="flex flex-col min-w-0 pr-4">
+                        <span className="text-sm font-semibold text-white tracking-wide truncate capitalize group-hover:text-teal-300 transition-colors">
+                          {proj.name.replace(/-/g, " ")}
+                        </span>
+                        <span className="text-[10px] text-slate-400 mt-1 truncate max-w-xs">
+                          {proj.path}
+                        </span>
+                      </div>
+                      <div className="flex flex-col items-end shrink-0">
+                        <span className="text-xs font-bold text-teal-400">
+                          +{formatXp(proj.amount)}
+                        </span>
+                        <span className="text-[10px] text-slate-400 mt-1">
+                          {new Date(proj.createdAt).toLocaleDateString(undefined, {
+                            year: 'numeric',
+                            month: 'short',
+                            day: 'numeric',
+                          })}
+                        </span>
+                      </div>
+                    </div>
+                  ))
+                ) : (
+                  <p className="text-center text-slate-400 py-8 text-sm">
+                    No completed projects found.
+                  </p>
+                )}
+              </div>
+            </motion.div>
+          </motion.div>
         )}
       </AnimatePresence>
     </div>

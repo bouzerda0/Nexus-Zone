@@ -165,6 +165,7 @@ export const zone01Router = createRouter({
              avatarUrl: user.avatarUrl,
              totalXp: 0,
              recentTransactions: [],
+             projects: [],
              skillsData: [],
              bio: user.bio,
              githubUrl: user.githubUrl,
@@ -189,6 +190,24 @@ export const zone01Router = createRouter({
             project: tx.path.split("/").pop() || "unknown",
             createdAt: tx.createdAt,
           }));
+
+        const projects = (zoneUser.xp_transactions || [])
+          .filter((tx: any) => {
+            const pathLower = tx.path.toLowerCase();
+            return !pathLower.includes("checkpoint") &&
+                   !pathLower.includes("exercise") &&
+                   !pathLower.includes("exam") &&
+                   !pathLower.includes("piscine");
+          })
+          .map((tx: any) => ({
+            amount: tx.amount,
+            name: tx.path.split("/").pop() || "unknown",
+            path: tx.path,
+            createdAt: tx.createdAt,
+          }));
+
+        // Sort descending: newest to oldest
+        projects.sort((a: any, b: any) => new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime());
 
         let parsedCohort: string | null = null;
         let rawCohortName: string | null = null;
@@ -246,6 +265,7 @@ export const zone01Router = createRouter({
           avatarUrl: user.avatarUrl,
           totalXp,
           recentTransactions,
+          projects,
           skillsData: zoneUser.skill_transactions || [],
           bio: user.bio,
           githubUrl: user.githubUrl,
