@@ -18,7 +18,7 @@ import {
   arenaMatches,
   arenaMatchPlayers,
 } from "@db/schema";
-import { eq, desc, sql, count, ilike, or } from "drizzle-orm";
+import { eq, desc, sql, count, ilike, or, gte } from "drizzle-orm";
 import { TRPCError } from "@trpc/server";
 
 // ─── Admin Router ─────────────────────────────────────────────────
@@ -48,12 +48,59 @@ export const adminRouter = createRouter({
     const [matchCount] = await db.select({ count: count() }).from(arenaMatches);
     const [sessionCount] = await db.select({ count: count() }).from(eatsOrderSessions);
 
+    const now = new Date();
+    const sevenDaysAgo = new Date();
+    sevenDaysAgo.setDate(now.getDate() - 7);
+
+    const recentPosts = await db.select({ id: forumPosts.id, title: forumPosts.title, createdAt: forumPosts.createdAt }).from(forumPosts).where(gte(forumPosts.createdAt, sevenDaysAgo));
+    const recentRides = await db.select({ id: transitPosts.id, fromLocation: transitPosts.fromLocation, toLocation: transitPosts.toLocation, createdAt: transitPosts.createdAt }).from(transitPosts).where(gte(transitPosts.createdAt, sevenDaysAgo));
+    const recentListings = await db.select({ id: habitatListings.id, title: habitatListings.title, createdAt: habitatListings.createdAt }).from(habitatListings).where(gte(habitatListings.createdAt, sevenDaysAgo));
+    const recentMatches = await db.select({ id: arenaMatches.id, location: arenaMatches.location, createdAt: arenaMatches.createdAt }).from(arenaMatches).where(gte(arenaMatches.createdAt, sevenDaysAgo));
+    const recentEats = await db.select({ id: eatsOrderSessions.id, restaurantName: eatsOrderSessions.restaurantName, createdAt: eatsOrderSessions.createdAt }).from(eatsOrderSessions).where(gte(eatsOrderSessions.createdAt, sevenDaysAgo));
+
+    const allActivities = [
+      ...recentPosts.map(p => ({ type: 'post' as const, title: p.title, createdAt: p.createdAt })),
+      ...recentRides.map(r => ({ type: 'transit' as const, title: `${r.fromLocation} to ${r.toLocation}`, createdAt: r.createdAt })),
+      ...recentListings.map(l => ({ type: 'listing' as const, title: l.title, createdAt: l.createdAt })),
+      ...recentMatches.map(m => ({ type: 'match' as const, title: `Match at ${m.location}`, createdAt: m.createdAt })),
+      ...recentEats.map(e => ({ type: 'eats' as const, title: `Order from ${e.restaurantName}`, createdAt: e.createdAt })),
+    ];
+    allActivities.sort((a, b) => b.createdAt.getTime() - a.createdAt.getTime());
+    const recentActivityFeed = allActivities.slice(0, 5);
+
+    const chartDataMap = new Map();
+    for (let i = 6; i >= 0; i--) {
+      const d = new Date();
+      d.setDate(d.getDate() - i);
+      const name = d.toLocaleDateString("en-US", { weekday: "short" });
+      chartDataMap.set(d.toDateString(), { name, posts: 0, rides: 0, matches: 0 });
+    }
+
+    recentPosts.forEach(p => {
+      const key = p.createdAt.toDateString();
+      if (chartDataMap.has(key)) chartDataMap.get(key).posts++;
+    });
+    recentRides.forEach(r => {
+      const key = r.createdAt.toDateString();
+      if (chartDataMap.has(key)) chartDataMap.get(key).rides++;
+    });
+    recentMatches.forEach(m => {
+      const key = m.createdAt.toDateString();
+      if (chartDataMap.has(key)) chartDataMap.get(key).matches++;
+    });
+
+    const chartData = Array.from(chartDataMap.values());
+
     return {
-      totalPosts: postCount?.count ?? 0,
-      totalRides: transitCount?.count ?? 0,
-      totalListings: listingCount?.count ?? 0,
-      totalMatches: matchCount?.count ?? 0,
-      totalEatsSessions: sessionCount?.count ?? 0,
+      metrics: {
+        totalPosts: { value: postCount?.count ?? 0, trend: recentPosts.length },
+        totalRides: { value: transitCount?.count ?? 0, trend: recentRides.length },
+        totalListings: { value: listingCount?.count ?? 0, trend: recentListings.length },
+        totalMatches: { value: matchCount?.count ?? 0, trend: recentMatches.length },
+        totalEatsSessions: { value: sessionCount?.count ?? 0, trend: recentEats.length },
+      },
+      chartData,
+      recentActivityFeed
     };
   }),
 

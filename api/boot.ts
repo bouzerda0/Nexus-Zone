@@ -1,4 +1,6 @@
 import { Hono } from "hono";
+import { secureHeaders } from "hono/secure-headers";
+import { cors } from "hono/cors";
 import { bodyLimit } from "hono/body-limit";
 import type { HttpBindings } from "@hono/node-server";
 import { fetchRequestHandler } from "@trpc/server/adapters/fetch";
@@ -8,6 +10,22 @@ import { env } from "./lib/env";
 import { Paths } from "@contracts/constants";
 
 const app = new Hono<{ Bindings: HttpBindings }>();
+
+// ─── Security Enhancements ─────────────────────────────────────────
+// 1. Apply strict security headers (HSTS, X-Frame-Options, XSS Protection, etc.)
+app.use("*", secureHeaders());
+
+// 2. Apply strict CORS policies to prevent unauthorized cross-origin requests
+app.use("/api/*", cors({
+  origin: (origin) => {
+    // In production, ensure FRONTEND_URL is set strictly
+    const allowedOrigin = process.env.FRONTEND_URL || "http://localhost:5173";
+    if (!origin || origin.startsWith(allowedOrigin)) return origin;
+    return allowedOrigin;
+  },
+  credentials: true,
+  allowMethods: ['POST', 'GET', 'OPTIONS'],
+}));
 
 app.use(bodyLimit({ maxSize: 50 * 1024 * 1024 }));
 app.use("/api/trpc/*", async (c) => {

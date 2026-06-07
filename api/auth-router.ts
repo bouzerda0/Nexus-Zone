@@ -5,7 +5,7 @@ import { SignJWT } from "jose";
 import { eq } from "drizzle-orm";
 import { Session } from "@contracts/constants";
 import { getSessionCookieOptions } from "./lib/cookies";
-import { createRouter, authedQuery, publicQuery } from "./middleware";
+import { createRouter, authedQuery, publicQuery, rateLimitedPublicMutation } from "./middleware";
 import { env } from "./lib/env";
 import { getDb } from "./queries/connection";
 import { users } from "@db/schema";
@@ -69,7 +69,7 @@ export const authRouter = createRouter({
     return { ...ctx.user, avatarUrl: safeAvatarUrl };
   }),
 
-  login: publicQuery
+  login: rateLimitedPublicMutation
     .input(z.object({ identifier: z.string(), password: z.string() }))
     .mutation(async ({ input, ctx }) => {
       // 1. Validate ENV Var

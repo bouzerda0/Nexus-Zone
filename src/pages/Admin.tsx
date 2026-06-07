@@ -6,8 +6,9 @@ import {
   LayoutDashboard, Users, FileText, Shield, Lock, Eye, EyeOff,
   Activity, Zap, Server, Search, Trash2,
   ChevronLeft, ChevronRight, LogOut, UserX, Crown,
-  MessageSquare, Car, Home, Swords, UtensilsCrossed, Loader2, ShieldAlert,
+  MessageSquare, Car, Home, Swords, UtensilsCrossed, Loader2, ShieldAlert, TrendingUp,
 } from "lucide-react";
+import { BarChart, Bar, XAxis, YAxis, CartesianGrid, Tooltip, ResponsiveContainer } from "recharts";
 
 // TODO: Move credentials to .env variables for production security
 const ADMIN_USERNAME = "abouzerd";
@@ -80,15 +81,45 @@ function Sidebar({ active, onSelect, collapsed, onToggle }: {
   );
 }
 
+// ─── Skeletons ──────────────────────────────────────────────────────
+const StatCardSkeleton = () => (
+  <GlassCard className="relative overflow-hidden group h-24">
+    <div className="flex items-center justify-between mb-2">
+      <div className="h-3 w-16 bg-slate-200 dark:bg-slate-700/50 rounded animate-pulse" />
+      <div className="h-4 w-4 bg-slate-200 dark:bg-slate-700/50 rounded-full animate-pulse" />
+    </div>
+    <div className="h-8 w-24 bg-slate-200 dark:bg-slate-700/50 rounded animate-pulse mt-1" />
+  </GlassCard>
+);
+
+const TableSkeleton = () => (
+  <GlassCard>
+    <div className="flex flex-col sm:flex-row items-start sm:items-center justify-between gap-4 mb-5">
+      <div className="h-5 w-32 bg-slate-200 dark:bg-slate-700/50 rounded animate-pulse" />
+      <div className="h-9 w-full sm:w-64 bg-slate-200 dark:bg-slate-700/50 rounded-xl animate-pulse" />
+    </div>
+    <div className="w-full space-y-3">
+      {[1, 2, 3, 4, 5].map((i) => (
+        <div key={i} className="h-12 w-full bg-slate-100/50 dark:bg-slate-800/30 rounded-lg animate-pulse" />
+      ))}
+    </div>
+  </GlassCard>
+);
+
 // ─── Stat Card ────────────────────────────────────────────────────
-function StatCard({ label, value, icon: Icon, color }: { label: string; value: number | string; icon: any; color: string }) {
+function StatCard({ label, value, trend, icon: Icon, color }: { label: string; value: number | string; trend?: number; icon: any; color: string }) {
   return (
-    <GlassCard className="col-span-1 md:col-span-4 lg:col-span-2 relative overflow-hidden group">
+    <GlassCard className="relative overflow-hidden group">
       <div className="flex items-center justify-between mb-2">
         <span className="text-[10px] font-bold text-slate-500 dark:text-slate-400 uppercase tracking-wider">{label}</span>
         <Icon size={14} className={color} />
       </div>
       <p className={`text-2xl font-bold tracking-tight ${color}`}>{typeof value === "number" ? value.toLocaleString() : value}</p>
+      {trend !== undefined && (
+        <div className="mt-2 flex items-center gap-1 text-[10px] font-semibold text-emerald-500 bg-emerald-500/10 px-1.5 py-0.5 rounded-md w-fit">
+          <TrendingUp size={10} /> +{trend} this week
+        </div>
+      )}
     </GlassCard>
   );
 }
@@ -158,30 +189,7 @@ function AdminLogin({ onLogin }: { onLogin: (u: string, p: string) => boolean })
   );
 }
 
-// ─── Skeletons ──────────────────────────────────────────────────────
-const StatCardSkeleton = () => (
-  <GlassCard className="col-span-1 md:col-span-4 lg:col-span-2 relative overflow-hidden group h-24">
-    <div className="flex items-center justify-between mb-2">
-      <div className="h-3 w-16 bg-slate-200 dark:bg-slate-700/50 rounded animate-pulse" />
-      <div className="h-4 w-4 bg-slate-200 dark:bg-slate-700/50 rounded-full animate-pulse" />
-    </div>
-    <div className="h-8 w-24 bg-slate-200 dark:bg-slate-700/50 rounded animate-pulse mt-1" />
-  </GlassCard>
-);
 
-const TableSkeleton = () => (
-  <GlassCard>
-    <div className="flex flex-col sm:flex-row items-start sm:items-center justify-between gap-4 mb-5">
-      <div className="h-5 w-32 bg-slate-200 dark:bg-slate-700/50 rounded animate-pulse" />
-      <div className="h-9 w-full sm:w-64 bg-slate-200 dark:bg-slate-700/50 rounded-xl animate-pulse" />
-    </div>
-    <div className="w-full space-y-3">
-      {[1, 2, 3, 4, 5].map((i) => (
-        <div key={i} className="h-12 w-full bg-slate-100/50 dark:bg-slate-800/30 rounded-lg animate-pulse" />
-      ))}
-    </div>
-  </GlassCard>
-);
 
 // ─── Empty State ────────────────────────────────────────────────────
 const EmptyState = ({ icon: Icon, message }: { icon: any, message: string }) => (
@@ -229,25 +237,94 @@ const AdminErrorState = ({ error }: { error: any }) => {
 
 // ─── Dashboard Tab (Real Stats) ───────────────────────────────────
 function DashboardTab() {
-  const { data: stats, isLoading, isError, error } = trpc.admin.getLocalStats.useQuery(undefined, { refetchOnWindowFocus: false });
+  const { data: statsData, isLoading, isError, error } = trpc.admin.getLocalStats.useQuery(undefined, { refetchOnWindowFocus: false });
 
-  if (isLoading || !stats) {
+  if (isLoading || !statsData) {
     return (
-      <div className="grid grid-cols-1 md:grid-cols-12 gap-4">
-        {[1, 2, 3, 4, 5, 6].map((i) => <StatCardSkeleton key={i} />)}
+      <div className="grid grid-cols-2 md:grid-cols-5 gap-4">
+        {[1, 2, 3, 4, 5].map((i) => <StatCardSkeleton key={i} />)}
       </div>
     );
   }
 
   if (isError) return <AdminErrorState error={error} />;
 
+  const { metrics, chartData, recentActivityFeed } = statsData;
+
+  const getIconForType = (type: string) => {
+    switch (type) {
+      case 'post': return <MessageSquare size={14} className="text-purple-500" />;
+      case 'transit': return <Car size={14} className="text-emerald-500" />;
+      case 'listing': return <Home size={14} className="text-amber-500" />;
+      case 'match': return <Swords size={14} className="text-rose-500" />;
+      case 'eats': return <UtensilsCrossed size={14} className="text-orange-500" />;
+      default: return <Activity size={14} className="text-slate-500" />;
+    }
+  };
+
   return (
-    <div className="grid grid-cols-1 md:grid-cols-12 gap-4">
-      <StatCard label="Forum Posts" value={stats.totalPosts} icon={MessageSquare} color="text-purple-500" />
-      <StatCard label="Rides" value={stats.totalRides} icon={Car} color="text-emerald-500" />
-      <StatCard label="Listings" value={stats.totalListings} icon={Home} color="text-amber-500" />
-      <StatCard label="Matches" value={stats.totalMatches} icon={Swords} color="text-rose-500" />
-      <StatCard label="Eats Sessions" value={stats.totalEatsSessions} icon={UtensilsCrossed} color="text-orange-500" />
+    <div className="flex flex-col gap-6">
+      {/* Top Row: Metrics */}
+      <div className="grid grid-cols-2 md:grid-cols-5 gap-4">
+        <StatCard label="Forum Posts" value={metrics.totalPosts.value} trend={metrics.totalPosts.trend} icon={MessageSquare} color="text-purple-500" />
+        <StatCard label="Rides" value={metrics.totalRides.value} trend={metrics.totalRides.trend} icon={Car} color="text-emerald-500" />
+        <StatCard label="Listings" value={metrics.totalListings.value} trend={metrics.totalListings.trend} icon={Home} color="text-amber-500" />
+        <StatCard label="Matches" value={metrics.totalMatches.value} trend={metrics.totalMatches.trend} icon={Swords} color="text-rose-500" />
+        <StatCard label="Eats Sessions" value={metrics.totalEatsSessions.value} trend={metrics.totalEatsSessions.trend} icon={UtensilsCrossed} color="text-orange-500" />
+      </div>
+
+      {/* Middle Row: Chart & Activity Feed */}
+      <div className="grid grid-cols-1 lg:grid-cols-3 gap-6">
+        {/* Chart (Spans 2 columns) */}
+        <GlassCard className="lg:col-span-2">
+          <div className="flex items-center gap-2 mb-6">
+            <Activity size={16} className="text-purple-500" />
+            <h3 className="text-sm font-bold text-slate-800 dark:text-slate-200 tracking-wider">Activity Overview (Last 7 Days)</h3>
+          </div>
+          <div className="h-[300px] w-full">
+            <ResponsiveContainer width="100%" height="100%">
+              <BarChart data={chartData} margin={{ top: 10, right: 10, left: -20, bottom: 0 }}>
+                <CartesianGrid strokeDasharray="3 3" vertical={false} stroke="rgba(255,255,255,0.1)" />
+                <XAxis dataKey="name" axisLine={false} tickLine={false} tick={{ fontSize: 12, fill: '#94a3b8' }} dy={10} />
+                <YAxis axisLine={false} tickLine={false} tick={{ fontSize: 12, fill: '#94a3b8' }} />
+                <Tooltip cursor={{ fill: 'rgba(255,255,255,0.05)' }} contentStyle={{ backgroundColor: 'rgba(15, 23, 42, 0.9)', border: '1px solid rgba(255,255,255,0.1)', borderRadius: '12px', fontSize: '12px' }} />
+                <Bar dataKey="posts" name="Posts" fill="#a855f7" radius={[4, 4, 0, 0]} maxBarSize={40} />
+                <Bar dataKey="rides" name="Rides" fill="#10b981" radius={[4, 4, 0, 0]} maxBarSize={40} />
+                <Bar dataKey="matches" name="Matches" fill="#f43f5e" radius={[4, 4, 0, 0]} maxBarSize={40} />
+              </BarChart>
+            </ResponsiveContainer>
+          </div>
+        </GlassCard>
+
+        {/* Activity Feed (Spans 1 column) */}
+        <GlassCard className="lg:col-span-1 flex flex-col">
+          <div className="flex items-center gap-2 mb-6">
+            <Zap size={16} className="text-amber-500" />
+            <h3 className="text-sm font-bold text-slate-800 dark:text-slate-200 tracking-wider">Recent Activity</h3>
+          </div>
+          
+          <div className="flex-1 flex flex-col gap-4 overflow-y-auto pr-2">
+            {recentActivityFeed.length === 0 ? (
+              <div className="flex flex-col items-center justify-center h-full text-center py-8">
+                <Activity className="w-8 h-8 text-slate-400 dark:text-slate-600 mb-2" />
+                <p className="text-xs text-slate-500">No recent activity found.</p>
+              </div>
+            ) : (
+              recentActivityFeed.map((activity: any, index: number) => (
+                <div key={index} className="flex items-start gap-3 p-3 rounded-xl bg-slate-50 dark:bg-slate-800/40 border border-slate-100 dark:border-slate-700/30">
+                  <div className="mt-0.5 p-1.5 rounded-lg bg-white dark:bg-slate-900 shadow-sm border border-slate-100 dark:border-slate-800">
+                    {getIconForType(activity.type)}
+                  </div>
+                  <div className="flex-1 min-w-0">
+                    <p className="text-xs font-semibold text-slate-800 dark:text-slate-200 truncate">{activity.title}</p>
+                    <p className="text-[10px] text-slate-500 mt-0.5">{new Date(activity.createdAt).toLocaleString()}</p>
+                  </div>
+                </div>
+              ))
+            )}
+          </div>
+        </GlassCard>
+      </div>
     </div>
   );
 }

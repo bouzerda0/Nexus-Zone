@@ -1,6 +1,6 @@
 import { z } from "zod";
 import { TRPCError } from "@trpc/server";
-import { createRouter, authedQuery } from "../middleware";
+import { createRouter, authedQuery, rateLimitedAuthedMutation } from "../middleware";
 import { getDb } from "../queries/connection";
 import { habitatPosts, habitatRequests, habitatListings, habitatBookings, habitatProfiles, users } from "@db/schema";
 import { eq, and, desc, inArray, lte, lt, type SQL } from "drizzle-orm";
@@ -106,7 +106,7 @@ export const habitatRouter = createRouter({
       };
     }),
 
-  create: authedQuery
+  create: rateLimitedAuthedMutation
     .input(
       z.object({
         title: z.string().min(1),
@@ -259,7 +259,7 @@ export const habitatRouter = createRouter({
     }),
 
   // ─── Listings ────────────────────────────────────────────────────
-  createListing: authedQuery
+  createListing: rateLimitedAuthedMutation
     .input(
       z.object({
         title: z.string().min(1),

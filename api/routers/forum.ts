@@ -1,6 +1,6 @@
 import { z } from "zod";
 import { TRPCError } from "@trpc/server";
-import { createRouter, authedQuery } from "../middleware";
+import { createRouter, authedQuery, rateLimitedAuthedMutation } from "../middleware";
 import { getDb } from "../queries/connection";
 import {
   forumPosts,
@@ -185,7 +185,7 @@ export const forumRouter = createRouter({
       };
     }),
 
-  create: authedQuery
+  create: rateLimitedAuthedMutation
     .input(
       z.object({
         title: z.string().min(1),
@@ -244,7 +244,7 @@ export const forumRouter = createRouter({
       });
     }),
 
-  comment: authedQuery
+  comment: rateLimitedAuthedMutation
     .input(
       z.object({
         postId: z.number(),

@@ -1,6 +1,6 @@
 import { z } from "zod";
 import { TRPCError } from "@trpc/server";
-import { createRouter, authedQuery } from "../middleware";
+import { createRouter, authedQuery, rateLimitedAuthedMutation } from "../middleware";
 import { getDb } from "../queries/connection";
 import { transitPosts, transitBookings, users } from "@db/schema";
 import { eq, and, desc, sql, inArray, lt } from "drizzle-orm";
@@ -118,7 +118,7 @@ export const transitRouter = createRouter({
       };
     }),
 
-  create: authedQuery
+  create: rateLimitedAuthedMutation
     .input(
       z.object({
         direction: z.enum(["aller", "retour"]),
@@ -148,7 +148,7 @@ export const transitRouter = createRouter({
       return { id: insertedId };
     }),
 
-  book: authedQuery
+  book: rateLimitedAuthedMutation
     .input(z.object({ postId: z.number() }))
     .mutation(async ({ ctx, input }) => {
       const db = getDb();
