@@ -1,6 +1,6 @@
 import { createRouter, authedQuery } from "../middleware.js";
 import { getDb } from "../queries/connection.js";
-import { forumPosts, users, arenaMatches, transitPosts, eatsOrderSessions, forumPolls, forumPollOptions, forumPollVotes } from "../db/schema.js";
+import { forumPosts, users, arenaMatches, transitPosts, eatsOrderSessions, forumPolls, forumPollOptions, forumPollVotes } from "../../db/schema.js";
 import { eq, desc, inArray, or } from "drizzle-orm";
 
 export const hubRouter = createRouter({

@@ -1,6 +1,6 @@
 import { createRouter, authedQuery } from "../middleware.js";
 import { getDb } from "../queries/connection.js";
-import { users } from "../db/schema.js";
+import { users } from "../../db/schema.js";
 import { asc } from "drizzle-orm";
 import { z } from "zod";
 

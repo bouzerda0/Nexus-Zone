@@ -16,7 +16,7 @@ import {
   eatsOrderItems,
   arenaMatches,
   arenaMatchPlayers,
-} from "../db/schema.js";
+} from "../../db/schema.js";
 import { eq, desc, sql, count, ilike, or, gte } from "drizzle-orm";
 import { TRPCError } from "@trpc/server";
 
