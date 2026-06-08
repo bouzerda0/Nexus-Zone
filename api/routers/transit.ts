@@ -2,7 +2,7 @@ import { z } from "zod";
 import { TRPCError } from "@trpc/server";
 import { createRouter, authedQuery, rateLimitedAuthedMutation } from "../middleware.js";
 import { getDb } from "../queries/connection.js";
-import { transitPosts, transitBookings, users } from "@db/schema";
+import { transitPosts, transitBookings, users } from "../../db/schema.js";
 import { eq, and, desc, sql, inArray, lt } from "drizzle-orm";
 
 export const transitRouter = createRouter({

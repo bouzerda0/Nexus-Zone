@@ -2,7 +2,7 @@ import { z } from "zod";
 import { TRPCError } from "@trpc/server";
 import { createRouter, authedQuery } from "../middleware.js";
 import { getDb } from "../queries/connection.js";
-import { eatsOrderSessions, eatsOrderItems, users } from "@db/schema.js";
+import { eatsOrderSessions, eatsOrderItems, users } from "../../db/schema.js";
 import { eq, desc, sql, inArray, or } from "drizzle-orm";
 
 export const eatsRouter = createRouter({

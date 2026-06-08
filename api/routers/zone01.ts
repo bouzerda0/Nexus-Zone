@@ -3,7 +3,7 @@ import { TRPCError } from "@trpc/server";
 import { createRouter, authedQuery } from "../middleware.js";
 import { env } from "../lib/env.js";
 import { getDb } from "../queries/connection.js";
-import { users } from "@db/schema";
+import { users } from "../../db/schema.js";
 import { eq } from "drizzle-orm";
 
 // ── GraphQL query: profile + XP transactions (excludes piscine) ──────

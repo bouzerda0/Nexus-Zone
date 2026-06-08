@@ -10,7 +10,7 @@ import {
   forumPollVotes,
   users,
   transitPosts,
-} from "@db/schema";
+} from "../../db/schema.js";
 import { eq, and, desc, sql, inArray } from "drizzle-orm";
 
 export const forumRouter = createRouter({
