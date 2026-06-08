@@ -1,7 +1,11 @@
 {
+  "outputDirectory": "dist/public",
   "functions": {
     "api/**/*": {
       "includeFiles": "db/**"
     }
-  }
+  },
+  "rewrites": [
+    { "source": "/(.*)", "destination": "/index.html" }
+  ]
 }
