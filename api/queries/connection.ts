@@ -5,7 +5,7 @@ import * as relations from "../../db/relations.js";
 
 const fullSchema = { ...schema, ...relations };
 
-let instance: any; 
+let instance: ReturnType<typeof drizzle<typeof fullSchema>>;
 
 export function getDb() {
   if (!instance) {
