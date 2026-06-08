@@ -35,7 +35,7 @@ export const eatsRouter = createRouter({
           closesAt: closesAtDate,
         });
 
-        const insertedId = Number((result as any)[0]?.insertId ?? 0);
+        const insertedId = Number((result[0] as { insertId: number })?.insertId ?? 0);
         return { id: insertedId };
       } catch (error) {
         if (error instanceof TRPCError) throw error;
@@ -91,9 +91,7 @@ export const eatsRouter = createRouter({
         const host = hostMap.get(session.hostId);
         return {
           ...session,
-          host: host
-            ? { ...(host as { avatarUrl: string }), avatarUrl: (host as any).avatarUrl ?? null }
-            : null,
+          host: host ?? null,
           participantCount: countMap.get(session.id) ?? 0,
         };
       });
@@ -154,7 +152,7 @@ export const eatsRouter = createRouter({
           notes: input.notes ?? null,
         });
 
-        const insertedId = Number((result as any)[0]?.insertId ?? 0);
+        const insertedId = Number((result[0] as { insertId: number })?.insertId ?? 0);
         return { id: insertedId, message: "Item added to the order!" };
       } catch (error) {
         if (error instanceof TRPCError) throw error;
@@ -223,7 +221,7 @@ export const eatsRouter = createRouter({
             return {
               ...item,
               price: Number(item.price),
-              user: u ? { ...(u as { avatarUrl: string }), avatarUrl: (u as any).avatarUrl ?? null } : null,
+              user: u ?? null,
             };
           }),
           _summary: {
@@ -271,7 +269,7 @@ export const eatsRouter = createRouter({
           throw new TRPCError({ code: "UNAUTHORIZED", message: "Only the host can edit this session" });
         }
 
-        const updateData: Record<string, any> = {};
+        const updateData: Record<string, unknown> = {};
         if (input.restaurantName !== undefined) updateData.restaurantName = input.restaurantName;
         if (input.menuUrl !== undefined) updateData.menuUrl = input.menuUrl ?? null;
         if (input.deliveryFee !== undefined) updateData.deliveryFee = input.deliveryFee;
