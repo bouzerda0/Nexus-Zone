@@ -1,12 +1,11 @@
 import { z } from "zod";
 import { TRPCError } from "@trpc/server";
-import { createRouter, authedQuery } from "../middleware";
-import { getDb } from "../queries/connection";
-import { eatsOrderSessions, eatsOrderItems, users } from "@db/schema";
+import { createRouter, authedQuery } from "../middleware.js";
+import { getDb } from "../queries/connection.js";
+import { eatsOrderSessions, eatsOrderItems, users } from "@db/schema.js";
 import { eq, desc, sql, inArray, or } from "drizzle-orm";
 
 export const eatsRouter = createRouter({
-  // ─── Create a new group order session ──────────────────────────────
   createSession: authedQuery
     .input(
       z.object({
@@ -36,7 +35,7 @@ export const eatsRouter = createRouter({
           closesAt: closesAtDate,
         });
 
-        const insertedId = Number(result[0]?.insertId ?? 0);
+        const insertedId = Number((result as any)[0]?.insertId ?? 0);
         return { id: insertedId };
       } catch (error) {
         if (error instanceof TRPCError) throw error;
@@ -49,7 +48,6 @@ export const eatsRouter = createRouter({
       }
     }),
 
-  // ─── Get all active (OPEN or LOCKED) sessions ─────────────────────
   getActiveSessions: authedQuery.query(async () => {
     try {
       const db = getDb();
@@ -70,13 +68,11 @@ export const eatsRouter = createRouter({
       const sessionIds = sessions.map((s) => s.id);
       const hostIds = [...new Set(sessions.map((s) => s.hostId))];
 
-      // Fetch hosts
       const hosts = hostIds.length > 0
         ? await db.select().from(users).where(inArray(users.id, hostIds))
         : [];
       const hostMap = new Map(hosts.map((u) => [u.id, u]));
 
-      // Count participants per session (distinct users who added items)
       const participantCounts = sessionIds.length > 0
         ? await db
             .select({
@@ -96,7 +92,7 @@ export const eatsRouter = createRouter({
         return {
           ...session,
           host: host
-            ? { ...host, avatarUrl: host.avatarUrl || null }
+            ? { ...(host as { avatarUrl: string }), avatarUrl: (host as any).avatarUrl ?? null }
             : null,
           participantCount: countMap.get(session.id) ?? 0,
         };
@@ -111,7 +107,6 @@ export const eatsRouter = createRouter({
     }
   }),
 
-  // ─── Add an item to an OPEN session ────────────────────────────────
   joinOrder: authedQuery
     .input(
       z.object({
@@ -125,7 +120,6 @@ export const eatsRouter = createRouter({
       try {
         const db = getDb();
 
-        // Verify session exists and is OPEN
         const [session] = await db
           .select()
           .from(eatsOrderSessions)
@@ -157,10 +151,10 @@ export const eatsRouter = createRouter({
           userId: ctx.user.id,
           itemName: input.itemName,
           price: input.price.toFixed(2),
-          notes: input.notes || null,
+          notes: input.notes ?? null,
         });
 
-        const insertedId = Number(result[0]?.insertId ?? 0);
+        const insertedId = Number((result as any)[0]?.insertId ?? 0);
         return { id: insertedId, message: "Item added to the order!" };
       } catch (error) {
         if (error instanceof TRPCError) throw error;
@@ -173,7 +167,6 @@ export const eatsRouter = createRouter({
       }
     }),
 
-  // ─── Get full session details with all items and users ─────────────
   getSessionDetails: authedQuery
     .input(z.object({ id: z.number() }))
     .query(async ({ input }) => {
@@ -192,27 +185,23 @@ export const eatsRouter = createRouter({
           });
         }
 
-        // Fetch host
         const [host] = await db
           .select()
           .from(users)
           .where(eq(users.id, session.hostId));
 
-        // Fetch all items for this session
         const items = await db
           .select()
           .from(eatsOrderItems)
           .where(eq(eatsOrderItems.sessionId, session.id))
           .orderBy(desc(eatsOrderItems.createdAt));
 
-        // Fetch all users who added items
         const itemUserIds = [...new Set(items.map((i) => i.userId))];
         const itemUsers = itemUserIds.length > 0
           ? await db.select().from(users).where(inArray(users.id, itemUserIds))
           : [];
         const userMap = new Map(itemUsers.map((u) => [u.id, u]));
 
-        // Calculate totals for bill splitting
         const itemsTotal = items.reduce(
           (sum, item) => sum + Number(item.price),
           0
@@ -227,14 +216,14 @@ export const eatsRouter = createRouter({
         return {
           ...session,
           host: host
-            ? { ...host, avatarUrl: host.avatarUrl || null }
+            ? { ...host, avatarUrl: host.avatarUrl ?? null }
             : null,
           items: items.map((item) => {
             const u = userMap.get(item.userId);
             return {
               ...item,
               price: Number(item.price),
-              user: u ? { ...u, avatarUrl: u.avatarUrl || null } : null,
+              user: u ? { ...(u as { avatarUrl: string }), avatarUrl: (u as any).avatarUrl ?? null } : null,
             };
           }),
           _summary: {
@@ -256,7 +245,6 @@ export const eatsRouter = createRouter({
       }
     }),
 
-  // ─── Update a group order session (host only) ─────────────────────
   updateSession: authedQuery
     .input(
       z.object({
@@ -285,7 +273,7 @@ export const eatsRouter = createRouter({
 
         const updateData: Record<string, any> = {};
         if (input.restaurantName !== undefined) updateData.restaurantName = input.restaurantName;
-        if (input.menuUrl !== undefined) updateData.menuUrl = input.menuUrl || null;
+        if (input.menuUrl !== undefined) updateData.menuUrl = input.menuUrl ?? null;
         if (input.deliveryFee !== undefined) updateData.deliveryFee = input.deliveryFee;
         if (input.closesAt !== undefined) {
           const closesAtDate = new Date(input.closesAt);

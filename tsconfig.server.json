@@ -17,7 +17,7 @@
     "paths": {
       "@/*": ["./src/*"],
       "@contracts/*": ["./contracts/*"],
-      "@db/*": ["./db/*"]
+      "@db/*": ["db/*"]
     }
   },
   "include": ["api", "contracts", "db"]

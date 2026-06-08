@@ -1,8 +1,8 @@
 import { z } from "zod";
 import { TRPCError } from "@trpc/server";
-import { createRouter, authedQuery } from "../middleware";
-import { env } from "../lib/env";
-import { getDb } from "../queries/connection";
+import { createRouter, authedQuery } from "../middleware.js";
+import { env } from "../lib/env.js";
+import { getDb } from "../queries/connection.js";
 import { users } from "@db/schema";
 import { eq } from "drizzle-orm";
 

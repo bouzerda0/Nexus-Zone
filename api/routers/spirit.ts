@@ -1,6 +1,6 @@
 import { z } from "zod";
-import { createRouter, authedQuery } from "../middleware";
-import { getDb } from "../queries/connection";
+import { createRouter, authedQuery } from "../middleware.js";
+import { getDb } from "../queries/connection.js";
 import { prayerTimesCache, arenaMatches, arenaMatchPlayers, users } from "@db/schema";
 import { eq, and, sql, inArray, asc } from "drizzle-orm";
 import { TRPCError } from "@trpc/server";

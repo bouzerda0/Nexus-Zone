@@ -4,10 +4,10 @@ import { TRPCError } from "@trpc/server";
 import { SignJWT } from "jose";
 import { eq } from "drizzle-orm";
 import { Session } from "@contracts/constants";
-import { getSessionCookieOptions } from "./lib/cookies";
-import { createRouter, authedQuery, rateLimitedPublicMutation } from "./middleware";
-import { env } from "./lib/env";
-import { getDb } from "./queries/connection";
+import { getSessionCookieOptions } from "./lib/cookies.js";
+import { createRouter, authedQuery, rateLimitedPublicMutation } from "./middleware.js";
+import { env } from "./lib/env.js";
+import { getDb } from "./queries/connection.js";
 import { users } from "@db/schema";
 
 export const authRouter = createRouter({

@@ -1,7 +1,7 @@
 import { z } from "zod";
 import { TRPCError } from "@trpc/server";
-import { createRouter, authedQuery, rateLimitedAuthedMutation } from "../middleware";
-import { getDb } from "../queries/connection";
+import { createRouter, authedQuery, rateLimitedAuthedMutation } from "../middleware.js";
+import { getDb } from "../queries/connection.js";
 import {
   forumPosts,
   forumComments,

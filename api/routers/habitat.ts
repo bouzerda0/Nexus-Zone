@@ -1,7 +1,7 @@
 import { z } from "zod";
 import { TRPCError } from "@trpc/server";
-import { createRouter, authedQuery, rateLimitedAuthedMutation } from "../middleware";
-import { getDb } from "../queries/connection";
+import { createRouter, authedQuery, rateLimitedAuthedMutation } from "../middleware.js";
+import { getDb } from "../queries/connection.js";
 import { habitatPosts, habitatRequests, habitatListings, habitatBookings, habitatProfiles, users } from "@db/schema";
 import { eq, and, desc, inArray, lte, lt, type SQL } from "drizzle-orm";
 

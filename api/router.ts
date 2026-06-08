@@ -1,15 +1,15 @@
-import { authRouter } from "./auth-router";
-import { transitRouter } from "./routers/transit";
-import { habitatRouter } from "./routers/habitat";
-import { forumRouter } from "./routers/forum";
-import { spiritRouter } from "./routers/spirit";
-import { zone01Router } from "./routers/zone01";
-import { eatsRouter } from "./routers/eats";
-import { hubRouter } from "./routers/hub";
-import { adminRouter } from "./routers/admin";
-import { notificationsRouter } from "./routers/notifications";
-import { TalentsRouter } from "./routers/talents";
-import { createRouter, publicQuery } from "./middleware";
+import { authRouter } from "./auth-router.js";
+import { transitRouter } from "./routers/transit.js";
+import { habitatRouter } from "./routers/habitat.js";
+import { forumRouter } from "./routers/forum.js";
+import { spiritRouter } from "./routers/spirit.js";
+import { zone01Router } from "./routers/zone01.js";
+import { eatsRouter } from "./routers/eats.js";
+import { hubRouter } from "./routers/hub.js";
+import { adminRouter } from "./routers/admin.js";
+import { notificationsRouter } from "./routers/notifications.js";
+import { TalentsRouter } from "./routers/talents.js";
+import { createRouter, publicQuery } from "./middleware.js";
 
 export const appRouter = createRouter({
   ping: publicQuery.query(() => ({ ok: true, ts: Date.now() })),
