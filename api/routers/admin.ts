@@ -1,6 +1,6 @@
 import { z } from "zod";
-import { createRouter, adminQuery, authedQuery } from "../middleware";
-import { getDb } from "../queries/connection";
+import { createRouter, adminQuery, authedQuery } from "../middleware.js";
+import { getDb } from "../queries/connection.js";
 import {
   users,
   forumPosts,

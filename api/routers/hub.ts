@@ -1,5 +1,5 @@
-import { createRouter, authedQuery } from "../middleware";
-import { getDb } from "../queries/connection";
+import { createRouter, authedQuery } from "../middleware.js";
+import { getDb } from "../queries/connection.js";
 import { forumPosts, users, arenaMatches, transitPosts, eatsOrderSessions, forumPolls, forumPollOptions, forumPollVotes } from "@db/schema";
 import { eq, desc, inArray, or } from "drizzle-orm";
 
@@ -122,7 +122,7 @@ export const hubRouter = createRouter({
 
       return {
         ...item,
-        user: u ? { ...u, avatarUrl: u.avatarUrl || null } : null,
+        user: u ? { ...(u as any), avatarUrl: (u as { avatarUrl: string }).avatarUrl || null } : null,
         poll: formattedPoll,
       };
     });
