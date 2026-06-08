@@ -14,7 +14,7 @@ import {
   forumPollVotes,
   arenaMatches,
   arenaMatchPlayers,
-} from "./schema";
+} from "./schema.js";
 
 export const usersRelations = relations(users, ({ many }) => ({
   transitPosts: many(transitPosts),
