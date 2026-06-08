@@ -3,12 +3,12 @@ import { z } from "zod";
 import { TRPCError } from "@trpc/server";
 import { SignJWT } from "jose";
 import { eq } from "drizzle-orm";
-import { Session } from "../../contracts/constants.js";
+import { Session } from "../contracts/constants.js";
 import { getSessionCookieOptions } from "./lib/cookies.js";
 import { createRouter, authedQuery, rateLimitedPublicMutation } from "./middleware.js";
 import { env } from "./lib/env.js";
 import { getDb } from "./queries/connection.js";
-import { users } from "../../db/schema.js";
+import { users } from "../db/schema.js";
 
 export const authRouter = createRouter({
   me: authedQuery.query(async ({ ctx }) => {

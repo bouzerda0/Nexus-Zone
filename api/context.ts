@@ -1,12 +1,12 @@
 import type { FetchCreateContextFnOptions } from "@trpc/server/adapters/fetch";
-import type { User } from "../../db/schema.js";
-import { users } from "../../db/schema.js";
+import type { User } from "../db/schema.js";
+import { users } from "../db/schema.js";
 import { getDb } from "./queries/connection.js";
 import { eq } from "drizzle-orm";
 import * as cookie from "cookie";
 import { jwtVerify } from "jose";
 import { env } from "./lib/env.js";
-import { Session } from "../../contracts/constants.js";
+import { Session } from "../contracts/constants.js";
 
 export type TrpcContext = {
   req: Request;

@@ -1,7 +1,7 @@
 import { z } from "zod";
 import { createRouter, authedQuery } from "../middleware.js";
 import { getDb } from "../queries/connection.js";
-import { notifications, pushSubscriptions } from "../../db/schema.js";
+import { notifications, pushSubscriptions } from "../db/schema.js";
 import { eq, desc, and } from "drizzle-orm";
 import webpush from "web-push";
 
