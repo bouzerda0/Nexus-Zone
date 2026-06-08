@@ -34,12 +34,12 @@ export default function Login() {
     e.preventDefault();
     const data = { identifier, password };
     console.log('Submitting...', { identifier, password: '***' });
-    
+
     if (!identifier || !password) {
       toast.error("Please fill in both fields");
       return;
     }
-    
+
     loginMutation.mutate(data);
   };
 
@@ -55,7 +55,7 @@ export default function Login() {
       >
         <Card className="rounded-3xl bg-white/10 backdrop-blur-lg border border-white/20 shadow-xl relative z-10 overflow-hidden">
           <div className="absolute inset-0 bg-gradient-to-b from-white/5 to-transparent pointer-events-none" />
-          
+
           <CardHeader className="text-center pb-6 pt-8 flex flex-col items-center">
             {/* Branding Zone: Premium Logo Lockup */}
             <div className="flex items-center justify-center gap-3 mb-2">
@@ -66,13 +66,13 @@ export default function Login() {
                 Nexus
               </h1>
             </div>
-            
+
             <CardTitle className="text-2xl font-semibold tracking-tight text-foreground mt-4">Welcome Back</CardTitle>
             <CardDescription className="text-muted-foreground mt-2">
               Sign in with your 01Edu credentials
             </CardDescription>
           </CardHeader>
-          
+
           <CardContent className="pb-8">
             <form onSubmit={handleSubmit} className="space-y-5">
               <div className="space-y-2">
@@ -80,7 +80,7 @@ export default function Login() {
                 <Input
                   id="identifier"
                   type="text"
-                  placeholder="name@student.1337.ma or username"
+                  placeholder="email or username"
                   value={identifier}
                   onChange={(e) => setIdentifier(e.target.value)}
                   disabled={loginMutation.isPending}
@@ -88,7 +88,7 @@ export default function Login() {
                   required
                 />
               </div>
-              
+
               <div className="space-y-2">
                 <Label htmlFor="password" className="text-sm font-medium text-foreground/80 ml-1">Password</Label>
                 <Input
@@ -102,7 +102,7 @@ export default function Login() {
                   required
                 />
               </div>
-              
+
               <div className="pt-2">
                 <Button
                   type="submit"
