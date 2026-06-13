@@ -35,7 +35,7 @@ function ProtectedRoute({ children }: { children: React.ReactNode }) {
     return <Navigate to={LOGIN_PATH} replace />;
   }
 
-  return (
+  return (  
     <>
       <InteractiveBackground />
 
