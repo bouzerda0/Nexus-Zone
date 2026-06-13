@@ -1,5 +1,5 @@
 import { faker } from "@faker-js/faker";
-import { getDb } from "../api/queries/connection";
+import { getDb } from "../server/queries/connection";
 import * as schema from "./schema";
 import { eq, not, sql } from "drizzle-orm";
 

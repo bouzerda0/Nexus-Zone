@@ -139,8 +139,7 @@ export const authRouter = createRouter({
       }
  
       // 1. Validate ENV Var
-      // @ts-ignore - import.meta.env might not exist in all node environments
-      const domain = process.env.VITE_INTRA_DOMAIN || process.env.INTRA_DOMAIN || import.meta.env?.VITE_INTRA_DOMAIN;
+      const domain = process.env.VITE_INTRA_DOMAIN || process.env.INTRA_DOMAIN;
 
       if (!domain) {
         console.error("Auth Error: INTRA_DOMAIN or VITE_INTRA_DOMAIN is missing in environment variables");

@@ -1,0 +1,26 @@
+# Build artifacts (Vercel builds fresh)
+dist/
+
+# Logs
+*.log
+
+# Test files
+test_*.js
+test_*.ts
+test_*.mjs
+test-gql-public.js
+
+# Migration scripts (not needed in deployment)
+run-migration*.ts
+alter_table.mjs
+fix_everything.mjs
+migrate_match_day.mjs
+
+# Dev configs
+vitest.config.ts
+scratch.tsx
+*.txt
+
+# Database migrations (included via includeFiles in vercel.json for schema only)
+db/migrations/
+db/seed.ts

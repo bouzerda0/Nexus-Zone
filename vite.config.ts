@@ -10,7 +10,7 @@ import tsconfigPaths from "vite-tsconfig-paths"
 export default defineConfig({
   base: "/",
   plugins: [
-    devServer({ entry: "api/boot.ts", exclude: [/^\/(?!api\/).*$/] }),
+    devServer({ entry: "server/boot.ts", exclude: [/^\/(?!api\/).*$/] }),
     inspectAttr(), react(), tsconfigPaths()],
   server: {
     port: 3000,

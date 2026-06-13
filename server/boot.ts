@@ -39,7 +39,9 @@ app.all("/api/*", (c) => c.json({ error: "Not Found" }, 404));
 
 export default app;
 
-if (env.isProduction) {
+// Only start a standalone HTTP server in self-hosted production (NOT on Vercel).
+// On Vercel, `api/index.ts` handles requests via `hono/vercel`'s `handle()`.
+if (env.isProduction && !process.env.VERCEL) {
   const { serve } = await import("@hono/node-server");
   const { serveStaticFiles } = await import("./lib/vite.js");
   serveStaticFiles(app);
