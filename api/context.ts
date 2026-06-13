@@ -29,11 +29,34 @@ export async function createContext(
           token,
           new TextEncoder().encode(env.jwtSecret)
         );
-        if (payload.userId) {
-          const db = getDb();
-          const [user] = await db.select().from(users).where(eq(users.id, Number(payload.userId)));
-          if (user) {
-            ctx.user = user;
+        
+        if (payload.role === "guest" || payload.userId === 999999) {
+          ctx.user = {
+            id: 999999,
+            intraId: 999999,
+            login: "guest",
+            email: "guest@demo.com",
+            role: "user" as "user" | "admin",
+            avatarUrl: null,
+            createdAt: new Date(),
+            updatedAt: new Date(),
+            lastSignInAt: new Date(),
+            bio: "Guest Account",
+            githubUrl: null,
+            linkedinUrl: null,
+            discordUsername: null,
+            portfolioUrl: null,
+            skills: null,
+          };
+        } else if (payload.userId) {
+          try {
+            const db = getDb();
+            const [user] = await db.select().from(users).where(eq(users.id, Number(payload.userId)));
+            if (user) {
+              ctx.user = user;
+            }
+          } catch (dbError) {
+            console.error("Database connection failed for user validation:", dbError);
           }
         }
       }

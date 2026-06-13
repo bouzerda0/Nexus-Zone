@@ -15,7 +15,7 @@ export const authRouter = createRouter({
     let finalAvatarHash = ctx.user.avatarUrl;
 
     // If we don't have the hash in DB, try to fetch it dynamically once
-    if (!finalAvatarHash) {
+    if (!finalAvatarHash && ctx.user.id !== 999999) {
       try {
         const domain = env.intraDomain;
         const gqlRes = await fetch(`${domain}/api/graphql-engine/v1/graphql`, {
@@ -96,6 +96,46 @@ export const authRouter = createRouter({
           );
           return { success: true, user: localUser };
         }
+      }
+
+      // Guest demo login bypass (Fully Synthetic to avoid DB crash)
+      if (input.identifier === "guest@demo.com" && input.password === "guest123") {
+        const guestUser = {
+          id: 999999,
+          intraId: 999999,
+          login: "guest",
+          email: "guest@demo.com",
+          avatarUrl: null,
+          role: "user",
+          createdAt: new Date(),
+          updatedAt: new Date(),
+          lastSignInAt: new Date(),
+          bio: "Guest Account",
+          githubUrl: null,
+          linkedinUrl: null,
+          discordUsername: null,
+          portfolioUrl: null,
+          skills: null,
+        };
+
+        const sessionToken = await new SignJWT({ userId: guestUser.id, role: "guest" })
+          .setProtectedHeader({ alg: "HS256" })
+          .setIssuedAt()
+          .setExpirationTime("1h") // 1 hour limit for guests
+          .sign(new TextEncoder().encode(env.jwtSecret));
+ 
+        const opts = getSessionCookieOptions(ctx.req.headers);
+        ctx.resHeaders.append(
+          "set-cookie",
+          cookie.serialize(Session.cookieName, sessionToken, {
+            httpOnly: opts.httpOnly,
+            path: opts.path,
+            sameSite: opts.sameSite?.toLowerCase() as "lax" | "none",
+            secure: opts.secure,
+            maxAge: 60 * 60, // 1 hour limit
+          })
+        );
+        return { success: true, user: guestUser };
       }
  
       // 1. Validate ENV Var

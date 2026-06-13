@@ -103,7 +103,7 @@ export default function Login() {
                 />
               </div>
 
-              <div className="pt-2">
+              <div className="pt-2 space-y-3">
                 <Button
                   type="submit"
                   className="w-full h-11 rounded-xl bg-primary hover:bg-primary/90 text-primary-foreground shadow-lg transition-all font-medium text-base"
@@ -117,6 +117,25 @@ export default function Login() {
                   ) : (
                     "Sign In"
                   )}
+                </Button>
+                
+                <div className="relative">
+                  <div className="absolute inset-0 flex items-center">
+                    <span className="w-full border-t border-foreground/10" />
+                  </div>
+                  <div className="relative flex justify-center text-xs uppercase">
+                    <span className="bg-transparent px-2 text-muted-foreground">Or</span>
+                  </div>
+                </div>
+
+                <Button
+                  type="button"
+                  variant="outline"
+                  onClick={() => loginMutation.mutate({ identifier: "guest@demo.com", password: "guest123" })}
+                  className="w-full h-11 rounded-xl bg-white/5 border-white/10 hover:bg-white/10 text-foreground shadow-sm transition-all font-medium text-base"
+                  disabled={loginMutation.isPending}
+                >
+                  Explore Demo
                 </Button>
               </div>
             </form>
