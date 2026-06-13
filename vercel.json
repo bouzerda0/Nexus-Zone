@@ -1,13 +1,15 @@
 {
   "outputDirectory": "dist/public",
   "functions": {
-    "api/index.ts": {
+    "api/[...route].ts": {
       "includeFiles": "db/**,server/**,contracts/**",
       "maxDuration": 10
     }
   },
   "rewrites": [
-    { "source": "/api/(.*)", "destination": "/api" },
-    { "source": "/(.*)", "destination": "/index.html" }
+    {
+      "source": "/(.*)",
+      "destination": "/index.html"
+    }
   ]
 }
