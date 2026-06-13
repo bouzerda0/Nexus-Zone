@@ -25,6 +25,7 @@ app.use("/api/*", cors({
 }));
 
 app.use(bodyLimit({ maxSize: 50 * 1024 * 1024 }));
+app.get("/api/hello", (c) => c.json({ hello: "world", ts: Date.now() }));
 app.use("/api/trpc/*", async (c) => {
   return fetchRequestHandler({
     endpoint: "/api/trpc",
