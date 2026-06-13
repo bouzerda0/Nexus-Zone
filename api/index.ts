@@ -1,12 +1,13 @@
+import { Hono } from "hono";
 import { handle } from "hono/vercel";
-import app from "../server/boot.js";
+
+const app = new Hono();
+app.get("/api/hello", (c) => c.json({ hello: "isolated-world", ts: Date.now() }));
+app.all("/api/*", (c) => c.json({ error: "Not Found", note: "isolated test" }, 404));
 
 // Force Vercel to use Node.js runtime
 export const config = {
   runtime: 'nodejs',
-  // Increase memory/time if needed (Hobby plan max: 1024MB, 10s)
-  maxDuration: 10,
 };
 
-// Single catch-all handler — ALL /api/* traffic routes here via vercel.json rewrites
 export default handle(app);
