@@ -17,10 +17,9 @@ app.use("*", secureHeaders());
 // 2. Apply strict CORS policies to prevent unauthorized cross-origin requests
 app.use("/api/*", cors({
   origin: (origin) => {
-    // In production, ensure FRONTEND_URL is set strictly
-    const allowedOrigin = process.env.FRONTEND_URL || "http://localhost:5173";
-    if (!origin || origin.startsWith(allowedOrigin)) return origin;
-    return allowedOrigin;
+    // Allow the exact requesting origin (works for any Vercel URL and localhost).
+    // If no origin is provided (same-origin request), we can return an empty string.
+    return origin ?? "";
   },
   credentials: true,
   allowMethods: ['POST', 'GET', 'OPTIONS'],
