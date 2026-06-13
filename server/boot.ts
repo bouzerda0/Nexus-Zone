@@ -7,7 +7,6 @@ import { fetchRequestHandler } from "@trpc/server/adapters/fetch";
 import { appRouter } from "./router.js";
 import { createContext } from "./context.js";
 import { env } from "./lib/env.js";
-
 const app = new Hono<{ Bindings: HttpBindings }>();
 
 // ─── Security Enhancements ─────────────────────────────────────────
