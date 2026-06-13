@@ -51,7 +51,11 @@ export async function createContext(
         } else if (payload.userId) {
           try {
             const db = getDb();
-            const [user] = await db.select().from(users).where(eq(users.id, Number(payload.userId)));
+            const dbQueryPromise = db.select().from(users).where(eq(users.id, Number(payload.userId)));
+            const timeoutPromise = new Promise<never>((_, reject) =>
+              setTimeout(() => reject(new Error("Database connection timeout")), 2000)
+            );
+            const [user] = await Promise.race([dbQueryPromise, timeoutPromise]);
             if (user) {
               ctx.user = user;
             }
