@@ -18,6 +18,7 @@ import {
   Loader2,
 } from "lucide-react";
 import { format } from "date-fns";
+import { EmptyState } from "@/components/EmptyState";
 
 export default function SpiritArena() {
 
@@ -28,9 +29,10 @@ export default function SpiritArena() {
   const [showTeamSelectMatch, setShowTeamSelectMatch] = useState<any | null>(null);
  
    const utils = trpc.useUtils();
-   const { data: prayerTimes, isLoading: prayerLoading } = trpc.spirit.prayerTimes.useQuery();
-   const { data: todayMatch, isLoading: matchLoading } = trpc.spirit.matchToday.useQuery();
-   const { data: upcomingMatches } = trpc.spirit.matchUpcoming.useQuery();
+   const isDemo = localStorage.getItem("is_demo_mode") === "true";
+   const { data: prayerTimes, isLoading: prayerLoading } = trpc.spirit.prayerTimes.useQuery(undefined, { enabled: !isDemo });
+   const { data: todayMatch, isLoading: matchLoading } = trpc.spirit.matchToday.useQuery(undefined, { enabled: !isDemo });
+   const { data: upcomingMatches } = trpc.spirit.matchUpcoming.useQuery(undefined, { enabled: !isDemo });
  
    const joinMutation = trpc.spirit.joinMatch.useMutation({
      onSuccess: (data) => {
@@ -186,7 +188,9 @@ export default function SpiritArena() {
             </button>
           </div>
 
-          {matchLoading ? (
+          {isDemo ? (
+            <EmptyState title="Demo Mode" description="Real data is not loaded in this dimension." icon={Trophy} className="mt-8" />
+          ) : matchLoading ? (
             <div className="h-32 rounded-lg animate-pulse" style={{ background: "hsl(var(--foreground) / 0.03)" }} />
           ) : matches.length > 0 ? (
             <div className="flex flex-col gap-6">

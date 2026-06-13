@@ -28,7 +28,8 @@ function TalentsPage() {
   const [search, setSearch] = useState("");
   const [selectedCohort, setSelectedCohort] = useState("All");
 
-  const { data: allProfiles, isLoading } = trpc.Talents.getAllPublicProfiles.useQuery();
+  const isDemo = localStorage.getItem("is_demo_mode") === "true";
+  const { data: allProfiles, isLoading } = trpc.Talents.getAllPublicProfiles.useQuery(undefined, { enabled: !isDemo });
 
   console.log("Fetched users:", allProfiles);
 
@@ -120,7 +121,9 @@ function TalentsPage() {
       </div>
 
       {/* Grid */}
-      {isLoading ? (
+      {isDemo ? (
+        <EmptyState title="Demo Mode" description="Real data is not loaded in this dimension." icon={Users} />
+      ) : isLoading ? (
         <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4 gap-4">
           {[1, 2, 3, 4, 5, 6, 7, 8].map((i) => (
             <Skeleton key={i} className="h-[220px]" />

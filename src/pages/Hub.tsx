@@ -5,6 +5,7 @@ import { useNavigate, Link } from "react-router";
 import { useAuth } from "@/hooks/useAuth";
 import { motion } from "framer-motion";
 import { Car, Home, Utensils, MessageSquare, Activity, GraduationCap, Loader2, CalendarDays, ChevronRight } from "lucide-react";
+import { EmptyState } from "@/components/EmptyState";
 
 
 
@@ -63,7 +64,8 @@ export default function Hub() {
   const { user } = useAuth();
   const navigate = useNavigate();
 
-  const { data: activityFeed, isLoading: feedLoading } = trpc.hub.activityFeed.useQuery();
+  const isDemo = localStorage.getItem("is_demo_mode") === "true";
+  const { data: activityFeed, isLoading: feedLoading } = trpc.hub.activityFeed.useQuery(undefined, { enabled: !isDemo });
   const combinedFeed = activityFeed || [];
 
   return (
@@ -135,7 +137,9 @@ export default function Hub() {
         })}
       </div>
 
-      {/* Unified Activity Feed Section */}
+      {isDemo ? (
+        <EmptyState title="Demo Mode" description="Real data is not loaded in this dimension." icon={Activity} className="mt-12 max-w-[800px] w-full" />
+      ) : (
       <div className="w-full max-w-[800px] mt-12">
         <motion.div
           initial={{ opacity: 0, y: 20 }}
@@ -200,6 +204,7 @@ export default function Hub() {
           </div>
         </motion.div>
       </div>
+      )}
     </div>
   );
 }

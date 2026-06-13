@@ -33,7 +33,8 @@ function TransitComponent() {
   const queryInput =
     filter === "mine" ? { mine: true } : filter !== "all" ? { direction: filter as "aller" | "retour" } : {};
 
-  const { data: posts, isLoading } = trpc.transit.list.useQuery(queryInput);
+  const isDemo = localStorage.getItem("is_demo_mode") === "true";
+  const { data: posts, isLoading } = trpc.transit.list.useQuery(queryInput, { enabled: !isDemo });
   const bookMutation = trpc.transit.book.useMutation({
     onSuccess: (data) => {
       setToast({ message: data.message, type: "success" });
@@ -150,7 +151,9 @@ function TransitComponent() {
       </div>
 
       {/* Ride Cards Grid */}
-      {isLoading ? (
+      {isDemo ? (
+        <BaseEmptyState title="Demo Mode" description="Real data is not loaded in this dimension." icon={Car} className="my-12" />
+      ) : isLoading ? (
         <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-6">
           {[1, 2, 3].map((i) => (
             <Skeleton key={i} className="h-[280px]" />

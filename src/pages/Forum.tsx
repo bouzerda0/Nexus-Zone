@@ -16,6 +16,7 @@ import {
 } from "lucide-react";
 import { PostCard } from "@/components/Forum/PostCard";
 import { EventCard } from "@/components/Forum/EventCard";
+import { EmptyState } from "@/components/EmptyState";
 
 type FilterType = "all" | "Post" | "poll" | "discussion" | "EVENT";
 type CreateType = "Post" | "poll" | "discussion" | "EVENT";
@@ -31,7 +32,8 @@ export default function Forum() {
       : { type: filter as "Post" | "poll" | "discussion", postType: "DEFAULT" as const })
     : undefined;
 
-  const { data: posts, isLoading } = trpc.forum.list.useQuery(queryInput);
+  const isDemo = localStorage.getItem("is_demo_mode") === "true";
+  const { data: posts, isLoading } = trpc.forum.list.useQuery(queryInput, { enabled: !isDemo });
 
   return (
     <div className="min-h-screen px-6 py-8" style={{ maxWidth: 800, margin: "0 auto" }}>
@@ -73,7 +75,9 @@ export default function Forum() {
         ))}
       </div>
 
-      {isLoading ? (
+      {isDemo ? (
+        <EmptyState title="Demo Mode" description="Real data is not loaded in this dimension." icon={MessageSquare} className="mt-8" />
+      ) : isLoading ? (
         <div className="flex flex-col gap-4">
           {[1, 2, 3].map((i) => <SkeletonPost key={i} />)}
         </div>

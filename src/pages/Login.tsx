@@ -131,9 +131,12 @@ export default function Login() {
                 <Button
                   type="button"
                   variant="outline"
-                  onClick={() => loginMutation.mutate({ identifier: "guest@demo.com", password: "guest123" })}
+                  onClick={() => {
+                    localStorage.setItem("is_demo_mode", "true");
+                    localStorage.setItem("auth_token", "demo-fake-token");
+                    window.location.href = "/";
+                  }}
                   className="w-full h-11 rounded-xl bg-white/5 border-white/10 hover:bg-white/10 text-foreground shadow-sm transition-all font-medium text-base"
-                  disabled={loginMutation.isPending}
                 >
                   Explore Demo
                 </Button>

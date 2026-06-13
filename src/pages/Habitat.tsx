@@ -38,8 +38,9 @@ export default function Habitat() {
   const utils = trpc.useUtils();
 
   // Queries
-  const { data: listings, isLoading: isLoadingListings } = trpc.habitat.getListings.useQuery({});
-  const { data: profiles, isLoading: isLoadingProfiles } = trpc.habitat.getProfiles.useQuery({});
+  const isDemo = localStorage.getItem("is_demo_mode") === "true";
+  const { data: listings, isLoading: isLoadingListings } = trpc.habitat.getListings.useQuery({}, { enabled: !isDemo });
+  const { data: profiles, isLoading: isLoadingProfiles } = trpc.habitat.getProfiles.useQuery({}, { enabled: !isDemo });
 
   // Mutations
   const createListingMutation = trpc.habitat.createListing.useMutation({
@@ -194,7 +195,11 @@ export default function Habitat() {
             exit={{ opacity: 0, y: -10 }}
             className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-6"
           >
-            {isLoadingListings ? (
+            {isDemo ? (
+              <div className="col-span-full">
+                <EmptyState title="Demo Mode" description="Real data is not loaded in this dimension." icon={Home} />
+              </div>
+            ) : isLoadingListings ? (
               // Loading skeletons
               [1, 2, 3].map((i) => (
                 <Skeleton key={i} className="h-[300px]" />
@@ -340,7 +345,11 @@ export default function Habitat() {
             exit={{ opacity: 0, y: -10 }}
             className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4 gap-4"
           >
-            {isLoadingProfiles ? (
+            {isDemo ? (
+              <div className="col-span-full">
+                <EmptyState title="Demo Mode" description="Real data is not loaded in this dimension." icon={Users} />
+              </div>
+            ) : isLoadingProfiles ? (
               [1, 2, 3, 4].map((i) => (
                 <Skeleton key={i} className="min-h-[250px]" />
               ))

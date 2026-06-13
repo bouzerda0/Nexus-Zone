@@ -6,6 +6,7 @@ import { motion, AnimatePresence } from "framer-motion";
 import { UtensilsCrossed, Plus, X, Pencil, Clock, Users, ChevronRight, CircleCheck as CheckCircle2, CircleAlert as AlertCircle, Receipt, ExternalLink, Utensils, Link2, DollarSign } from "lucide-react";
 import { format } from "date-fns";
 import { ErrorBoundary } from "@/components/ErrorBoundary";
+import { EmptyState as BaseEmptyState } from "@/components/EmptyState";
 
 const ACCENT = "#F97316";
 const ACCENT_BG = "rgba(249,115,22,0.15)";
@@ -37,7 +38,8 @@ function EatsComponent() {
   };
 
   const utils = trpc.useUtils();
-  const { data: sessions, isLoading } = trpc.eats.getActiveSessions.useQuery();
+  const isDemo = localStorage.getItem("is_demo_mode") === "true";
+  const { data: sessions, isLoading } = trpc.eats.getActiveSessions.useQuery(undefined, { enabled: !isDemo });
 
   const updateSessionMutation = trpc.eats.updateSession.useMutation({
     onSuccess: () => {
@@ -109,7 +111,9 @@ function EatsComponent() {
               <h2 className="text-lg font-semibold" style={{ color: "hsl(var(--foreground))" }}>
                 Active Group Orders
               </h2>
-              {isLoading ? (
+              {isDemo ? (
+                <BaseEmptyState title="Demo Mode" description="Real data is not loaded in this dimension." icon={Utensils} className="mt-8" />
+              ) : isLoading ? (
                 <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
                   {[1, 2, 3].map((i) => (
                     <div key={i} className="glass-card p-6 animate-pulse">

@@ -921,9 +921,18 @@ function EatsTab() {
 
 // ─── Main Admin Page ──────────────────────────────────────────────
 export default function Admin() {
+  const isDemo = localStorage.getItem("is_demo_mode") === "true";
   const { isAdmin, login, logout } = useAdminAuth();
   const [activeTab, setActiveTab] = useState("dashboard");
   const [sidebarCollapsed, setSidebarCollapsed] = useState(false);
+
+  if (isDemo) {
+    return (
+      <div className="min-h-screen flex items-center justify-center p-6">
+        <EmptyState icon={ShieldAlert} message="Admin panel is not available in Demo Mode. Please log in with a real account to access admin features." />
+      </div>
+    );
+  }
 
   if (!isAdmin) return <AdminLogin onLogin={login} />;
 
