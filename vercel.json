@@ -1,7 +1,7 @@
 {
   "outputDirectory": "dist/public",
   "functions": {
-    "api/[...route].ts": {
+    "api/**/*": {
       "includeFiles": "db/**,server/**,contracts/**",
       "maxDuration": 10
     }
@@ -9,7 +9,7 @@
   "rewrites": [
     {
       "source": "/api/(.*)",
-      "destination": "/api/[...route]"
+      "destination": "/api"
     },
     {
       "source": "/(.*)",
