@@ -2,6 +2,7 @@ import { trpc } from "@/providers/trpc";
 import { useCallback, useEffect, useMemo } from "react";
 import { useNavigate } from "react-router";
 import { LOGIN_PATH } from "@/const";
+import { useQueryClient } from "@tanstack/react-query";
 
 type UseAuthOptions = {
   redirectOnUnauthenticated?: boolean;
@@ -13,6 +14,7 @@ export function useAuth(options?: UseAuthOptions) {
     options ?? {};
 
   const navigate = useNavigate();
+  const queryClient = useQueryClient();
 
   const utils = trpc.useUtils();
 
@@ -35,9 +37,15 @@ export function useAuth(options?: UseAuthOptions) {
   const logoutMutation = trpc.auth.logout.useMutation();
 
   const logout = useCallback(async () => {
+    // 1. Check demo mode before clearing
     const isDemo = localStorage.getItem("is_demo_mode") === "true";
     
+    // 2. Clear Demo State and all frontend storage immediately
+    localStorage.clear();
+    sessionStorage.clear();
+    
     if (!isDemo) {
+      // 3. Execute Logout on backend
       try {
         await logoutMutation.mutateAsync();
       } catch (error) {
@@ -45,14 +53,12 @@ export function useAuth(options?: UseAuthOptions) {
       }
     }
 
-    // 1. Clear storage and invalidate queries
-    localStorage.clear();
-    sessionStorage.clear();
-    await utils.invalidate();
-    
-    // 2. Redirect and prevent returning via the back button
-    navigate(redirectPath, { replace: true });
-  }, [logoutMutation, navigate, redirectPath, utils]);
+    // 4. Clear React Query Cache explicitly
+    queryClient.clear();
+
+    // 5. Hard Redirect (wipes memory cache implicitly)
+    window.location.replace(redirectPath);
+  }, [logoutMutation, redirectPath, queryClient]);
 
   useEffect(() => {
     if (redirectOnUnauthenticated && !isLoading && !user) {
