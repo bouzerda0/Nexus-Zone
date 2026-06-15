@@ -27,16 +27,15 @@ export const eatsRouter = createRouter({
           });
         }
 
-        const result = await db.insert(eatsOrderSessions).values({
+        const [inserted] = await db.insert(eatsOrderSessions).values({
           hostId: ctx.user.id,
           restaurantName: input.restaurantName,
           menuUrl: input.menuUrl || null,
           deliveryFee: input.deliveryFee,
           closesAt: closesAtDate,
-        });
+        }).returning({ id: eatsOrderSessions.id });
 
-        const insertedId = Number((result[0] as { insertId: number })?.insertId ?? 0);
-        return { id: insertedId };
+        return { id: inserted.id };
       } catch (error) {
         if (error instanceof TRPCError) throw error;
         console.error("Error in eats.createSession:", error);
@@ -144,16 +143,15 @@ export const eatsRouter = createRouter({
           });
         }
 
-        const result = await db.insert(eatsOrderItems).values({
+        const [inserted] = await db.insert(eatsOrderItems).values({
           sessionId: input.sessionId,
           userId: ctx.user.id,
           itemName: input.itemName,
           price: input.price.toFixed(2),
           notes: input.notes ?? null,
-        });
+        }).returning({ id: eatsOrderItems.id });
 
-        const insertedId = Number((result[0] as { insertId: number })?.insertId ?? 0);
-        return { id: insertedId, message: "Item added to the order!" };
+        return { id: inserted.id, message: "Item added to the order!" };
       } catch (error) {
         if (error instanceof TRPCError) throw error;
         console.error("Error in eats.joinOrder:", error);

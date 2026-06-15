@@ -277,9 +277,8 @@ export const authRouter = createRouter({
           login: intraUser.login,
           email: intraUser.email || "no-email@local",
           avatarUrl: avatarUrl,
-        });
-        const [newUser] = await db.select().from(users).where(eq(users.id, insertResult.insertId));
-        localUser = newUser;
+        }).returning();
+        localUser = insertResult;
       }
 
       if (!localUser) {

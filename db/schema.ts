@@ -1,27 +1,45 @@
 import {
-  mysqlTable,
-  mysqlEnum,
-
+  pgTable,
+  pgEnum,
   varchar,
   text,
-  longtext,
   timestamp,
-  bigint,
-  int,
+  serial,
+  integer,
   uniqueIndex,
   decimal,
   boolean,
-} from "drizzle-orm/mysql-core";
+} from "drizzle-orm/pg-core";
+
+// ─── Enums ───────────────────────────────────────────────────────────
+
+export const roleEnum = pgEnum("role", ["user", "admin"]);
+export const transitDirectionEnum = pgEnum("transit_direction", ["aller", "retour"]);
+export const vehicleTypeEnum = pgEnum("vehicle_type", ["car", "moto"]);
+export const transitStatusEnum = pgEnum("transit_status", ["open", "full", "completed", "cancelled"]);
+export const habitatPostStatusEnum = pgEnum("habitat_post_status", ["open", "filled", "closed"]);
+export const habitatRequestStatusEnum = pgEnum("habitat_request_status", ["pending", "accepted", "rejected"]);
+export const forumTypeEnum = pgEnum("forum_type", ["Post", "poll", "discussion"]);
+export const forumPostTypeEnum = pgEnum("forum_post_type", ["DEFAULT", "EVENT"]);
+export const matchTypeEnum = pgEnum("match_type", ["football", "basketball"]);
+export const matchDayEnum = pgEnum("match_day", ["FRIDAY", "SATURDAY"]);
+export const matchStatusEnum = pgEnum("match_status", ["scheduled", "cancelled"]);
+export const teamEnum = pgEnum("team", ["A", "B"]);
+export const eatsStatusEnum = pgEnum("eats_status", ["OPEN", "LOCKED", "ARRIVED", "COMPLETED"]);
+export const habitatListingStatusEnum = pgEnum("habitat_listing_status", ["AVAILABLE", "FILLED"]);
+export const sleepScheduleEnum = pgEnum("sleep_schedule", ["EARLY_BIRD", "NIGHT_OWL", "FLEXIBLE"]);
+export const noiseLevelEnum = pgEnum("noise_level", ["QUIET", "MODERATE", "LOUD"]);
+export const notificationTypeEnum = pgEnum("notification_type", ["POLL", "EVENT", "TRANSIT", "EAT", "MATCH"]);
 
 // ─── Users (Auth) ────────────────────────────────────────────────────
 
-export const users = mysqlTable("users", {
-  id: bigint("id", { mode: "number", unsigned: true }).autoincrement().primaryKey(),
-  intraId: int("intraId").notNull().unique(),
+export const users = pgTable("users", {
+  id: serial("id").primaryKey(),
+  intraId: integer("intraId").notNull().unique(),
   login: varchar("login", { length: 255 }).notNull().unique(),
   email: varchar("email", { length: 320 }),
   avatarUrl: text("avatarUrl"),
-  role: mysqlEnum("role", ["user", "admin"]).default("user").notNull(),
+  role: roleEnum("role").default("user").notNull(),
   createdAt: timestamp("createdAt").defaultNow().notNull(),
   updatedAt: timestamp("updatedAt").defaultNow().notNull().$onUpdate(() => new Date()),
   lastSignInAt: timestamp("lastSignInAt").defaultNow().notNull(),
@@ -38,9 +56,9 @@ export type InsertUser = typeof users.$inferInsert;
 
 // ─── Profiles ────────────────────────────────────────────────────────
 
-export const profiles = mysqlTable("profiles", {
-  id: bigint("id", { mode: "number", unsigned: true }).autoincrement().primaryKey(),
-  userId: bigint("userId", { mode: "number", unsigned: true }).notNull().unique(),
+export const profiles = pgTable("profiles", {
+  id: serial("id").primaryKey(),
+  userId: integer("userId").notNull().unique(),
   bio: text("bio"),
   phone: varchar("phone", { length: 20 }),
   location: varchar("location", { length: 255 }),
@@ -52,30 +70,30 @@ export type Profile = typeof profiles.$inferSelect;
 
 // ─── Module 1: Nexus Transit ────────────────────────────────────────
 
-export const transitPosts = mysqlTable("transit_posts", {
-  id: bigint("id", { mode: "number", unsigned: true }).autoincrement().primaryKey(),
-  userId: bigint("userId", { mode: "number", unsigned: true }).notNull(),
-  direction: mysqlEnum("direction", ["aller", "retour"]).notNull(),
+export const transitPosts = pgTable("transit_posts", {
+  id: serial("id").primaryKey(),
+  userId: integer("userId").notNull(),
+  direction: transitDirectionEnum("direction").notNull(),
   fromLocation: varchar("fromLocation", { length: 255 }).notNull(),
   toLocation: varchar("toLocation", { length: 255 }).notNull(),
   departureTime: timestamp("departureTime").notNull(),
   meetingPoint: varchar("meetingPoint", { length: 255 }).notNull(),
   notes: text("notes"),
-  vehicleType: mysqlEnum("vehicleType", ["car", "moto"]).default("car").notNull(),
-  seats: int("seats").notNull().default(4),
-  status: mysqlEnum("status", ["open", "full", "completed", "cancelled"]).default("open").notNull(),
+  vehicleType: vehicleTypeEnum("vehicleType").default("car").notNull(),
+  seats: integer("seats").notNull().default(4),
+  status: transitStatusEnum("status").default("open").notNull(),
   createdAt: timestamp("createdAt").defaultNow().notNull(),
   updatedAt: timestamp("updatedAt").defaultNow().notNull(),
 });
 
 export type TransitPost = typeof transitPosts.$inferSelect;
 
-export const transitBookings = mysqlTable(
+export const transitBookings = pgTable(
   "transit_bookings",
   {
-    id: bigint("id", { mode: "number", unsigned: true }).autoincrement().primaryKey(),
-    postId: bigint("postId", { mode: "number", unsigned: true }).notNull(),
-    userId: bigint("userId", { mode: "number", unsigned: true }).notNull(),
+    id: serial("id").primaryKey(),
+    postId: integer("postId").notNull(),
+    userId: integer("userId").notNull(),
     createdAt: timestamp("createdAt").defaultNow().notNull(),
   },
   (table) => [
@@ -87,31 +105,31 @@ export type TransitBooking = typeof transitBookings.$inferSelect;
 
 // ─── Module 2: Nexus Habitat ────────────────────────────────────────
 
-export const habitatPosts = mysqlTable("habitat_posts", {
-  id: bigint("id", { mode: "number", unsigned: true }).autoincrement().primaryKey(),
-  userId: bigint("userId", { mode: "number", unsigned: true }).notNull(),
+export const habitatPosts = pgTable("habitat_posts", {
+  id: serial("id").primaryKey(),
+  userId: integer("userId").notNull(),
   title: varchar("title", { length: 255 }).notNull(),
   description: text("description").notNull(),
   address: varchar("address", { length: 500 }).notNull(),
-  rentPerPerson: int("rentPerPerson").notNull(),
-  spotsAvailable: int("spotsAvailable").notNull(),
+  rentPerPerson: integer("rentPerPerson").notNull(),
+  spotsAvailable: integer("spotsAvailable").notNull(),
   tags: text("tags").notNull(), // JSON stringified array
   rules: text("rules").notNull(),
-  status: mysqlEnum("status", ["open", "filled", "closed"]).default("open").notNull(),
+  status: habitatPostStatusEnum("status").default("open").notNull(),
   createdAt: timestamp("createdAt").defaultNow().notNull(),
   updatedAt: timestamp("updatedAt").defaultNow().notNull(),
 });
 
 export type HabitatPost = typeof habitatPosts.$inferSelect;
 
-export const habitatRequests = mysqlTable(
+export const habitatRequests = pgTable(
   "habitat_requests",
   {
-    id: bigint("id", { mode: "number", unsigned: true }).autoincrement().primaryKey(),
-    postId: bigint("postId", { mode: "number", unsigned: true }).notNull(),
-    userId: bigint("userId", { mode: "number", unsigned: true }).notNull(),
+    id: serial("id").primaryKey(),
+    postId: integer("postId").notNull(),
+    userId: integer("userId").notNull(),
     message: text("message"),
-    status: mysqlEnum("status", ["pending", "accepted", "rejected"]).default("pending").notNull(),
+    status: habitatRequestStatusEnum("status").default("pending").notNull(),
     createdAt: timestamp("createdAt").defaultNow().notNull(),
   },
   (table) => [
@@ -123,14 +141,14 @@ export type HabitatRequest = typeof habitatRequests.$inferSelect;
 
 // ─── Module 4: Nexus Forum ──────────────────────────────────────────
 
-export const forumPosts = mysqlTable("forum_posts", {
-  id: bigint("id", { mode: "number", unsigned: true }).autoincrement().primaryKey(),
-  userId: bigint("userId", { mode: "number", unsigned: true }).notNull(),
+export const forumPosts = pgTable("forum_posts", {
+  id: serial("id").primaryKey(),
+  userId: integer("userId").notNull(),
   title: varchar("title", { length: 255 }).notNull(),
   content: text("content").notNull(),
-  type: mysqlEnum("type", ["Post", "poll", "discussion"]).notNull(),
-  imageUrl: longtext("imageUrl"),
-  postType: mysqlEnum("postType", ["DEFAULT", "EVENT"]).default("DEFAULT").notNull(),
+  type: forumTypeEnum("type").notNull(),
+  imageUrl: text("imageUrl"),
+  postType: forumPostTypeEnum("postType").default("DEFAULT").notNull(),
   eventDate: timestamp("eventDate"),
   eventLocation: varchar("eventLocation", { length: 255 }),
   originalLink: varchar("originalLink", { length: 512 }),
@@ -140,41 +158,41 @@ export const forumPosts = mysqlTable("forum_posts", {
 
 export type ForumPost = typeof forumPosts.$inferSelect;
 
-export const forumComments = mysqlTable("forum_comments", {
-  id: bigint("id", { mode: "number", unsigned: true }).autoincrement().primaryKey(),
-  postId: bigint("postId", { mode: "number", unsigned: true }).notNull(),
-  userId: bigint("userId", { mode: "number", unsigned: true }).notNull(),
+export const forumComments = pgTable("forum_comments", {
+  id: serial("id").primaryKey(),
+  postId: integer("postId").notNull(),
+  userId: integer("userId").notNull(),
   content: text("content").notNull(),
   createdAt: timestamp("createdAt").defaultNow().notNull(),
 });
 
 export type ForumComment = typeof forumComments.$inferSelect;
 
-export const forumPolls = mysqlTable("forum_polls", {
-  id: bigint("id", { mode: "number", unsigned: true }).autoincrement().primaryKey(),
-  postId: bigint("postId", { mode: "number", unsigned: true }).notNull().unique(),
+export const forumPolls = pgTable("forum_polls", {
+  id: serial("id").primaryKey(),
+  postId: integer("postId").notNull().unique(),
   question: varchar("question", { length: 500 }).notNull(),
   createdAt: timestamp("createdAt").defaultNow().notNull(),
 });
 
 export type ForumPoll = typeof forumPolls.$inferSelect;
 
-export const forumPollOptions = mysqlTable("forum_poll_options", {
-  id: bigint("id", { mode: "number", unsigned: true }).autoincrement().primaryKey(),
-  pollId: bigint("pollId", { mode: "number", unsigned: true }).notNull(),
+export const forumPollOptions = pgTable("forum_poll_options", {
+  id: serial("id").primaryKey(),
+  pollId: integer("pollId").notNull(),
   optionText: varchar("optionText", { length: 255 }).notNull(),
   createdAt: timestamp("createdAt").defaultNow().notNull(),
 });
 
 export type ForumPollOption = typeof forumPollOptions.$inferSelect;
 
-export const forumPollVotes = mysqlTable(
+export const forumPollVotes = pgTable(
   "forum_poll_votes",
   {
-    id: bigint("id", { mode: "number", unsigned: true }).autoincrement().primaryKey(),
-    pollId: bigint("pollId", { mode: "number", unsigned: true }).notNull(),
-    optionId: bigint("optionId", { mode: "number", unsigned: true }).notNull(),
-    userId: bigint("userId", { mode: "number", unsigned: true }).notNull(),
+    id: serial("id").primaryKey(),
+    pollId: integer("pollId").notNull(),
+    optionId: integer("optionId").notNull(),
+    userId: integer("userId").notNull(),
     createdAt: timestamp("createdAt").defaultNow().notNull(),
   },
   (table) => [
@@ -186,8 +204,8 @@ export type ForumPollVote = typeof forumPollVotes.$inferSelect;
 
 // ─── Module 5: Nexus Spirit & Arena ─────────────────────────────────
 
-export const prayerTimesCache = mysqlTable("prayer_times_cache", {
-  id: bigint("id", { mode: "number", unsigned: true }).autoincrement().primaryKey(),
+export const prayerTimesCache = pgTable("prayer_times_cache", {
+  id: serial("id").primaryKey(),
   date: varchar("date", { length: 10 }).notNull().unique(),
   fajr: varchar("fajr", { length: 10 }).notNull(),
   dhuhr: varchar("dhuhr", { length: 10 }).notNull(),
@@ -199,30 +217,30 @@ export const prayerTimesCache = mysqlTable("prayer_times_cache", {
 
 export type PrayerTimesCache = typeof prayerTimesCache.$inferSelect;
 
-export const arenaMatches = mysqlTable('arena_matches', {
-  id: bigint("id", { mode: "number", unsigned: true }).autoincrement().primaryKey(),
-  userId: bigint("userId", { mode: "number", unsigned: true }).notNull(),
-  matchType: mysqlEnum("matchType", ["football", "basketball"]).notNull(),
+export const arenaMatches = pgTable('arena_matches', {
+  id: serial("id").primaryKey(),
+  userId: integer("userId").notNull(),
+  matchType: matchTypeEnum("matchType").notNull(),
   teamA: varchar("teamA", { length: 255 }),
   teamB: varchar("teamB", { length: 255 }),
   location: varchar("location", { length: 255 }).notNull(),
-  matchDay: mysqlEnum("matchDay", ["FRIDAY", "SATURDAY"]).notNull(),
-  maxPlayers: int("maxPlayers").notNull().default(10),
+  matchDay: matchDayEnum("matchDay").notNull(),
+  maxPlayers: integer("maxPlayers").notNull().default(10),
   notes: text("notes"),
-  status: mysqlEnum("status", ["scheduled", "cancelled"]).default("scheduled").notNull(),
+  status: matchStatusEnum("status").default("scheduled").notNull(),
   createdAt: timestamp("createdAt").defaultNow().notNull(),
   updatedAt: timestamp("updatedAt").defaultNow().notNull(),
 });
 
 export type ArenaMatch = typeof arenaMatches.$inferSelect;
 
-export const arenaMatchPlayers = mysqlTable(
+export const arenaMatchPlayers = pgTable(
   "arena_match_players",
   {
-    id: bigint("id", { mode: "number", unsigned: true }).autoincrement().primaryKey(),
-    matchId: bigint("matchId", { mode: "number", unsigned: true }).notNull(),
-    userId: bigint("userId", { mode: "number", unsigned: true }).notNull(),
-    team: mysqlEnum("team", ["A", "B"]).default("A").notNull(),
+    id: serial("id").primaryKey(),
+    matchId: integer("matchId").notNull(),
+    userId: integer("userId").notNull(),
+    team: teamEnum("team").default("A").notNull(),
     createdAt: timestamp("createdAt").defaultNow().notNull(),
   },
   (table) => [
@@ -234,13 +252,13 @@ export type ArenaMatchPlayer = typeof arenaMatchPlayers.$inferSelect;
 
 // ─── Module 6: Nexus Eats ───────────────────────────────────────────
 
-export const eatsOrderSessions = mysqlTable("eats_order_sessions", {
-  id: bigint("id", { mode: "number", unsigned: true }).autoincrement().primaryKey(),
-  hostId: bigint("hostId", { mode: "number", unsigned: true }).notNull(),
+export const eatsOrderSessions = pgTable("eats_order_sessions", {
+  id: serial("id").primaryKey(),
+  hostId: integer("hostId").notNull(),
   restaurantName: varchar("restaurantName", { length: 255 }).notNull(),
   menuUrl: text("menuUrl"),
-  deliveryFee: int("deliveryFee").notNull().default(0),
-  status: mysqlEnum("status", ["OPEN", "LOCKED", "ARRIVED", "COMPLETED"]).default("OPEN").notNull(),
+  deliveryFee: integer("deliveryFee").notNull().default(0),
+  status: eatsStatusEnum("status").default("OPEN").notNull(),
   closesAt: timestamp("closesAt").notNull(),
   createdAt: timestamp("createdAt").defaultNow().notNull(),
 });
@@ -248,10 +266,10 @@ export const eatsOrderSessions = mysqlTable("eats_order_sessions", {
 export type EatsOrderSession = typeof eatsOrderSessions.$inferSelect;
 export type InsertEatsOrderSession = typeof eatsOrderSessions.$inferInsert;
 
-export const eatsOrderItems = mysqlTable("eats_order_items", {
-  id: bigint("id", { mode: "number", unsigned: true }).autoincrement().primaryKey(),
-  sessionId: bigint("sessionId", { mode: "number", unsigned: true }).notNull(),
-  userId: bigint("userId", { mode: "number", unsigned: true }).notNull(),
+export const eatsOrderItems = pgTable("eats_order_items", {
+  id: serial("id").primaryKey(),
+  sessionId: integer("sessionId").notNull(),
+  userId: integer("userId").notNull(),
   itemName: varchar("itemName", { length: 255 }).notNull(),
   price: decimal("price", { precision: 10, scale: 2 }).notNull(),
   notes: text("notes"),
@@ -263,30 +281,30 @@ export type InsertEatsOrderItem = typeof eatsOrderItems.$inferInsert;
 
 // ─── Module 2b: Nexus Habitat (Listings, Bookings & Profiles) ──────
 
-export const habitatListings = mysqlTable("habitat_listings", {
-  id: bigint("id", { mode: "number", unsigned: true }).autoincrement().primaryKey(),
-  hostId: bigint("hostId", { mode: "number", unsigned: true }).notNull(),
+export const habitatListings = pgTable("habitat_listings", {
+  id: serial("id").primaryKey(),
+  hostId: integer("hostId").notNull(),
   title: varchar("title", { length: 255 }).notNull(),
   description: text("description").notNull(),
   price: decimal("price", { precision: 10, scale: 2 }).notNull(),
   location: varchar("location", { length: 255 }).notNull(),
   amenities: text("amenities"),
   rules: text("rules"),
-  totalSpots: int("totalSpots").notNull().default(1),
-  availableSpots: int("availableSpots").notNull().default(1),
+  totalSpots: integer("totalSpots").notNull().default(1),
+  availableSpots: integer("availableSpots").notNull().default(1),
   filledAt: timestamp("filledAt"),
-  status: mysqlEnum("status", ["AVAILABLE", "FILLED"]).default("AVAILABLE").notNull(),
+  status: habitatListingStatusEnum("status").default("AVAILABLE").notNull(),
   createdAt: timestamp("createdAt").defaultNow().notNull(),
 });
 
 export type HabitatListing = typeof habitatListings.$inferSelect;
 
-export const habitatBookings = mysqlTable(
+export const habitatBookings = pgTable(
   "habitat_bookings",
   {
-    id: bigint("id", { mode: "number", unsigned: true }).autoincrement().primaryKey(),
-    listingId: bigint("listingId", { mode: "number", unsigned: true }).notNull(),
-    userId: bigint("userId", { mode: "number", unsigned: true }).notNull(),
+    id: serial("id").primaryKey(),
+    listingId: integer("listingId").notNull(),
+    userId: integer("userId").notNull(),
     createdAt: timestamp("createdAt").defaultNow().notNull(),
   },
   (table) => [
@@ -296,14 +314,14 @@ export const habitatBookings = mysqlTable(
 
 export type HabitatBooking = typeof habitatBookings.$inferSelect;
 
-export const habitatProfiles = mysqlTable("habitat_profiles", {
-  id: bigint("id", { mode: "number", unsigned: true }).autoincrement().primaryKey(),
-  userId: bigint("userId", { mode: "number", unsigned: true }).notNull().unique(),
+export const habitatProfiles = pgTable("habitat_profiles", {
+  id: serial("id").primaryKey(),
+  userId: integer("userId").notNull().unique(),
   bio: text("bio"),
   maxBudget: decimal("maxBudget", { precision: 10, scale: 2 }).notNull(),
   isSmoker: boolean("isSmoker").default(false).notNull(),
-  sleepSchedule: mysqlEnum("sleepSchedule", ["EARLY_BIRD", "NIGHT_OWL", "FLEXIBLE"]).default("FLEXIBLE").notNull(),
-  noiseLevel: mysqlEnum("noiseLevel", ["QUIET", "MODERATE", "LOUD"]).default("MODERATE").notNull(),
+  sleepSchedule: sleepScheduleEnum("sleepSchedule").default("FLEXIBLE").notNull(),
+  noiseLevel: noiseLevelEnum("noiseLevel").default("MODERATE").notNull(),
   createdAt: timestamp("createdAt").defaultNow().notNull(),
 });
 
@@ -311,12 +329,12 @@ export type HabitatProfile = typeof habitatProfiles.$inferSelect;
 
 // ─── Notifications ───────────────────────────────────────────────────
 
-export const notifications = mysqlTable("notifications", {
-  id: bigint("id", { mode: "number", unsigned: true }).autoincrement().primaryKey(),
-  userId: bigint("userId", { mode: "number", unsigned: true }).notNull(),
+export const notifications = pgTable("notifications", {
+  id: serial("id").primaryKey(),
+  userId: integer("userId").notNull(),
   title: varchar("title", { length: 255 }).notNull(),
   message: text("message").notNull(),
-  type: mysqlEnum("type", ["POLL", "EVENT", "TRANSIT", "EAT", "MATCH"]).notNull(),
+  type: notificationTypeEnum("type").notNull(),
   read: boolean("read").default(false).notNull(),
   link: varchar("link", { length: 512 }),
   createdAt: timestamp("createdAt").defaultNow().notNull(),
@@ -325,9 +343,9 @@ export const notifications = mysqlTable("notifications", {
 export type Notification = typeof notifications.$inferSelect;
 export type InsertNotification = typeof notifications.$inferInsert;
 
-export const pushSubscriptions = mysqlTable("push_subscriptions", {
-  id: bigint("id", { mode: "number", unsigned: true }).autoincrement().primaryKey(),
-  userId: bigint("userId", { mode: "number", unsigned: true }).notNull(),
+export const pushSubscriptions = pgTable("push_subscriptions", {
+  id: serial("id").primaryKey(),
+  userId: integer("userId").notNull(),
   endpoint: varchar("endpoint", { length: 512 }).notNull().unique(),
   p256dh: varchar("p256dh", { length: 255 }).notNull(),
   auth: varchar("auth", { length: 255 }).notNull(),

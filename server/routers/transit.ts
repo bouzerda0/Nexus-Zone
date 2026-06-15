@@ -133,7 +133,7 @@ export const transitRouter = createRouter({
     )
     .mutation(async ({ ctx, input }) => {
       const db = getDb();
-      const result = await db.insert(transitPosts).values({
+      const [inserted] = await db.insert(transitPosts).values({
         userId: ctx.user.id,
         direction: input.direction,
         fromLocation: input.fromLocation,
@@ -143,9 +143,8 @@ export const transitRouter = createRouter({
         notes: input.notes || null,
         vehicleType: input.vehicleType,
         seats: input.seats,
-      });
-      const insertedId = Number(result[0]?.insertId ?? 0);
-      return { id: insertedId };
+      }).returning({ id: transitPosts.id });
+      return { id: inserted.id };
     }),
 
   book: rateLimitedAuthedMutation
