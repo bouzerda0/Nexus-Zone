@@ -71,7 +71,7 @@ export default function AuthLayout({
           </div>
           <Button
             onClick={() => {
-              window.location.href = LOGIN_PATH;
+              window.location.replace(LOGIN_PATH);
             }}
             size="lg"
             className="w-full shadow-lg hover:shadow-xl transition-all"

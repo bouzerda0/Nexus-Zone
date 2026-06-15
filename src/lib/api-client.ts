@@ -53,7 +53,7 @@ export async function authenticatedFetch(
     if (response.status === 401) {
       console.warn("[API CLIENT] 🛑 Unauthorized (401). Clearing session and redirecting...");
       clearAuthToken();
-      window.location.href = "/login";
+      window.location.replace("/login");
     }
 
     if (response.status === 403) {
