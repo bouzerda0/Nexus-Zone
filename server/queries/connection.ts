@@ -9,18 +9,46 @@ const fullSchema = { ...schema, ...relations };
 let instance: ReturnType<typeof drizzle<typeof fullSchema>>;
 
 /**
- * Strip the `ssl-mode` query parameter from a MySQL connection URL and return
- * the cleaned URL plus the appropriate `ssl` config object for mysql2.
+ * Known mysql2 connection options that are accepted as query‑string keys.
+ * Anything NOT in this set is stripped from the URL before handing it to
+ * mysql2, because unknown keys (e.g. `ssl-mode`, `channel_binding` added
+ * by cloud providers like Aiven) cause warnings or outright failures.
+ */
+const KNOWN_MYSQL2_PARAMS = new Set([
+  "charset",
+  "timezone",
+  "connectTimeout",
+  "dateStrings",
+  "debug",
+  "flags",
+  "multipleStatements",
+  "typeCast",
+  "supportBigNumbers",
+  "bigNumberStrings",
+  "decimalNumbers",
+]);
+
+/**
+ * Strip query parameters from a MySQL connection URL that mysql2 does not
+ * recognise and return the cleaned URL plus an `ssl` config object when the
+ * original URL requested SSL.
  *
- * Cloud providers (Aiven, PlanetScale, …) often add `?ssl-mode=REQUIRED` to
- * the connection string but mysql2 doesn't recognise that key — it expects the
- * `ssl` option to be passed separately as a config object.
+ * Cloud providers (Aiven, PlanetScale, …) commonly append keys such as
+ * `ssl-mode=REQUIRED` or `channel_binding=…` which mysql2 rejects.
  */
 function parseDatabaseUrl(raw: string) {
   try {
     const url = new URL(raw);
+
+    // Capture ssl-mode before we wipe unknown params
     const sslMode = url.searchParams.get("ssl-mode");
-    url.searchParams.delete("ssl-mode");
+
+    // Remove every query param that mysql2 doesn't understand
+    for (const key of [...url.searchParams.keys()]) {
+      if (!KNOWN_MYSQL2_PARAMS.has(key)) {
+        url.searchParams.delete(key);
+      }
+    }
 
     // Determine ssl config from the ssl-mode value
     const needsSsl =
@@ -41,7 +69,9 @@ export function getDb() {
     const { cleanUrl, ssl } = parseDatabaseUrl(env.databaseUrl);
     const pool = mysql.createPool({
       uri: cleanUrl,
-      connectTimeout: 2000, // 2s connection timeout to prevent 504 timeouts
+      connectTimeout: 5000, // 5s — Vercel serverless cold starts need a bit more time
+      waitForConnections: true,
+      connectionLimit: 1,   // serverless: keep pool tiny to avoid connection exhaustion
       ...(ssl ? { ssl } : {}),
     });
     instance = drizzle(pool, {
