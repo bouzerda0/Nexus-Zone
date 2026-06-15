@@ -24,11 +24,7 @@ export default function Login() {
       // Using both for maximum reliability: navigate for SPA transition, 
       // but window.location effectively clears any stale auth state if needed.
       // navigate("/"); 
-<<<<<<< HEAD
-      window.location.replace("/");
-=======
-      window.location.href = "/hub";
->>>>>>> aecac828aa69dcccb000a09cf8d4d1edb1196066
+      window.location.replace("/hub");
     },
     onError: (error) => {
       console.error('Login Error:', error);
@@ -153,11 +149,7 @@ export default function Login() {
                   onClick={() => {
                     localStorage.setItem("is_demo_mode", "true");
                     localStorage.setItem("auth_token", "demo-fake-token");
-<<<<<<< HEAD
-                    window.location.replace("/");
-=======
-                    window.location.href = "/hub";
->>>>>>> aecac828aa69dcccb000a09cf8d4d1edb1196066
+                    window.location.replace("/hub");
                   }}
                   className="w-full h-11 rounded-xl bg-white/5 border-white/10 hover:bg-white/10 text-foreground shadow-sm transition-all font-medium text-base"
                 >
