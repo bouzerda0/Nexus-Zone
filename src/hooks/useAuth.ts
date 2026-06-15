@@ -16,7 +16,6 @@ export function useAuth(options?: UseAuthOptions) {
   const navigate = useNavigate();
   const queryClient = useQueryClient();
 
-  const utils = trpc.useUtils();
 
   const isDemo = localStorage.getItem("is_demo_mode") === "true";
 
