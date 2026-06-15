@@ -4,6 +4,7 @@
   "version": "0.0.0",
   "type": "module",
   "scripts": {
+    "db:setup": "drizzle-kit push",
     "dev": "vite",
     "prebuild": "ls -la db/",
     "build": "vite build",

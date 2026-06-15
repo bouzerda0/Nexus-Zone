@@ -1,0 +1,17 @@
+CREATE TABLE IF NOT EXISTS users (
+    id INT AUTO_INCREMENT PRIMARY KEY,
+    intraId INT NOT NULL UNIQUE,
+    login VARCHAR(255) NOT NULL,
+    email VARCHAR(255) NOT NULL,
+    avatarUrl TEXT,
+    role VARCHAR(50) DEFAULT 'user',
+    createdAt TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+    updatedAt TIMESTAMP DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+    lastSignInAt TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+    bio TEXT,
+    githubUrl VARCHAR(255),
+    linkedinUrl VARCHAR(255),
+    discordUsername VARCHAR(255),
+    portfolioUrl VARCHAR(255),
+    skills TEXT
+);
