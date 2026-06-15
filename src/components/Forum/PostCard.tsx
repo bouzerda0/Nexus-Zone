@@ -24,8 +24,7 @@ export function PostCard({ post, onError }: { post: any; onError?: (msg: string)
     },
     onError: (err) => { if (onError) onError(err.message); },
   });
-
-  const deleteMutation = trpc.forum.deletePost.useMutation({
+  const deleteMutation = trpc.forum.delete.useMutation({
     onSuccess: () => {
       utils.forum.invalidate();
     },
@@ -112,7 +111,7 @@ export function PostCard({ post, onError }: { post: any; onError?: (msg: string)
               className="p-1.5 rounded-lg hover:bg-slate-200 dark:hover:bg-slate-700/50 transition-colors disabled:opacity-50"
               title="Delete post"
             >
-              <Trash className="h-4 w-4 text-slate-500 dark:text-slate-400 hover:text-red-500 transition-colors cursor-pointer" />
+              <Trash className="h-4 w-4 text-red-500 transition-colors cursor-pointer" />
             </button>
           </div>
         )}

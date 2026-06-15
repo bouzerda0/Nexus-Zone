@@ -407,7 +407,7 @@ export const forumRouter = createRouter({
       return { success: true, message: "Post updated" };
     }),
 
-  deletePost: authedQuery
+  delete: authedQuery
     .input(z.object({ id: z.number() }))
     .mutation(async ({ ctx, input }) => {
       const db = getDb();
@@ -415,7 +415,7 @@ export const forumRouter = createRouter({
       const [post] = await db.select().from(forumPosts).where(eq(forumPosts.id, input.id));
       if (!post) throw new TRPCError({ code: "NOT_FOUND", message: "Post not found" });
       if (post.userId !== ctx.user.id)
-        throw new TRPCError({ code: "UNAUTHORIZED", message: "Only the author can delete this post" });
+        throw new TRPCError({ code: "FORBIDDEN", message: "Only the author can delete this post" });
 
       await db.transaction(async (tx) => {
         // Delete comments
