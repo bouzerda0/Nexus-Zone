@@ -162,7 +162,7 @@ export default function App() {
           </ProtectedRoute>
         }
       />
-      <Route path="/" element={<Navigate to="/hub" replace />} />
+      <Route path="/" element={<Navigate to={LOGIN_PATH} replace />} />
       <Route path="*" element={<NotFound />} />
     </Routes>
   );
