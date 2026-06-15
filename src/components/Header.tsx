@@ -312,8 +312,7 @@ export default function Header() {
 
           <button
             onClick={logout}
-            className="hidden md:flex items-center gap-1.5 text-sm transition-colors hover:text-foreground hover:bg-foreground/5 px-2 py-1 rounded-md"
-            style={{ color: "hsl(var(--foreground) / 0.5)" }}
+            className="hidden md:flex items-center gap-1.5 text-sm transition-colors text-red-500 hover:text-red-600 hover:bg-red-500/10 px-2 py-1 rounded-md"
           >
             <LogOut size={16} />
             <span className="hidden sm:inline">Logout</span>
@@ -384,12 +383,7 @@ export default function Header() {
 
               <button
                 onClick={() => { setIsMobileMenuOpen(false); logout(); }}
-                className="flex items-center gap-3 px-4 py-3 rounded-xl transition-colors duration-300 no-underline w-full text-left"
-                style={{
-                  background: "hsl(var(--destructive) / 0.1)",
-                  color: "hsl(var(--destructive))",
-                  border: "1px solid hsl(var(--destructive) / 0.2)"
-                }}
+                className="flex items-center gap-3 px-4 py-3 rounded-xl transition-colors duration-300 no-underline w-full text-left text-red-500 bg-red-500/10 border border-red-500/20 hover:bg-red-500/20"
               >
                 <LogOut size={20} />
                 <span className="font-semibold text-base">Logout</span>

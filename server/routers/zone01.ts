@@ -171,18 +171,19 @@ export const zone01Router = createRouter({
              firstName: "",
              lastName: "",
              avatarUrl: user.avatarUrl,
-             totalXp: 0,
+             totalXp: user.totalXp ?? 0,
              recentTransactions: [],
-             projects: [],
-             skillsData: [],
+             projects: (user.projectsData as any) || [],
+             skillsData: (user.skillsData as any) || [],
              bio: user.bio,
              githubUrl: user.githubUrl,
              linkedinUrl: user.linkedinUrl,
+             discordUsername: user.discordUsername,
              portfolioUrl: user.portfolioUrl,
              skills: user.skills,
-             cohort: null as string | null,
+             cohort: user.cohort,
              cohortName: null as string | null,
-             level: 0,
+             level: typeof user.level === 'string' ? parseFloat(user.level) : (user.level ?? 0),
            };
         }
 
@@ -265,26 +266,52 @@ export const zone01Router = createRouter({
           }
         }
 
+        let finalTotalXp = totalXp;
+        let finalLevel = zoneUser.level_transactions?.[0]?.amount ?? 0;
+        let finalCohort = parsedCohort;
+        let finalSkillsData = zoneUser.skill_transactions || [];
+        let finalProjectsData = projects;
+        
+        // If viewing own profile, cache the data
+        if (user.login === ctx.user?.login && finalTotalXp > 0) {
+           await db.update(users).set({
+             totalXp: finalTotalXp,
+             level: finalLevel.toString(),
+             cohort: finalCohort,
+             skillsData: finalSkillsData,
+             projectsData: finalProjectsData
+           }).where(eq(users.id, user.id));
+        } else if (user.login !== ctx.user?.login && finalTotalXp === 0) {
+           // If viewing someone else and GraphQL returned empty due to RLS, use cache
+           if ((user.totalXp ?? 0) > 0) {
+             finalTotalXp = user.totalXp ?? 0;
+             finalLevel = typeof user.level === 'string' ? parseFloat(user.level) : (user.level ?? 0);
+             finalCohort = user.cohort ?? finalCohort;
+             finalSkillsData = (user.skillsData as any) || [];
+             finalProjectsData = (user.projectsData as any) || [];
+           }
+        }
+
         return {
           id: user.id,
           login: user.login,
           firstName: zoneUser.attrs?.firstName || "",
           lastName: zoneUser.attrs?.lastName || "",
           avatarUrl: user.avatarUrl,
-          totalXp,
-          recentTransactions,
-          projects,
-          skillsData: zoneUser.skill_transactions || [],
+          totalXp: finalTotalXp,
+          recentTransactions, // We can optionally cache this, but it's just a slice of projects
+          projects: finalProjectsData,
+          skillsData: finalSkillsData,
           bio: user.bio,
           githubUrl: user.githubUrl,
           linkedinUrl: user.linkedinUrl,
           discordUsername: user.discordUsername,
           portfolioUrl: user.portfolioUrl,
           skills: user.skills,
-          cohort: parsedCohort,
+          cohort: finalCohort,
           cohortName: rawCohortName,
           admissionDate: admissionDateIso,
-          level: zoneUser.level_transactions?.[0]?.amount ?? 0,
+          level: finalLevel,
         };
       } catch (err: any) {
         console.error("SERVER DEBUG - Exact Error:", err);

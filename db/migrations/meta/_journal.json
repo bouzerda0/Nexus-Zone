@@ -8,6 +8,13 @@
       "when": 1781532454467,
       "tag": "0000_narrow_otto_octavius",
       "breakpoints": true
+    },
+    {
+      "idx": 1,
+      "version": "7",
+      "when": 1781538207145,
+      "tag": "0001_jittery_lenny_balinger",
+      "breakpoints": true
     }
   ]
 }

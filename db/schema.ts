@@ -9,6 +9,7 @@ import {
   uniqueIndex,
   decimal,
   boolean,
+  jsonb,
 } from "drizzle-orm/pg-core";
 
 // ─── Enums ───────────────────────────────────────────────────────────
@@ -49,6 +50,11 @@ export const users = pgTable("users", {
   discordUsername: varchar("discord_username", { length: 255 }),
   portfolioUrl: varchar("portfolio_url", { length: 255 }),
   skills: text("skills"),
+  totalXp: integer("total_xp").default(0),
+  level: decimal("level", { precision: 5, scale: 2 }).default("0"),
+  cohort: varchar("cohort", { length: 50 }),
+  skillsData: jsonb("skills_data"),
+  projectsData: jsonb("projects_data"),
 });
 
 export type User = typeof users.$inferSelect;
