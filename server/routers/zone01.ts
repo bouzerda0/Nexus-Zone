@@ -212,7 +212,7 @@ export const zone01Router = createRouter({
         let parsedCohort: string | null = null;
         let rawCohortName: string | null = null;
 
-        console.log("SERVER DEBUG - Events count:", zoneUser.events?.length || 0);
+        console.log("SERVER DEBUG - Full Events Data:", "[REDACTED]");
 
         if (zoneUser.events && Array.isArray(zoneUser.events)) {
           zoneUser.events.forEach((e: any) => console.log("Event Path Found:", e.event?.path));
@@ -230,11 +230,11 @@ export const zone01Router = createRouter({
           }
         }
 
-        console.log("SERVER DEBUG - Transactions count:", zoneUser.all_transactions?.length || 0);
+        console.log("SERVER DEBUG - All Transaction Paths:", "[REDACTED]");
 
         console.log("SERVER DEBUG - Extracted Cohort Number:", parsedCohort);
 
-        console.log("SERVER DEBUG - User Attrs Object extracted for user:", user.login);
+        console.log("SERVER DEBUG - Full User Attrs Object:", "[REDACTED FOR PII]");
 
         let admissionDateIso: string | null = null;
         if (zoneUser.xp_transactions && zoneUser.xp_transactions.length > 0) {

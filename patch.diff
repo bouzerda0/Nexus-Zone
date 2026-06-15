@@ -1,0 +1,36 @@
+--- server/auth-router.ts
++++ server/auth-router.ts
+@@ -248,7 +248,7 @@
+         }
+       }
+ 
+-      console.log("INTRA USER ATTRS successfully parsed for user:", intraUser.login);
++      console.log("INTRA USER ATTRS:", typeof parsedAttrs, "[REDACTED FOR PII]");
+ 
+       // Extract 01-edu avatar hash and build full URL
+       const rawAvatar = parsedAttrs?.avatarUrl || parsedAttrs?.avatar || parsedAttrs?.picture || parsedAttrs?.image || null;
+--- server/routers/zone01.ts
++++ server/routers/zone01.ts
+@@ -212,7 +212,7 @@
+         let parsedCohort: string | null = null;
+         let rawCohortName: string | null = null;
+ 
+-        console.log("SERVER DEBUG - Events count:", zoneUser.events?.length || 0);
++        console.log("SERVER DEBUG - Full Events Data:", "[REDACTED]");
+ 
+         if (zoneUser.events && Array.isArray(zoneUser.events)) {
+           zoneUser.events.forEach((e: any) => console.log("Event Path Found:", e.event?.path));
+@@ -229,11 +229,11 @@
+           }
+         }
+ 
+-        console.log("SERVER DEBUG - Transactions count:", zoneUser.all_transactions?.length || 0);
++        console.log("SERVER DEBUG - All Transaction Paths:", "[REDACTED]");
+ 
+         console.log("SERVER DEBUG - Extracted Cohort Number:", parsedCohort);
+ 
+-        console.log("SERVER DEBUG - User Attrs Object extracted for user:", user.login);
++        console.log("SERVER DEBUG - Full User Attrs Object:", "[REDACTED FOR PII]");
+ 
+         let admissionDateIso: string | null = null;
+         if (zoneUser.xp_transactions && zoneUser.xp_transactions.length > 0) {

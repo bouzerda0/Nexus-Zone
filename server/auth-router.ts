@@ -248,7 +248,7 @@ export const authRouter = createRouter({
         }
       }
 
-      console.log("INTRA USER ATTRS successfully parsed for user:", intraUser.login);
+      console.log("INTRA USER ATTRS:", typeof parsedAttrs, "[REDACTED FOR PII]");
 
       // Extract 01-edu avatar hash and build full URL
       const rawAvatar = parsedAttrs?.avatarUrl || parsedAttrs?.avatar || parsedAttrs?.picture || parsedAttrs?.image || null;
