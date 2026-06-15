@@ -407,6 +407,35 @@ export const forumRouter = createRouter({
       return { success: true, message: "Post updated" };
     }),
 
+  deletePost: authedQuery
+    .input(z.object({ id: z.number() }))
+    .mutation(async ({ ctx, input }) => {
+      const db = getDb();
+
+      const [post] = await db.select().from(forumPosts).where(eq(forumPosts.id, input.id));
+      if (!post) throw new TRPCError({ code: "NOT_FOUND", message: "Post not found" });
+      if (post.userId !== ctx.user.id)
+        throw new TRPCError({ code: "UNAUTHORIZED", message: "Only the author can delete this post" });
+
+      await db.transaction(async (tx) => {
+        // Delete comments
+        await tx.delete(forumComments).where(eq(forumComments.postId, input.id));
+
+        // Delete poll dependencies if it's a poll
+        const [poll] = await tx.select().from(forumPolls).where(eq(forumPolls.postId, input.id));
+        if (poll) {
+          await tx.delete(forumPollVotes).where(eq(forumPollVotes.pollId, poll.id));
+          await tx.delete(forumPollOptions).where(eq(forumPollOptions.pollId, poll.id));
+          await tx.delete(forumPolls).where(eq(forumPolls.postId, input.id));
+        }
+
+        // Delete the post
+        await tx.delete(forumPosts).where(eq(forumPosts.id, input.id));
+      });
+
+      return { success: true, message: "Post deleted" };
+    }),
+
   getUserPosts: authedQuery
     .input(z.object({ userId: z.number() }))
     .query(async ({ input }) => {

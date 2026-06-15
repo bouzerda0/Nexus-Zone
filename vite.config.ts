@@ -7,8 +7,11 @@ import { inspectAttr } from 'kimi-plugin-inspect-react'
 import tsconfigPaths from "vite-tsconfig-paths"
 
 // https://vite.dev/config/
-export default defineConfig({
+export default defineConfig(({ command }) => ({
   base: "/",
+  esbuild: {
+    drop: command === "build" ? ["console", "debugger"] : [],
+  },
   plugins: [
     devServer({ entry: "server/boot.ts", exclude: [/^\/(?!api\/).*$/] }),
     inspectAttr(), react(), tsconfigPaths()],
@@ -39,4 +42,4 @@ export default defineConfig({
       },
     },
   },
-});
+}));
