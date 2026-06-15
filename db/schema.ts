@@ -35,19 +35,19 @@ export const notificationTypeEnum = pgEnum("notification_type", ["POLL", "EVENT"
 
 export const users = pgTable("users", {
   id: serial("id").primaryKey(),
-  intraId: integer("intraId").notNull().unique(),
+  intraId: integer("intra_id").notNull().unique(),
   login: varchar("login", { length: 255 }).notNull().unique(),
   email: varchar("email", { length: 320 }),
-  avatarUrl: text("avatarUrl"),
+  avatarUrl: text("avatar_url"),
   role: roleEnum("role").default("user").notNull(),
-  createdAt: timestamp("createdAt").defaultNow().notNull(),
-  updatedAt: timestamp("updatedAt").defaultNow().notNull().$onUpdate(() => new Date()),
-  lastSignInAt: timestamp("lastSignInAt").defaultNow().notNull(),
+  createdAt: timestamp("created_at").defaultNow().notNull(),
+  updatedAt: timestamp("updated_at").defaultNow().notNull().$onUpdate(() => new Date()),
+  lastSignInAt: timestamp("last_sign_in_at").defaultNow().notNull(),
   bio: text("bio"),
-  githubUrl: varchar("githubUrl", { length: 255 }),
-  linkedinUrl: varchar("linkedinUrl", { length: 255 }),
-  discordUsername: varchar("discordUsername", { length: 255 }),
-  portfolioUrl: varchar("portfolioUrl", { length: 255 }),
+  githubUrl: varchar("github_url", { length: 255 }),
+  linkedinUrl: varchar("linkedin_url", { length: 255 }),
+  discordUsername: varchar("discord_username", { length: 255 }),
+  portfolioUrl: varchar("portfolio_url", { length: 255 }),
   skills: text("skills"),
 });
 
