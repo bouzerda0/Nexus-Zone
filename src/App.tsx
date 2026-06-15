@@ -133,6 +133,16 @@ export default function App() {
         }
       />
       <Route
+        path="/profile"
+        element={
+          <ProtectedRoute>
+            <Suspense fallback={<div className="min-h-screen flex items-center justify-center"><div className="w-10 h-10 rounded-full border-2 border-transparent animate-spin" style={{ borderTopColor: "#00B4D8" }} /></div>}>
+              <Zone01Profile />
+            </Suspense>
+          </ProtectedRoute>
+        }
+      />
+      <Route
         path="/profile/:login"
         element={
           <ProtectedRoute>

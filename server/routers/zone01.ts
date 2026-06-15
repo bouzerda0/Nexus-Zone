@@ -43,11 +43,19 @@ export const zone01Router = createRouter({
    * Returns empty XP and transactions since we no longer demand the intra password.
    */
   getProfile: authedQuery
-    .input(z.object({ login: z.string() }))
+    .input(z.object({ id: z.number().optional(), login: z.string().optional() }))
     .query(async ({ input, ctx }) => {
-      console.log("SERVER DEBUG - Received login input:", input.login);
+      console.log("SERVER DEBUG - Received input:", input);
       const db = getDb();
-      const [user] = await db.select().from(users).where(eq(users.login, input.login));
+      let user;
+
+      if (input.id) {
+        [user] = await db.select().from(users).where(eq(users.id, input.id));
+      } else if (input.login) {
+        [user] = await db.select().from(users).where(eq(users.login, input.login));
+      } else {
+        [user] = await db.select().from(users).where(eq(users.id, ctx.user.id));
+      }
 
       if (!user) {
         throw new TRPCError({
@@ -112,7 +120,7 @@ export const zone01Router = createRouter({
       `;
 
       try {
-        console.log("SENDING GQL QUERY:", PUBLIC_PROFILE_QUERY, "VARIABLES:", { login: input.login });
+        console.log("SENDING GQL QUERY:", PUBLIC_PROFILE_QUERY, "VARIABLES:", { login: user.login });
         const fetchWithRetry = async (url: string, options: any, retries = 3) => {
           for (let i = 0; i < retries; i++) {
             try {
@@ -137,7 +145,7 @@ export const zone01Router = createRouter({
           },
           body: JSON.stringify({
             query: PUBLIC_PROFILE_QUERY,
-            variables: { login: input.login },
+            variables: { login: user.login },
           }),
         });
 

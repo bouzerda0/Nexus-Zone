@@ -107,8 +107,8 @@ export default function Zone01Profile() {
   const [editDiscordUsername, setEditDiscordUsername] = useState("");
   const [editPortfolioUrl, setEditPortfolioUrl] = useState("");
   const { data: profileData, isLoading, error, refetch } = trpc.zone01.getProfile.useQuery(
-    { login: login || "" },
-    { enabled: !!login, retry: false }
+    login ? { login } : {},
+    { retry: false }
   );
 
   const { data: userPosts, isLoading: isLoadingPosts } = trpc.forum.getUserPosts.useQuery(
