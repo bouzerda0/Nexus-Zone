@@ -215,7 +215,7 @@ export const spiritRouter = createRouter({
     .mutation(async ({ ctx, input }) => {
       const db = getDb();
 
-      const result = await db.insert(arenaMatches).values({
+      const [inserted] = await db.insert(arenaMatches).values({
         userId: ctx.user.id,
         matchType: input.matchType,
         location: input.location,
@@ -224,9 +224,9 @@ export const spiritRouter = createRouter({
         notes: input.notes || null,
         teamA: input.teamA,
         teamB: input.teamB,
-      });
+      }).returning({ id: arenaMatches.id });
 
-      const insertedId = Number(result[0]?.insertId ?? 0);
+      const insertedId = inserted.id;
  
        // Automatically add creator to match players
        await db.insert(arenaMatchPlayers).values({

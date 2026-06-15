@@ -27,8 +27,7 @@ export const habitatRouter = createRouter({
 
       const where = conditions.length > 0 ? and(...conditions) : undefined;
 
-      // Use plain select queries to avoid LATERAL JOIN / correlated subquery
-      // issues with MariaDB 10.x
+      // Use plain select queries to avoid complex correlated subqueries
       const posts = where
         ? await db.select().from(habitatPosts).where(where).orderBy(desc(habitatPosts.createdAt))
         : await db.select().from(habitatPosts).orderBy(desc(habitatPosts.createdAt));
@@ -120,7 +119,7 @@ export const habitatRouter = createRouter({
     )
     .mutation(async ({ ctx, input }) => {
       const db = getDb();
-      const result = await db.insert(habitatPosts).values({
+      const [inserted] = await db.insert(habitatPosts).values({
         userId: ctx.user.id,
         title: input.title,
         description: input.description,
@@ -129,9 +128,8 @@ export const habitatRouter = createRouter({
         spotsAvailable: input.spotsAvailable,
         tags: input.tags,
         rules: input.rules,
-      });
-      const insertedId = Number(result[0]?.insertId ?? 0);
-      return { id: insertedId };
+      }).returning({ id: habitatPosts.id });
+      return { id: inserted.id };
     }),
 
   sendRequest: authedQuery
@@ -273,7 +271,7 @@ export const habitatRouter = createRouter({
     )
     .mutation(async ({ ctx, input }) => {
       const db = getDb();
-      const result = await db.insert(habitatListings).values({
+      const [inserted] = await db.insert(habitatListings).values({
         hostId: ctx.user.id,
         title: input.title,
         description: input.description,
@@ -283,8 +281,8 @@ export const habitatRouter = createRouter({
         rules: input.rules || null,
         totalSpots: input.totalSpots,
         availableSpots: input.totalSpots,
-      });
-      return { id: Number(result[0]?.insertId ?? 0) };
+      }).returning({ id: habitatListings.id });
+      return { id: inserted.id };
     }),
 
   getListings: authedQuery
@@ -406,10 +404,11 @@ export const habitatRouter = createRouter({
               lte(habitatListings.availableSpots, listing.availableSpots),
               eq(habitatListings.status, "AVAILABLE"),
             ),
-          );
+          )
+          .returning({ id: habitatListings.id });
 
         // If the WHERE didn't match (concurrent booking consumed the spot)
-        if (Number(result[0]?.affectedRows ?? 0) === 0) {
+        if (result.length === 0) {
           throw new TRPCError({ code: "BAD_REQUEST", message: "No spots available" });
         }
 
@@ -498,15 +497,15 @@ export const habitatRouter = createRouter({
         return { id: existing.id, updated: true };
       }
 
-      const result = await db.insert(habitatProfiles).values({
+      const [inserted] = await db.insert(habitatProfiles).values({
         userId: ctx.user.id,
         bio: input.bio || null,
         maxBudget: input.maxBudget.toFixed(2),
         isSmoker: input.isSmoker,
         sleepSchedule: input.sleepSchedule,
         noiseLevel: input.noiseLevel,
-      });
-      return { id: Number(result[0]?.insertId ?? 0), updated: false };
+      }).returning({ id: habitatProfiles.id });
+      return { id: inserted.id, updated: false };
     }),
 
   getProfiles: authedQuery

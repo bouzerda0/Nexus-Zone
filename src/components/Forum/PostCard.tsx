@@ -2,7 +2,7 @@ import { useState } from "react";
 import { Link } from "react-router";
 import { trpc } from "@/providers/trpc";
 import { motion, AnimatePresence } from "framer-motion";
-import { MessageCircle, Send, Pencil } from "lucide-react";
+import { MessageCircle, Send, Pencil, Trash } from "lucide-react";
 import { formatDistanceToNow } from "date-fns";
 import { useAuth } from "@/hooks/useAuth";
 
@@ -21,6 +21,12 @@ export function PostCard({ post, onError }: { post: any; onError?: (msg: string)
     onSuccess: () => {
       utils.forum.invalidate();
       setIsEditing(false);
+    },
+    onError: (err) => { if (onError) onError(err.message); },
+  });
+  const deleteMutation = trpc.forum.delete.useMutation({
+    onSuccess: () => {
+      utils.forum.invalidate();
     },
     onError: (err) => { if (onError) onError(err.message); },
   });
@@ -83,17 +89,31 @@ export function PostCard({ post, onError }: { post: any; onError?: (msg: string)
           </div>
         </div>
         {isOwner && (
-          <button
-            onClick={() => {
-              setIsEditing(true);
-              setEditTitle(post.title || "");
-              setEditContent(post.content || "");
-            }}
-            className="p-1.5 rounded-lg hover:bg-slate-200 dark:hover:bg-slate-700/50 transition-colors"
-            title="Edit post"
-          >
-            <Pencil className="h-4 w-4 text-slate-500 dark:text-slate-400 hover:text-orange-500 transition-colors cursor-pointer" />
-          </button>
+          <div className="flex items-center gap-1 ml-auto">
+            <button
+              onClick={() => {
+                setIsEditing(true);
+                setEditTitle(post.title || "");
+                setEditContent(post.content || "");
+              }}
+              className="p-1.5 rounded-lg hover:bg-slate-200 dark:hover:bg-slate-700/50 transition-colors"
+              title="Edit post"
+            >
+              <Pencil className="h-4 w-4 text-slate-500 dark:text-slate-400 hover:text-orange-500 transition-colors cursor-pointer" />
+            </button>
+            <button
+              onClick={() => {
+                if (window.confirm("Are you sure you want to delete this post?")) {
+                  deleteMutation.mutate({ id: post.id });
+                }
+              }}
+              disabled={deleteMutation.isPending}
+              className="p-1.5 rounded-lg hover:bg-slate-200 dark:hover:bg-slate-700/50 transition-colors disabled:opacity-50"
+              title="Delete post"
+            >
+              <Trash className="h-4 w-4 text-red-500 transition-colors cursor-pointer" />
+            </button>
+          </div>
         )}
         <span
           className={`px-3 py-1 rounded-full text-xs font-semibold tracking-wide border ${

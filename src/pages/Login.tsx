@@ -9,9 +9,11 @@ import { Label } from "@/components/ui/label";
 import { toast } from "sonner";
 import { Loader2, Fingerprint } from "lucide-react";
 import InteractiveBackground from "@/components/InteractiveBackground";
+import { useAuth } from "@/hooks/useAuth";
+import { Navigate } from "react-router";
 
 export default function Login() {
-
+  const { isAuthenticated, isLoading } = useAuth();
   const [identifier, setIdentifier] = useState("");
   const [password, setPassword] = useState("");
 
@@ -22,13 +24,30 @@ export default function Login() {
       // Using both for maximum reliability: navigate for SPA transition, 
       // but window.location effectively clears any stale auth state if needed.
       // navigate("/"); 
+<<<<<<< HEAD
       window.location.replace("/");
+=======
+      window.location.href = "/hub";
+>>>>>>> aecac828aa69dcccb000a09cf8d4d1edb1196066
     },
     onError: (error) => {
       console.error('Login Error:', error);
       toast.error(error.message || "Invalid credentials");
     },
   });
+
+  if (isLoading) {
+    return (
+      <div className="min-h-screen flex items-center justify-center bg-background">
+        <div className="w-10 h-10 rounded-full border-2 border-transparent animate-spin"
+          style={{ borderTopColor: "#6C5CE7", borderRightColor: "#A29BFE" }} />
+      </div>
+    );
+  }
+
+  if (isAuthenticated) {
+    return <Navigate to="/hub" replace />;
+  }
 
   const handleSubmit = (e: React.FormEvent) => {
     e.preventDefault();
@@ -134,7 +153,11 @@ export default function Login() {
                   onClick={() => {
                     localStorage.setItem("is_demo_mode", "true");
                     localStorage.setItem("auth_token", "demo-fake-token");
+<<<<<<< HEAD
                     window.location.replace("/");
+=======
+                    window.location.href = "/hub";
+>>>>>>> aecac828aa69dcccb000a09cf8d4d1edb1196066
                   }}
                   className="w-full h-11 rounded-xl bg-white/5 border-white/10 hover:bg-white/10 text-foreground shadow-sm transition-all font-medium text-base"
                 >

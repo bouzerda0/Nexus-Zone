@@ -19,9 +19,8 @@ async function seed() {
 
   console.log("🧹 Clearing old dummy data...");
   
-  // Disable foreign key checks to safely drop data
-  await db.execute(sql`SET FOREIGN_KEY_CHECKS = 0;`);
-  
+  // PostgreSQL handles cascading deletes via constraints; no need for
+  // FOREIGN_KEY_CHECKS.  Delete in dependency order (children first).
   if (adminId) {
      await db.delete(schema.eatsOrderItems).where(not(eq(schema.eatsOrderItems.userId, adminId)));
      await db.delete(schema.eatsOrderSessions).where(not(eq(schema.eatsOrderSessions.hostId, adminId)));
@@ -61,11 +60,9 @@ async function seed() {
      await db.delete(schema.profiles);
      await db.delete(schema.users);
   }
-  
-  await db.execute(sql`SET FOREIGN_KEY_CHECKS = 1;`);
 
   console.log("👥 Generating 20 realistic users...");
-  const fakeUserIds = [];
+  const fakeUserIds: number[] = [];
 
   for (let i = 0; i < 20; i++) {
     const firstName = faker.person.firstName();
@@ -74,8 +71,8 @@ async function seed() {
     const intraId = faker.number.int({ min: 100000, max: 999999 });
     const skillsList = faker.helpers.arrayElements(["React", "Node.js", "Go", "Docker", "Python", "TypeScript", "SQL", "Rust", "C++", "Next.js", "TailwindCSS"], { min: 2, max: 5 });
     
-    // Insert user
-    const [userRes] = await db.insert(schema.users).values({
+    // Insert user — PostgreSQL returns inserted row via .returning()
+    const [userRow] = await db.insert(schema.users).values({
       intraId,
       login,
       email: `${login}@student.1337.ma`,
@@ -85,9 +82,9 @@ async function seed() {
       githubUrl: `https://github.com/${login}`,
       linkedinUrl: `https://linkedin.com/in/${login}`,
       skills: JSON.stringify(skillsList),
-    });
+    }).returning({ id: schema.users.id });
     
-    const userId = Number(userRes.insertId);
+    const userId = userRow.id;
     fakeUserIds.push(userId);
     
     // Insert profile
@@ -102,39 +99,39 @@ async function seed() {
   console.log(`✅ Created ${fakeUserIds.length} users and profiles.`);
 
   console.log("📝 Generating 30+ Forum Posts & Polls...");
-  const postIds = [];
+  const postIds: number[] = [];
   
   for (let i = 0; i < 35; i++) {
     const isPoll = faker.datatype.boolean({ probability: 0.2 }); 
     const authorId = faker.helpers.arrayElement(fakeUserIds);
     
-    const [postRes] = await db.insert(schema.forumPosts).values({
+    const [postRow] = await db.insert(schema.forumPosts).values({
       userId: authorId,
       title: isPoll ? faker.lorem.sentence({ min: 4, max: 8 }) + "?" : faker.lorem.sentence({ min: 4, max: 10 }),
       content: faker.lorem.paragraphs(2),
       type: isPoll ? "poll" : faker.helpers.arrayElement(["Post", "discussion"]),
       postType: "DEFAULT",
       createdAt: faker.date.recent({ days: 30 }),
-    });
+    }).returning({ id: schema.forumPosts.id });
     
-    const postId = Number(postRes.insertId);
+    const postId = postRow.id;
     postIds.push(postId);
 
     if (isPoll) {
-      const [pollRes] = await db.insert(schema.forumPolls).values({
+      const [pollRow] = await db.insert(schema.forumPolls).values({
         postId,
         question: faker.lorem.sentence({ min: 4, max: 8 }) + "?",
-      });
-      const pollId = Number(pollRes.insertId);
+      }).returning({ id: schema.forumPolls.id });
+      const pollId = pollRow.id;
       
       const optionsCount = faker.number.int({ min: 2, max: 4 });
-      const optionIds = [];
+      const optionIds: number[] = [];
       for (let j = 0; j < optionsCount; j++) {
-        const [optRes] = await db.insert(schema.forumPollOptions).values({
+        const [optRow] = await db.insert(schema.forumPollOptions).values({
           pollId,
           optionText: faker.lorem.words({ min: 1, max: 3 }),
-        });
-        optionIds.push(Number(optRes.insertId));
+        }).returning({ id: schema.forumPollOptions.id });
+        optionIds.push(optRow.id);
       }
       
       const voters = faker.helpers.arrayElements(fakeUserIds, { min: 2, max: 10 });
@@ -164,7 +161,7 @@ async function seed() {
     const isAller = direction === "aller";
     const seats = faker.helpers.arrayElement([2, 3, 4]);
     
-    const [rideRes] = await db.insert(schema.transitPosts).values({
+    const [rideRow] = await db.insert(schema.transitPosts).values({
       userId: faker.helpers.arrayElement(fakeUserIds),
       direction,
       fromLocation: isAller ? faker.helpers.arrayElement(["Oujda Center", "Technopole", "Train Station"]) : "Campus Zone01",
@@ -175,9 +172,9 @@ async function seed() {
       vehicleType: faker.helpers.arrayElement(["car", "moto"] as const),
       seats,
       status: "open",
-    });
+    }).returning({ id: schema.transitPosts.id });
     
-    const rideId = Number(rideRes.insertId);
+    const rideId = rideRow.id;
     
     const bookingsCount = faker.number.int({ min: 0, max: seats });
     const passengers = faker.helpers.arrayElements(fakeUserIds, bookingsCount);
@@ -196,7 +193,7 @@ async function seed() {
   console.log("⚽ Generating 8 Arena Matches...");
   for (let i = 0; i < 8; i++) {
     const maxPlayers = 12;
-    const [matchRes] = await db.insert(schema.arenaMatches).values({
+    const [matchRow] = await db.insert(schema.arenaMatches).values({
       userId: faker.helpers.arrayElement(fakeUserIds),
       matchType: faker.helpers.arrayElement(["football", "basketball"] as const),
       location: faker.helpers.arrayElement(["Oujda Sports Complex", "Campus Arena", "City Stadium"]),
@@ -204,9 +201,9 @@ async function seed() {
       maxPlayers,
       notes: "Friendly match, bring your own gear!",
       status: "scheduled",
-    });
+    }).returning({ id: schema.arenaMatches.id });
     
-    const matchId = Number(matchRes.insertId);
+    const matchId = matchRow.id;
     
     const playersCount = faker.number.int({ min: 2, max: 10 });
     const players = faker.helpers.arrayElements(fakeUserIds, playersCount);
@@ -235,16 +232,16 @@ async function seed() {
     const deliveryFee = faker.helpers.arrayElement([0, 5, 10, 15]);
     const status = faker.helpers.arrayElement(["OPEN", "LOCKED", "ARRIVED", "COMPLETED"] as const);
     
-    const [sessionRes] = await db.insert(schema.eatsOrderSessions).values({
+    const [sessionRow] = await db.insert(schema.eatsOrderSessions).values({
       hostId,
       restaurantName,
       menuUrl: faker.datatype.boolean() ? `https://${restaurantName.toLowerCase().replace(/[^a-z]/g, '')}-menu.com` : null,
       deliveryFee,
       status,
       closesAt: faker.date.soon({ days: 1 }),
-    });
+    }).returning({ id: schema.eatsOrderSessions.id });
 
-    const sessionId = Number(sessionRes.insertId);
+    const sessionId = sessionRow.id;
 
     const itemsCount = faker.number.int({ min: 2, max: 6 });
     const participants = faker.helpers.arrayElements(fakeUserIds, itemsCount);
@@ -284,7 +281,7 @@ async function seed() {
     const totalSpots = faker.helpers.arrayElement([2, 3, 4]);
     const availableSpots = faker.number.int({ min: 1, max: totalSpots });
 
-    const [listingRes] = await db.insert(schema.habitatListings).values({
+    const [listingRow] = await db.insert(schema.habitatListings).values({
       hostId,
       title,
       description: faker.lorem.paragraph(),
@@ -295,9 +292,9 @@ async function seed() {
       totalSpots,
       availableSpots,
       status: availableSpots === 0 ? "FILLED" : "AVAILABLE",
-    });
+    }).returning({ id: schema.habitatListings.id });
 
-    const listingId = Number(listingRes.insertId);
+    const listingId = listingRow.id;
 
     const bookingsCount = totalSpots - availableSpots;
     if (bookingsCount > 0) {
@@ -310,7 +307,7 @@ async function seed() {
       }
     }
 
-    const [postRes] = await db.insert(schema.habitatPosts).values({
+    const [postRow] = await db.insert(schema.habitatPosts).values({
       userId: hostId,
       title,
       description: faker.lorem.paragraph(),
@@ -320,9 +317,9 @@ async function seed() {
       tags: JSON.stringify(faker.helpers.arrayElements(["AC", "Wifi", "Kitchen", "Near Campus"])),
       rules: "No smoking, quiet hours",
       status: availableSpots === 0 ? "filled" : "open",
-    });
+    }).returning({ id: schema.habitatPosts.id });
 
-    const postId = Number(postRes.insertId);
+    const postId = postRow.id;
     if (bookingsCount > 0) {
       const roommates = faker.helpers.arrayElements(fakeUserIds.filter(id => id !== hostId), bookingsCount);
       for (const rId of roommates) {

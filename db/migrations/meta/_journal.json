@@ -1,19 +1,19 @@
 {
   "version": "7",
-  "dialect": "mysql",
+  "dialect": "postgresql",
   "entries": [
     {
       "idx": 0,
-      "version": "5",
-      "when": 1780314353834,
-      "tag": "0000_amusing_thundra",
+      "version": "7",
+      "when": 1781532454467,
+      "tag": "0000_narrow_otto_octavius",
       "breakpoints": true
     },
     {
       "idx": 1,
-      "version": "5",
-      "when": 1780393220387,
-      "tag": "0001_volatile_absorbing_man",
+      "version": "7",
+      "when": 1781538207145,
+      "tag": "0001_jittery_lenny_balinger",
       "breakpoints": true
     }
   ]

@@ -5,7 +5,7 @@ import { SignJWT } from "jose";
 import { eq } from "drizzle-orm";
 import { Session } from "../contracts/constants.js";
 import { getSessionCookieOptions } from "./lib/cookies.js";
-import { createRouter, authedQuery, rateLimitedPublicMutation } from "./middleware.js";
+import { createRouter, authedQuery, publicQuery, rateLimitedPublicMutation } from "./middleware.js";
 import { env } from "./lib/env.js";
 import { getDb } from "./queries/connection.js";
 import { users } from "../db/schema.js";
@@ -248,7 +248,7 @@ export const authRouter = createRouter({
         }
       }
 
-      console.log("INTRA USER ATTRS:", typeof parsedAttrs, parsedAttrs);
+      console.log("INTRA USER ATTRS:", typeof parsedAttrs, "[REDACTED FOR PII]");
 
       // Extract 01-edu avatar hash and build full URL
       const rawAvatar = parsedAttrs?.avatarUrl || parsedAttrs?.avatar || parsedAttrs?.picture || parsedAttrs?.image || null;
@@ -277,9 +277,8 @@ export const authRouter = createRouter({
           login: intraUser.login,
           email: intraUser.email || "no-email@local",
           avatarUrl: avatarUrl,
-        });
-        const [newUser] = await db.select().from(users).where(eq(users.id, insertResult.insertId));
-        localUser = newUser;
+        }).returning();
+        localUser = insertResult;
       }
 
       if (!localUser) {
@@ -322,7 +321,7 @@ export const authRouter = createRouter({
       return { success: true, user: localUser };
     }),
 
-  logout: authedQuery.mutation(async ({ ctx }) => {
+  logout: publicQuery.mutation(async ({ ctx }) => {
     const opts = getSessionCookieOptions(ctx.req.headers);
     ctx.resHeaders.append(
       "set-cookie",

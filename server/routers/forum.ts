@@ -209,7 +209,7 @@ export const forumRouter = createRouter({
       const db = getDb();
 
       return db.transaction(async (tx) => {
-        const result = await tx.insert(forumPosts).values({
+        const [inserted] = await tx.insert(forumPosts).values({
           userId: ctx.user.id,
           title: input.title,
           content: input.content,
@@ -219,17 +219,17 @@ export const forumRouter = createRouter({
           eventDate: input.eventDate ? new Date(input.eventDate) : null,
           eventLocation: input.eventLocation || null,
           originalLink: input.originalLink || null,
-        });
+        }).returning({ id: forumPosts.id });
 
-        const postId = Number(result[0]?.insertId ?? 0);
+        const postId = inserted.id;
 
         if (input.type === "poll" && input.poll && postId > 0) {
-          const pollResult = await tx.insert(forumPolls).values({
+          const [pollInserted] = await tx.insert(forumPolls).values({
             postId,
             question: input.poll.question,
-          });
+          }).returning({ id: forumPolls.id });
 
-          const pollId = Number(pollResult[0]?.insertId ?? 0);
+          const pollId = pollInserted.id;
 
           if (pollId > 0) {
             for (const optionText of input.poll.options) {
@@ -254,14 +254,11 @@ export const forumRouter = createRouter({
     )
     .mutation(async ({ ctx, input }) => {
       const db = getDb();
-      const result = await db.insert(forumComments).values({
+      const [comment] = await db.insert(forumComments).values({
         postId: input.postId,
         userId: ctx.user.id,
         content: input.content,
-      });
-
-      const commentId = Number(result[0]?.insertId ?? 0);
-      const [comment] = await db.select().from(forumComments).where(eq(forumComments.id, commentId));
+      }).returning();
 
       let commentUser = null;
       if (comment) {
@@ -408,6 +405,35 @@ export const forumRouter = createRouter({
       await db.update(forumPosts).set(updateData).where(eq(forumPosts.id, input.id));
 
       return { success: true, message: "Post updated" };
+    }),
+
+  delete: authedQuery
+    .input(z.object({ id: z.number() }))
+    .mutation(async ({ ctx, input }) => {
+      const db = getDb();
+
+      const [post] = await db.select().from(forumPosts).where(eq(forumPosts.id, input.id));
+      if (!post) throw new TRPCError({ code: "NOT_FOUND", message: "Post not found" });
+      if (post.userId !== ctx.user.id)
+        throw new TRPCError({ code: "FORBIDDEN", message: "Only the author can delete this post" });
+
+      await db.transaction(async (tx) => {
+        // Delete comments
+        await tx.delete(forumComments).where(eq(forumComments.postId, input.id));
+
+        // Delete poll dependencies if it's a poll
+        const [poll] = await tx.select().from(forumPolls).where(eq(forumPolls.postId, input.id));
+        if (poll) {
+          await tx.delete(forumPollVotes).where(eq(forumPollVotes.pollId, poll.id));
+          await tx.delete(forumPollOptions).where(eq(forumPollOptions.pollId, poll.id));
+          await tx.delete(forumPolls).where(eq(forumPolls.postId, input.id));
+        }
+
+        // Delete the post
+        await tx.delete(forumPosts).where(eq(forumPosts.id, input.id));
+      });
+
+      return { success: true, message: "Post deleted" };
     }),
 
   getUserPosts: authedQuery
