@@ -233,6 +233,7 @@ export const arenaMatches = pgTable('arena_matches', {
   teamB: varchar("teamB", { length: 255 }),
   location: varchar("location", { length: 255 }).notNull(),
   matchDay: matchDayEnum("matchDay").notNull(),
+  matchTime: varchar("matchTime", { length: 50 }).notNull().default("18:00"),
   maxPlayers: integer("maxPlayers").notNull().default(10),
   notes: text("notes"),
   status: matchStatusEnum("status").default("scheduled").notNull(),

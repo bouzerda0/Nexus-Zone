@@ -206,10 +206,12 @@ export const spiritRouter = createRouter({
         matchType: z.enum(["football", "basketball"]),
         location: z.string().min(1),
         matchDay: z.enum(["FRIDAY", "SATURDAY"]),
+        matchTime: z.string().min(1),
         maxPlayers: z.number().min(2).max(22),
         notes: z.string().optional(),
         teamA: z.string().min(1),
         teamB: z.string().min(1),
+        creatorTeam: z.enum(["TEAM_A", "TEAM_B"]),
       })
     )
     .mutation(async ({ ctx, input }) => {
@@ -220,6 +222,7 @@ export const spiritRouter = createRouter({
         matchType: input.matchType,
         location: input.location,
         matchDay: input.matchDay,
+        matchTime: input.matchTime,
         maxPlayers: input.maxPlayers,
         notes: input.notes || null,
         teamA: input.teamA,
@@ -232,7 +235,7 @@ export const spiritRouter = createRouter({
        await db.insert(arenaMatchPlayers).values({
          matchId: insertedId,
          userId: ctx.user.id,
-         team: "A",
+         team: input.creatorTeam === "TEAM_A" ? "A" : "B",
        });
  
        return { id: insertedId };
@@ -337,6 +340,7 @@ export const spiritRouter = createRouter({
         matchType: z.enum(["football", "basketball"]),
         location: z.string().min(1),
         matchDay: z.enum(["FRIDAY", "SATURDAY"]),
+        matchTime: z.string().min(1),
         maxPlayers: z.number().min(2).max(22),
         notes: z.string().optional(),
         teamA: z.string().min(1),
@@ -361,6 +365,7 @@ export const spiritRouter = createRouter({
           matchType: input.matchType,
           location: input.location,
           matchDay: input.matchDay,
+          matchTime: input.matchTime,
           maxPlayers: input.maxPlayers,
           notes: input.notes || null,
           teamA: input.teamA,
