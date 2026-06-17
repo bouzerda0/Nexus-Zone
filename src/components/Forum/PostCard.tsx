@@ -1,5 +1,5 @@
 import { useState } from "react";
-import { Link } from "react-router";
+import { Link, useNavigate } from "react-router";
 import { trpc } from "@/providers/trpc";
 import { motion, AnimatePresence } from "framer-motion";
 import { MessageCircle, Send, Pencil, Trash } from "lucide-react";
@@ -61,11 +61,27 @@ export function PostCard({ post, onError }: { post: any; onError?: (msg: string)
     },
   });
 
+  const navigate = useNavigate();
+
+  const handleCardClick = (e: React.MouseEvent) => {
+    const target = e.target as HTMLElement;
+    if (target.closest('button') || target.closest('a') || target.closest('input') || target.closest('textarea')) {
+      return;
+    }
+    
+    if (post.originalLink) {
+      window.open(post.originalLink, '_blank');
+    } else {
+      navigate(`/forum/${post.id}`);
+    }
+  };
+
   return (
     <motion.div
       initial={{ opacity: 0, y: 20 }}
       animate={{ opacity: 1, y: 0 }}
-      className="bg-white/60 dark:bg-slate-900/40 backdrop-blur-xl border border-slate-200 dark:border-white/5 shadow-lg dark:shadow-2xl rounded-2xl overflow-hidden transition-all hover:border-slate-300 dark:hover:border-white/10 p-6"
+      onClick={handleCardClick}
+      className="bg-white/60 dark:bg-slate-900/40 backdrop-blur-xl border border-slate-200 dark:border-white/5 shadow-lg dark:shadow-2xl rounded-2xl overflow-hidden transition-all hover:border-slate-300 dark:hover:border-white/10 p-6 cursor-pointer"
     >
       {/* Author header */}
       <div className="flex items-center gap-3 mb-3">

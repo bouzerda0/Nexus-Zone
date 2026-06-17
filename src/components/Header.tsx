@@ -179,14 +179,7 @@ export default function Header() {
 
         {/* RIGHT SIDE: User Avatar & Auth (Strictly Preserved + Theme Toggle) */}
         <div className="flex items-center gap-2 sm:gap-4 justify-self-end">
-          <Link
-            to="/hub"
-            className="hidden md:flex items-center gap-1.5 text-sm transition-colors hover:text-foreground"
-            style={{ color: "hsl(var(--foreground) / 0.5)" }}
-          >
-            <Home size={16} />
-            <span className="hidden sm:inline">Hub</span>
-          </Link>
+
 
           <motion.button
             id="theme-toggle"
@@ -370,15 +363,7 @@ export default function Header() {
                 );
               })}
 
-              <Link
-                to="/hub"
-                onClick={() => setIsMobileMenuOpen(false)}
-                className="flex items-center gap-3 px-4 py-3 rounded-xl transition-colors duration-300 no-underline"
-                style={{ background: "hsl(var(--foreground) / 0.03)", color: "hsl(var(--foreground) / 0.8)", border: "1px solid transparent" }}
-              >
-                <Home size={20} />
-                <span className="font-semibold text-base">Hub</span>
-              </Link>
+
 
               <div className="h-[1px] w-full my-2" style={{ background: "hsl(var(--border) / 0.5)" }} />
 

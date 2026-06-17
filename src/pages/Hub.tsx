@@ -192,26 +192,31 @@ export default function Hub() {
             ) : combinedFeed.length === 0 ? (
               <p className="text-center text-slate-500 py-8">No recent activity.</p>
             ) : (
-              combinedFeed.map((item) => {
+              combinedFeed.filter(item => item && item.user).map((item) => {
                 if (item.feedType === "MATCH") {
                   return (
-                    <MatchCard
-                      key={item.id}
-                      id={item.id}
-                      matchType={item.matchType!}
-                      matchDay={item.matchDay!}
-                      location={item.location!}
-                      teamA={item.teamA}
-                      teamB={item.teamB}
-                      currentPlayers={item.currentPlayers!}
-                      maxPlayers={item.maxPlayers!}
-                      description={item.description}
-                    />
+                    <Link to="/spirit-arena" key={item.id} className="block mb-3 select-none hover:opacity-90 transition-opacity cursor-pointer">
+                      <MatchCard
+                        id={item.id}
+                        matchType={item.matchType!}
+                        matchDay={item.matchDay!}
+                        location={item.location!}
+                        teamA={item.teamA}
+                        teamB={item.teamB}
+                        currentPlayers={item.currentPlayers!}
+                        maxPlayers={item.maxPlayers!}
+                        description={item.description}
+                      />
+                    </Link>
                   );
                 }
 
                 if (item.feedType === "FORUM") {
-                  return <PostCard key={item.id} post={item} />;
+                  return (
+                    <div key={item.id} className="mb-3">
+                      <PostCard post={item} />
+                    </div>
+                  );
                 }
 
                 if (item.feedType === "EVENT") {
