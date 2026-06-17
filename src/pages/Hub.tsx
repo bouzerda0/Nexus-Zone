@@ -4,7 +4,7 @@ import { trpc } from "@/providers/trpc";
 import { useNavigate, Link } from "react-router";
 import { useAuth } from "@/hooks/useAuth";
 import { motion } from "framer-motion";
-import { Car, Home, Utensils, MessageSquare, Activity, GraduationCap, Loader2, CalendarDays, ChevronRight } from "lucide-react";
+import { Car, Home, Utensils, MessageSquare, Activity, Loader2, CalendarDays, ChevronRight, UserPlus } from "lucide-react";
 import { EmptyState } from "@/components/EmptyState";
 
 
@@ -51,12 +51,12 @@ const modules = [
     path: "/spirit-arena",
   },
   {
-    id: "zone01",
-    name: "Zone 01 Profile",
-    description: "Your XP stats & profile",
-    icon: GraduationCap,
-    accent: "#00B4D8",
-    path: "/profile",
+    id: "squads",
+    name: "Nexus Squads",
+    description: "Team matchmaking & slots",
+    icon: UserPlus,
+    accent: "#EF4444",
+    path: "/squads",
   },
 ];
 
@@ -87,6 +87,7 @@ export default function Hub() {
       <div className="flex flex-wrap justify-center gap-6 max-w-[1200px]">
         {modules.map((module, index) => {
           const Icon = module.icon;
+          const isSquads = module.id === "squads";
           return (
             <motion.button
               key={module.id}
@@ -96,42 +97,69 @@ export default function Hub() {
               whileHover={{ y: -8, scale: 1.03 }}
               whileTap={{ scale: 0.97 }}
               onClick={() => {
-                if (module.id === "zone01") {
-                  navigate(`/profile/${user?.login || ""}`);
-                } else {
-                  navigate(module.path);
-                }
+                navigate(module.path);
               }}
-              className="glass-card flex flex-col items-center justify-center gap-4 cursor-pointer transition-all duration-300"
+              className={`glass-card flex flex-col items-center justify-center gap-4 cursor-pointer transition-all duration-300 group ${
+                isSquads
+                  ? "border border-red-500/20 hover:border-red-500 hover:shadow-[0_0_30px_rgba(239,68,68,0.3)]"
+                  : ""
+              }`}
               style={{
                 width: "200px",
                 height: "260px",
                 padding: "24px",
-                borderColor: `${module.accent}20`,
+                borderColor: isSquads ? undefined : `${module.accent}20`,
               }}
               onMouseEnter={(e) => {
-                (e.currentTarget as HTMLElement).style.borderColor = `${module.accent}80`;
-                (e.currentTarget as HTMLElement).style.boxShadow = `0 12px 40px ${module.accent}33`;
+                if (isSquads) {
+                  (e.currentTarget as HTMLElement).style.borderColor = "";
+                  (e.currentTarget as HTMLElement).style.boxShadow = "";
+                } else {
+                  (e.currentTarget as HTMLElement).style.borderColor = `${module.accent}80`;
+                  (e.currentTarget as HTMLElement).style.boxShadow = `0 12px 40px ${module.accent}33`;
+                }
               }}
               onMouseLeave={(e) => {
-                (e.currentTarget as HTMLElement).style.borderColor = `${module.accent}20`;
-                (e.currentTarget as HTMLElement).style.boxShadow = "0 8px 32px rgba(0, 0, 0, 0.3)";
+                if (isSquads) {
+                  (e.currentTarget as HTMLElement).style.borderColor = "";
+                  (e.currentTarget as HTMLElement).style.boxShadow = "";
+                } else {
+                  (e.currentTarget as HTMLElement).style.borderColor = `${module.accent}20`;
+                  (e.currentTarget as HTMLElement).style.boxShadow = "0 8px 32px rgba(0, 0, 0, 0.3)";
+                }
               }}
             >
-              <div className="w-16 h-16 rounded-2xl flex items-center justify-center"
-                style={{ background: `${module.accent}15` }}>
-                <Icon size={32} color={module.accent} strokeWidth={1.5} />
+              <div
+                className={`w-16 h-16 rounded-2xl flex items-center justify-center transition-colors ${
+                  isSquads ? "bg-red-500/10" : ""
+                }`}
+                style={isSquads ? undefined : { background: `${module.accent}15` }}
+              >
+                {isSquads ? (
+                  <Icon size={32} className="text-red-500 group-hover:text-red-400 transition-colors" strokeWidth={1.5} />
+                ) : (
+                  <Icon size={32} color={module.accent} strokeWidth={1.5} />
+                )}
               </div>
               <div className="text-center">
-                <h3 className="text-lg font-semibold mb-1" style={{ color: "hsl(var(--foreground))" }}>
+                <h3
+                  className={`text-lg font-semibold mb-1 transition-colors ${
+                    isSquads ? "text-foreground group-hover:text-red-400" : ""
+                  }`}
+                  style={isSquads ? undefined : { color: "hsl(var(--foreground))" }}
+                >
                   {module.name}
                 </h3>
                 <p className="text-xs" style={{ color: "hsl(var(--foreground) / 0.5)" }}>
                   {module.description}
                 </p>
               </div>
-              <div className="absolute bottom-0 left-0 right-0 h-[3px] rounded-b-2xl"
-                style={{ background: module.accent }} />
+              <div
+                className={`absolute bottom-0 left-0 right-0 h-[3px] rounded-b-2xl ${
+                  isSquads ? "bg-red-500" : ""
+                }`}
+                style={isSquads ? undefined : { background: module.accent }}
+              />
             </motion.button>
           );
         })}

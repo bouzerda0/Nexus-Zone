@@ -18,6 +18,7 @@ const Eats = lazy(() => import("@/pages/Eats"));
 const Admin = lazy(() => import("@/pages/Admin"));
 const Talents = lazy(() => import("@/pages/Talents"));
 const TransitRideDetail = lazy(() => import("@/pages/TransitRideDetail"));
+const Squads = lazy(() => import("@/pages/Squads"));
 
 function ProtectedRoute({ children }: { children: React.ReactNode }) {
   const { isAuthenticated, isLoading } = useAuth();
@@ -168,6 +169,16 @@ export default function App() {
           <ProtectedRoute>
             <Suspense fallback={<div className="min-h-screen flex items-center justify-center"><div className="w-10 h-10 rounded-full border-2 border-transparent animate-spin" style={{ borderTopColor: "#A29BFE" }} /></div>}>
               <Talents />
+            </Suspense>
+          </ProtectedRoute>
+        }
+      />
+      <Route
+        path="/squads"
+        element={
+          <ProtectedRoute>
+            <Suspense fallback={<div className="min-h-screen flex items-center justify-center"><div className="w-10 h-10 rounded-full border-2 border-transparent animate-spin" style={{ borderTopColor: "#A855F7" }} /></div>}>
+              <Squads />
             </Suspense>
           </ProtectedRoute>
         }

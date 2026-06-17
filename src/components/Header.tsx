@@ -1,7 +1,7 @@
 import { useState, useEffect } from "react";
 import { Link, useLocation } from "react-router";
 import { useAuth } from "@/hooks/useAuth";
-import { LogOut, Home, Car, Utensils, Activity, Sun, Moon, MessageSquare, Fingerprint, Menu, X, Bell, Zap, Calendar, BarChart, BellRing, Users } from "lucide-react";
+import { LogOut, Home, Car, Utensils, Activity, Sun, Moon, MessageSquare, Fingerprint, Menu, X, Bell, Zap, Calendar, BarChart, BellRing, Users, UserPlus } from "lucide-react";
 import { Avatar, AvatarImage, AvatarFallback } from "@/components/ui/avatar";
 import { motion, AnimatePresence } from "framer-motion";
 import { useTheme } from "@/components/ThemeProvider";
@@ -76,6 +76,7 @@ export default function Header() {
     { name: "Habitat", path: "/habitat", icon: Home, color: "#FDCB6E" },
     { name: "Spirit", path: "/spirit-arena", icon: Activity, color: "#55EFC4" },
     { name: "Talents", path: "/Talents", icon: Users, color: "#4c1d95" },
+    { name: "Squads", path: "/squads", icon: UserPlus, color: "#EF4444" },
   ];
 
   return (

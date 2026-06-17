@@ -24,6 +24,24 @@ export function getDb() {
       idle_timeout: 20,    // close idle connections after 20s
       connect_timeout: 10, // 10s connection timeout
     });
+
+    // Run missing migrations on startup
+    (async () => {
+      try {
+        console.log("[DB Migration] Checking users table columns...");
+        await client.unsafe(`
+          ALTER TABLE "users" ADD COLUMN IF NOT EXISTS "total_xp" integer DEFAULT 0;
+          ALTER TABLE "users" ADD COLUMN IF NOT EXISTS "level" numeric(5, 2) DEFAULT '0';
+          ALTER TABLE "users" ADD COLUMN IF NOT EXISTS "cohort" varchar(50);
+          ALTER TABLE "users" ADD COLUMN IF NOT EXISTS "skills_data" jsonb;
+          ALTER TABLE "users" ADD COLUMN IF NOT EXISTS "projects_data" jsonb;
+        `);
+        console.log("[DB Migration] Users table columns checked and updated successfully.");
+      } catch (err) {
+        console.error("[DB Migration] Failed to add columns:", err);
+      }
+    })();
+
     instance = drizzle(client, {
       schema: fullSchema,
     });

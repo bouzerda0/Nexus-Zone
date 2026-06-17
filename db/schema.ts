@@ -31,6 +31,8 @@ export const habitatListingStatusEnum = pgEnum("habitat_listing_status", ["AVAIL
 export const sleepScheduleEnum = pgEnum("sleep_schedule", ["EARLY_BIRD", "NIGHT_OWL", "FLEXIBLE"]);
 export const noiseLevelEnum = pgEnum("noise_level", ["QUIET", "MODERATE", "LOUD"]);
 export const notificationTypeEnum = pgEnum("notification_type", ["POLL", "EVENT", "TRANSIT", "EAT", "MATCH"]);
+export const squadPostStatusEnum = pgEnum("squad_post_status", ["open", "closed"]);
+export const squadRequestStatusEnum = pgEnum("squad_request_status", ["pending", "accepted", "rejected"]);
 
 // ─── Users (Auth) ────────────────────────────────────────────────────
 
@@ -360,3 +362,38 @@ export const pushSubscriptions = pgTable("push_subscriptions", {
 
 export type PushSubscription = typeof pushSubscriptions.$inferSelect;
 export type InsertPushSubscription = typeof pushSubscriptions.$inferInsert;
+
+// ─── Module 7: Nexus Squads ──────────────────────────────────────────
+
+export const squadPosts = pgTable("squad_posts", {
+  id: serial("id").primaryKey(),
+  authorId: integer("authorId").notNull().references(() => users.id),
+  projectId: varchar("projectId", { length: 255 }).notNull(),
+  projectName: varchar("projectName", { length: 255 }).notNull(),
+  description: text("description"),
+  currentMembers: integer("currentMembers").default(1).notNull(),
+  maxMembers: integer("maxMembers").notNull(),
+  status: squadPostStatusEnum("status").default("open").notNull(),
+  createdAt: timestamp("createdAt").defaultNow().notNull(),
+});
+
+export type SquadPost = typeof squadPosts.$inferSelect;
+export type InsertSquadPost = typeof squadPosts.$inferInsert;
+
+export const squadRequests = pgTable(
+  "squad_requests",
+  {
+    id: serial("id").primaryKey(),
+    postId: integer("postId").notNull().references(() => squadPosts.id, { onDelete: "cascade" }),
+    applicantId: integer("applicantId").notNull().references(() => users.id),
+    status: squadRequestStatusEnum("status").default("pending").notNull(),
+    createdAt: timestamp("createdAt").defaultNow().notNull(),
+  },
+  (table) => [
+    uniqueIndex("squad_request_unique").on(table.postId, table.applicantId),
+  ]
+);
+
+export type SquadRequest = typeof squadRequests.$inferSelect;
+export type InsertSquadRequest = typeof squadRequests.$inferInsert;
+

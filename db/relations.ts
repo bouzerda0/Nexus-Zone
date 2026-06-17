@@ -14,6 +14,8 @@ import {
   forumPollVotes,
   arenaMatches,
   arenaMatchPlayers,
+  squadPosts,
+  squadRequests,
 } from "./schema.js";
 
 export const usersRelations = relations(users, ({ many }) => ({
@@ -26,6 +28,8 @@ export const usersRelations = relations(users, ({ many }) => ({
   forumPollVotes: many(forumPollVotes),
   arenaMatches: many(arenaMatches),
   arenaMatchPlayers: many(arenaMatchPlayers),
+  squadPosts: many(squadPosts),
+  squadRequests: many(squadRequests),
 }));
 
 // ─── Transit ─────────────────────────────────────────────────────────
@@ -103,3 +107,16 @@ export const arenaMatchPlayersRelations = relations(arenaMatchPlayers, ({ one })
   match: one(arenaMatches, { fields: [arenaMatchPlayers.matchId], references: [arenaMatches.id] }),
   user: one(users, { fields: [arenaMatchPlayers.userId], references: [users.id] }),
 }));
+
+// ─── Squads ──────────────────────────────────────────────────────────
+
+export const squadPostsRelations = relations(squadPosts, ({ one, many }) => ({
+  author: one(users, { fields: [squadPosts.authorId], references: [users.id] }),
+  requests: many(squadRequests),
+}));
+
+export const squadRequestsRelations = relations(squadRequests, ({ one }) => ({
+  post: one(squadPosts, { fields: [squadRequests.postId], references: [squadPosts.id] }),
+  applicant: one(users, { fields: [squadRequests.applicantId], references: [users.id] }),
+}));
+

@@ -116,6 +116,11 @@ export const authRouter = createRouter({
           discordUsername: null,
           portfolioUrl: null,
           skills: null,
+          totalXp: 0,
+          level: "0",
+          cohort: null,
+          skillsData: null,
+          projectsData: null,
         };
 
         const sessionToken = await new SignJWT({ userId: guestUser.id, role: "guest" })

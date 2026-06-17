@@ -47,6 +47,11 @@ export async function createContext(
             discordUsername: null,
             portfolioUrl: null,
             skills: null,
+            totalXp: 0,
+            level: "0",
+            cohort: null,
+            skillsData: null,
+            projectsData: null,
           };
         } else if (payload.userId) {
           try {
