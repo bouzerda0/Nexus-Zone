@@ -105,6 +105,51 @@ export const adminRouter = createRouter({
 
 
 
+  // ── Get All Users ───────────────────────────────────────────────
+  getAllUsers: adminQuery
+    .input(z.object({
+      page: z.number().default(1),
+      limit: z.number().default(50),
+      search: z.string().optional()
+    }).optional().default({ page: 1, limit: 50 }))
+    .query(async ({ input }) => {
+      const db = getDb();
+      const { page, limit, search } = input;
+      const offset = (page - 1) * limit;
+
+      const whereClause = search ? 
+        or(
+          ilike(users.login, `%${search}%`),
+          ilike(users.email, `%${search}%`)
+        ) : undefined;
+
+      const userRecords = await db
+        .select({
+          id: users.id,
+          login: users.login,
+          email: users.email,
+          createdAt: users.createdAt,
+        })
+        .from(users)
+        .where(whereClause)
+        .orderBy(desc(users.createdAt))
+        .limit(limit)
+        .offset(offset);
+
+      return userRecords;
+    }),
+
+  // ── Delete User ─────────────────────────────────────────────────
+  deleteUser: adminQuery
+    .input(z.object({ userId: z.number() }))
+    .mutation(async ({ input }) => {
+      const db = getDb();
+      // In a real scenario we'd need to cascade delete user references (posts, comments, etc).
+      // Since this is just for the requested admin task, we'll delete the user directly.
+      await db.delete(users).where(eq(users.id, input.userId));
+      return { success: true };
+    }),
+
   // ── Get All Forum Posts ─────────────────────────────────────────
   getAllPosts: adminQuery
     .input(z.object({

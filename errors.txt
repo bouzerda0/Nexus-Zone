@@ -1,0 +1,84 @@
+src/pages/Admin.tsx(926,11): error TS17002: Expected corresponding JSX closing tag for 'div'.
+server/auth-router.ts(37,38): error TS2339: Property 'data' does not exist on type '{}'.
+server/auth-router.ts(238,34): error TS2339: Property 'data' does not exist on type '{}'.
+server/auth-router.ts(238,62): error TS2339: Property 'data' does not exist on type '{}'.
+server/lib/http.ts(59,11): error TS18046: 'error' is of type 'unknown'.
+server/lib/http.ts(75,62): error TS2322: Type 'unknown' is not assignable to type 'BodyInit | undefined'.
+server/routers/forum.ts(162,48): error TS18046: 'v' is of type 'unknown'.
+server/routers/forum.ts(170,54): error TS18046: 'v' is of type 'unknown'.
+server/routers/forum.ts(170,69): error TS18046: 'opt' is of type 'unknown'.
+server/routers/forum.ts(172,15): error TS2698: Spread types may only be created from object types.
+server/routers/forum.ts(483,40): error TS18046: 'b' is of type 'unknown'.
+server/routers/forum.ts(483,74): error TS18046: 'a' is of type 'unknown'.
+server/routers/hub.ts(64,38): error TS18046: 'b' is of type 'unknown'.
+server/routers/hub.ts(64,72): error TS18046: 'a' is of type 'unknown'.
+server/routers/hub.ts(70,57): error TS18046: 'i' is of type 'unknown'.
+server/routers/hub.ts(79,45): error TS18046: 'i' is of type 'unknown'.
+server/routers/hub.ts(79,71): error TS18046: 'i' is of type 'unknown'.
+server/routers/hub.ts(79,99): error TS18046: 'i' is of type 'unknown'.
+server/routers/hub.ts(87,38): error TS18046: 'p' is of type 'unknown'.
+server/routers/hub.ts(96,29): error TS18046: 'item' is of type 'unknown'.
+server/routers/hub.ts(99,11): error TS18046: 'item' is of type 'unknown'.
+server/routers/hub.ts(99,40): error TS18046: 'item' is of type 'unknown'.
+server/routers/hub.ts(100,42): error TS18046: 'p' is of type 'unknown'.
+server/routers/hub.ts(100,55): error TS18046: 'item' is of type 'unknown'.
+server/routers/hub.ts(102,58): error TS18046: 'o' is of type 'unknown'.
+server/routers/hub.ts(102,80): error TS2339: Property 'id' does not exist on type '{}'.
+server/routers/hub.ts(103,54): error TS18046: 'v' is of type 'unknown'.
+server/routers/hub.ts(103,76): error TS2339: Property 'id' does not exist on type '{}'.
+server/routers/hub.ts(104,51): error TS18046: 'v' is of type 'unknown'.
+server/routers/hub.ts(112,57): error TS18046: 'v' is of type 'unknown'.
+server/routers/hub.ts(112,72): error TS18046: 'opt' is of type 'unknown'.
+server/routers/hub.ts(114,17): error TS2698: Spread types may only be created from object types.
+server/routers/hub.ts(124,9): error TS2698: Spread types may only be created from object types.
+server/routers/hub.ts(125,21): error TS2698: Spread types may only be created from object types.
+server/routers/squads.ts(50,51): error TS18046: 'p' is of type 'unknown'.
+server/routers/squads.ts(50,91): error TS18046: 'p' is of type 'unknown'.
+server/routers/squads.ts(51,51): error TS18046: 'p' is of type 'unknown'.
+server/routers/squads.ts(51,91): error TS18046: 'p' is of type 'unknown'.
+server/routers/squads.ts(51,139): error TS18046: 'p' is of type 'unknown'.
+server/routers/squads.ts(51,179): error TS18046: 'p' is of type 'unknown'.
+server/routers/squads.ts(53,48): error TS18046: 's' is of type 'unknown'.
+server/routers/squads.ts(53,88): error TS18046: 's' is of type 'unknown'.
+server/routers/squads.ts(54,48): error TS18046: 's' is of type 'unknown'.
+server/routers/squads.ts(54,88): error TS18046: 's' is of type 'unknown'.
+server/routers/squads.ts(60,72): error TS18046: 's' is of type 'unknown'.
+server/routers/squads.ts(60,87): error TS18046: 's' is of type 'unknown'.
+server/routers/squads.ts(63,72): error TS18046: 's' is of type 'unknown'.
+server/routers/squads.ts(63,87): error TS18046: 's' is of type 'unknown'.
+server/routers/squads.ts(102,22): error TS2339: Property 'data' does not exist on type '{}'.
+server/routers/squads.ts(102,59): error TS2339: Property 'data' does not exist on type '{}'.
+server/routers/squads.ts(106,42): error TS2339: Property 'data' does not exist on type '{}'.
+server/routers/squads.ts(107,28): error TS18046: 'ev' is of type 'unknown'.
+server/routers/squads.ts(116,17): error TS18046: 'ev' is of type 'unknown'.
+server/routers/squads.ts(116,30): error TS18046: 'ev' is of type 'unknown'.
+server/routers/squads.ts(117,33): error TS18046: 'ev' is of type 'unknown'.
+server/routers/squads.ts(120,23): error TS18046: 'ev' is of type 'unknown'.
+server/routers/squads.ts(121,25): error TS18046: 'ev' is of type 'unknown'.
+server/routers/squads.ts(131,60): error TS18046: 'a' is of type 'unknown'.
+server/routers/squads.ts(131,81): error TS18046: 'b' is of type 'unknown'.
+server/routers/zone01.ts(129,46): error TS2698: Spread types may only be created from object types.
+server/routers/zone01.ts(160,13): error TS18046: 'gqlData' is of type 'unknown'.
+server/routers/zone01.ts(161,43): error TS18046: 'gqlData' is of type 'unknown'.
+server/routers/zone01.ts(162,74): error TS18046: 'gqlData' is of type 'unknown'.
+server/routers/zone01.ts(165,26): error TS18046: 'gqlData' is of type 'unknown'.
+server/routers/zone01.ts(191,48): error TS18046: 'tx' is of type 'unknown'.
+server/routers/zone01.ts(198,21): error TS18046: 'tx' is of type 'unknown'.
+server/routers/zone01.ts(199,22): error TS18046: 'tx' is of type 'unknown'.
+server/routers/zone01.ts(200,24): error TS18046: 'tx' is of type 'unknown'.
+server/routers/zone01.ts(205,31): error TS18046: 'tx' is of type 'unknown'.
+server/routers/zone01.ts(212,21): error TS18046: 'tx' is of type 'unknown'.
+server/routers/zone01.ts(213,19): error TS18046: 'tx' is of type 'unknown'.
+server/routers/zone01.ts(214,19): error TS18046: 'tx' is of type 'unknown'.
+server/routers/zone01.ts(215,24): error TS18046: 'tx' is of type 'unknown'.
+server/routers/zone01.ts(219,60): error TS18046: 'b' is of type 'unknown'.
+server/routers/zone01.ts(219,94): error TS18046: 'a' is of type 'unknown'.
+server/routers/zone01.ts(227,84): error TS18046: 'e' is of type 'unknown'.
+server/routers/zone01.ts(233,13): error TS18046: 'g' is of type 'unknown'.
+server/routers/zone01.ts(251,50): error TS18046: 'a' is of type 'unknown'.
+server/routers/zone01.ts(251,84): error TS18046: 'b' is of type 'unknown'.
+server/routers/zone01.ts(321,53): error TS18046: 'err' is of type 'unknown'.
+server/routers/zone01.ts(427,11): error TS18046: 'gqlData' is of type 'unknown'.
+server/routers/zone01.ts(428,49): error TS18046: 'gqlData' is of type 'unknown'.
+server/routers/zone01.ts(435,29): error TS2339: Property 'data' does not exist on type '{}'.
+server/routers/zone01.ts(435,57): error TS2339: Property 'data' does not exist on type '{}'.

@@ -1,10 +1,11 @@
-import { useEffect, useState } from "react";
+ 
+import { useEffect } from "react";
 import { motion, useMotionValue, useSpring } from "framer-motion";
 
 export default function InteractiveBackground() {
   const mouseX = useMotionValue(0);
   const mouseY = useMotionValue(0);
-  const [mounted, setMounted] = useState(false);
+  const mounted = true;
 
   // Orb 1: Faster, tight follow
   const springX1 = useSpring(mouseX, { stiffness: 50, damping: 20 });
@@ -15,7 +16,7 @@ export default function InteractiveBackground() {
   const springY2 = useSpring(mouseY, { stiffness: 30, damping: 30 });
 
   useEffect(() => {
-    setMounted(true);
+    // removed setMounted
     // Center initially before mouse moves
     mouseX.set(window.innerWidth / 2);
     mouseY.set(window.innerHeight / 2);

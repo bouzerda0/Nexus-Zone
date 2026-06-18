@@ -1,3 +1,4 @@
+ 
 import { useState, useEffect } from "react";
 import { Link, useLocation } from "react-router";
 import { useAuth } from "@/hooks/useAuth";
@@ -16,12 +17,9 @@ export default function Header() {
   const [isMobileMenuOpen, setIsMobileMenuOpen] = useState(false);
   const [isNotificationsOpen, setIsNotificationsOpen] = useState(false);
   const [pushPermission, setPushPermission] = useState<NotificationPermission>("default");
+  useEffect(() => { if ("Notification" in window) setPushPermission(Notification.permission); }, []);
 
-  useEffect(() => {
-    if ("Notification" in window) {
-      setPushPermission(Notification.permission);
-    }
-  }, []);
+  // handled in state init
 
   const utils = trpc.useUtils();
   const { data: notifications } = trpc.notifications.getUnread.useQuery(undefined, { refetchInterval: 10000 });

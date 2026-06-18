@@ -22,7 +22,7 @@ export default function Login() {
       console.log('Response:', data);
       toast.success("Login successful!");
       // Using both for maximum reliability: navigate for SPA transition, 
-      // but window.location effectively clears any stale auth state if needed.
+      // but window.location effectively clears unknown stale auth state if needed.
       // navigate("/"); 
       window.location.replace("/hub");
     },

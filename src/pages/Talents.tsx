@@ -137,7 +137,7 @@ function TalentsPage() {
           variants={{ hidden: {}, visible: { transition: { staggerChildren: 0.04 } } }}
         >
           {(filtered || []).map((profile) => (
-            <TalentCard key={profile?.id || Math.random()} profile={profile} />
+            <TalentCard key={profile?.id || "temp-" + profile?.login} profile={profile} />
           ))}
         </motion.div>
       ) : (

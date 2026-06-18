@@ -75,7 +75,7 @@ export const hubRouter = createRouter({
 
     const userMap = new Map(feedUsers.map((u) => [u.id, u]));
 
-    // Fetch poll data for any FORUM items that are polls
+    // Fetch poll data for unknown FORUM items that are polls
     const pollPostIds = topFeed.filter(i => i.feedType === "FORUM" && i.type === "poll").map(i => i.id);
     
     let polls: any[] = [];
@@ -121,8 +121,8 @@ export const hubRouter = createRouter({
       }
 
       return {
-        ...item,
-        user: u ? { ...(u as any), avatarUrl: (u as { avatarUrl: string }).avatarUrl || null } : null,
+        ...(item as any),
+        user: u ? { ...(u as any), avatarUrl: (u as any).avatarUrl || null } : null,
         poll: formattedPoll,
       };
     });
