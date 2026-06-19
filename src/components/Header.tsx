@@ -2,7 +2,7 @@
 import { useState, useEffect } from "react";
 import { Link, useLocation } from "react-router";
 import { useAuth } from "@/hooks/useAuth";
-import { LogOut, Home, Car, Utensils, Activity, Sun, Moon, MessageSquare, Fingerprint, Menu, X, Bell, Zap, Calendar, BarChart, BellRing, Users, UserPlus } from "lucide-react";
+import { LogOut, Home, Car, Utensils, Activity, Sun, Moon, MessageSquare, Fingerprint, Menu, X, Bell, BellRing, Users, UserPlus } from "lucide-react";
 import { Avatar, AvatarImage, AvatarFallback } from "@/components/ui/avatar";
 import { motion, AnimatePresence } from "framer-motion";
 import { useTheme } from "@/components/ThemeProvider";
@@ -202,10 +202,9 @@ export default function Header() {
             >
               <Bell size={18} className="text-slate-700 dark:text-slate-300" />
               {notifications && notifications.length > 0 && (
-                <>
-                  <span className="absolute top-0 right-0 w-2 h-2 bg-red-500 rounded-full animate-ping" />
-                  <span className="absolute top-0 right-0 w-2 h-2 bg-red-500 rounded-full" />
-                </>
+                <span className="absolute -top-1 -right-1 flex h-5 w-5 items-center justify-center rounded-full bg-red-500 text-[9px] font-bold text-white ring-1 ring-background animate-pulse">
+                  {notifications.length}
+                </span>
               )}
             </button>
 
@@ -231,19 +230,34 @@ export default function Header() {
                   <div className="max-h-[300px] overflow-y-auto custom-scrollbar">
                     {notifications && notifications.length > 0 ? (
                       notifications.map((notif: any) => {
-                        const Icon = notif.type === "TRANSIT" ? Car : notif.type === "EAT" ? Utensils : notif.type === "MATCH" ? Zap : notif.type === "EVENT" ? Calendar : BarChart;
-                        const iconColor = notif.type === "TRANSIT" ? "text-cyan-500" : notif.type === "EAT" ? "text-orange-500" : notif.type === "MATCH" ? "text-pink-500" : notif.type === "EVENT" ? "text-purple-500" : "text-blue-500";
-                        const iconBg = notif.type === "TRANSIT" ? "bg-cyan-500/10" : notif.type === "EAT" ? "bg-orange-500/10" : notif.type === "MATCH" ? "bg-pink-500/10" : notif.type === "EVENT" ? "bg-purple-500/10" : "bg-blue-500/10";
+                        const senderInitials = notif.senderLogin
+                          ? notif.senderLogin.toUpperCase().slice(0, 2)
+                          : "?";
+                        const senderHash = notif.senderAvatarUrl;
+                        const senderAvatarUrl = typeof senderHash === "string" && senderHash
+                          ? (senderHash.startsWith("http") ? senderHash : `https://learn.zone01oujda.ma/git/avatars/${senderHash}`)
+                          : undefined;
 
                         return (
-                          <div key={notif.id} className="p-3 border-b border-slate-200/40 dark:border-slate-700/30 hover:bg-slate-100/50 dark:hover:bg-slate-800/50 transition-colors flex gap-3 group">
-                            <div className={`p-2 rounded-xl h-fit ${iconBg}`}>
-                              <Icon size={16} className={iconColor} />
-                            </div>
-                            <div className="flex-1">
-                              <p className="text-sm font-medium text-slate-900 dark:text-slate-100 mb-0.5">{notif.title}</p>
-                              <p className="text-xs text-slate-500 dark:text-slate-400 mb-1 line-clamp-2">{notif.message}</p>
-                              <span className="text-[10px] text-slate-400 dark:text-slate-500">
+                          <div key={notif.id} className="p-3 border-b border-slate-200/40 dark:border-slate-700/30 hover:bg-slate-100/50 dark:hover:bg-slate-800/50 transition-colors flex items-center gap-3 group">
+                            <Avatar className="w-8 h-8 border flex-shrink-0">
+                              <AvatarImage
+                                src={senderAvatarUrl}
+                                alt={notif.senderLogin}
+                                className="object-cover"
+                              />
+                              <AvatarFallback
+                                className="text-[10px] font-semibold text-white"
+                                style={{ background: "linear-gradient(135deg, #6C5CE7, #A29BFE)" }}
+                              >
+                                {senderInitials}
+                              </AvatarFallback>
+                            </Avatar>
+                            <div className="flex-1 min-w-0">
+                              <p className="text-sm text-slate-700 dark:text-slate-300 leading-normal mb-0.5">
+                                <span className="font-semibold text-slate-900 dark:text-white">{notif.senderLogin}</span> applied to your <span className="font-semibold text-slate-900 dark:text-white">{notif.projectName}</span> squad.
+                              </p>
+                              <span className="text-[10px] text-slate-400 dark:text-slate-500 block">
                                 {formatDistanceToNow(new Date(notif.createdAt), { addSuffix: true })}
                               </span>
                             </div>

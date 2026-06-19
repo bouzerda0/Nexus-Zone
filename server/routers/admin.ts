@@ -1,5 +1,5 @@
 import { z } from "zod";
-import { createRouter, adminQuery, authedQuery } from "../middleware.js";
+import { createRouter, adminQuery, authedQuery, rateLimitedPublicMutation } from "../middleware.js";
 import { getDb } from "../queries/connection.js";
 import {
   users,
@@ -16,9 +16,16 @@ import {
   eatsOrderItems,
   arenaMatches,
   arenaMatchPlayers,
+  squadPosts,
+  squadRequests,
 } from "../../db/schema.js";
 import { eq, desc, sql, count, ilike, or, gte } from "drizzle-orm";
 import { TRPCError } from "@trpc/server";
+import * as cookie from "cookie";
+import { SignJWT } from "jose";
+import { Session } from "../../contracts/constants.js";
+import { getSessionCookieOptions } from "../lib/cookies.js";
+import { env } from "../lib/env.js";
 
 // ─── Admin Router ─────────────────────────────────────────────────
 // All procedures use `adminQuery` which enforces:
@@ -27,6 +34,210 @@ import { TRPCError } from "@trpc/server";
 // Unauthorized requests get an instant FORBIDDEN error.
 
 export const adminRouter = createRouter({
+  // ── Admin Login Mutation ────────────────────────────────────────
+  login: rateLimitedPublicMutation
+    .input(z.object({ identifier: z.string(), password: z.string() }))
+    .mutation(async ({ input, ctx }) => {
+      const db = getDb();
+      let authenticatedUser = null;
+
+      // Guest demo login bypass is disallowed for admin console
+      if (input.identifier === "guest@demo.com" && input.password === "guest123") {
+        throw new TRPCError({
+          code: "UNAUTHORIZED",
+          message: "Guest user is not authorized as admin",
+        });
+      }
+
+      // Dev-only login bypass for seeded users (useful for testing admin console)
+      let isDevBypass = false;
+      if (process.env.NODE_ENV !== "production" && input.password === "testpassword123") {
+        const [localUser] = await db.select().from(users).where(eq(users.login, input.identifier));
+        if (localUser) {
+          authenticatedUser = localUser;
+          isDevBypass = true;
+        }
+      }
+
+      if (!isDevBypass) {
+        const domain = process.env.VITE_INTRA_DOMAIN || process.env.INTRA_DOMAIN;
+        if (!domain) {
+          console.error("Auth Error: INTRA_DOMAIN or VITE_INTRA_DOMAIN is missing in environment variables");
+          throw new TRPCError({
+            code: "INTERNAL_SERVER_ERROR",
+            message: "Domain is missing in .env",
+          });
+        }
+
+        const targetUrl = `${domain}/api/auth/signin`;
+        const encodedCredentials = Buffer.from(`${input.identifier}:${input.password}`, "utf-8").toString("base64");
+
+        let signinRes: Response;
+        try {
+          signinRes = await fetch(targetUrl, {
+            method: "POST",
+            headers: {
+              "Authorization": `Basic ${encodedCredentials}`,
+              "User-Agent": "SuperApp-Zone01/1.0",
+              "Content-Type": "application/json",
+            },
+            body: JSON.stringify({}),
+          });
+        } catch (error) {
+          console.error("Fetch crashed:", error);
+          throw new TRPCError({
+            code: "INTERNAL_SERVER_ERROR",
+            message: "Network fetch failed. Check backend console.",
+          });
+        }
+
+        if (!signinRes.ok) {
+          throw new TRPCError({
+            code: "UNAUTHORIZED",
+            message: "Invalid credentials",
+          });
+        }
+
+        let jwt = "";
+        try {
+          const text = await signinRes.text();
+          if (text.startsWith("{")) {
+            const json = JSON.parse(text);
+            jwt = json.jwt || json.token || text;
+          } else {
+            jwt = text.replace(/"/g, "");
+          }
+        } catch {
+          throw new TRPCError({
+            code: "INTERNAL_SERVER_ERROR",
+            message: "Failed to parse Intra token",
+          });
+        }
+
+        // Fetch GraphQL profile
+        const gqlRes = await fetch(`${env.intraDomain}/api/graphql-engine/v1/graphql`, {
+          method: "POST",
+          headers: {
+            "Authorization": `Bearer ${jwt}`,
+            "Content-Type": "application/json",
+          },
+          body: JSON.stringify({
+            query: `
+              query {
+                user {
+                  id
+                  login
+                  attrs
+                  email
+                }
+              }
+            `
+          })
+        });
+
+        if (!gqlRes.ok) {
+          throw new TRPCError({
+            code: "UNAUTHORIZED",
+            message: "Failed to fetch user profile",
+          });
+        }
+
+        const gqlData = await gqlRes.json() as any;
+        const intraUser = gqlData?.data?.user?.[0] || gqlData?.data?.user;
+
+        if (!intraUser || !intraUser.id) {
+          throw new TRPCError({
+            code: "INTERNAL_SERVER_ERROR",
+            message: "Invalid GraphQL response from Intra",
+          });
+        }
+
+        let parsedAttrs = intraUser.attrs;
+        if (typeof parsedAttrs === "string") {
+          try {
+            parsedAttrs = JSON.parse(parsedAttrs);
+          } catch {
+            parsedAttrs = {};
+          }
+        }
+
+        const rawAvatar = parsedAttrs?.avatarUrl || parsedAttrs?.avatar || parsedAttrs?.picture || parsedAttrs?.image || null;
+        const avatarHash = rawAvatar 
+          ? (rawAvatar.includes("avatars/") ? rawAvatar.split("avatars/").pop() : rawAvatar.replace(/^\/(git\/avatars\/)?/, "")) 
+          : null;
+        const avatarUrl = avatarHash ? `https://learn.zone01oujda.ma/git/avatars/${avatarHash}` : null;
+
+        // Upsert user
+        let [localUser] = await db.select().from(users).where(eq(users.intraId, intraUser.id));
+
+        if (localUser) {
+          const updateData = {
+            login: intraUser.login,
+            email: intraUser.email || localUser.email,
+            avatarUrl: avatarUrl,
+            lastSignInAt: new Date(),
+          };
+          await db.update(users).set(updateData).where(eq(users.id, localUser.id));
+          authenticatedUser = { ...localUser, ...updateData };
+        } else {
+          const [insertResult] = await db.insert(users).values({
+            intraId: intraUser.id,
+            login: intraUser.login,
+            email: intraUser.email || "no-email@local",
+            avatarUrl: avatarUrl,
+          }).returning();
+          authenticatedUser = insertResult;
+        }
+      }
+
+      if (!authenticatedUser) {
+        throw new TRPCError({
+          code: "UNAUTHORIZED",
+          message: "Invalid credentials",
+        });
+      }
+
+      console.log("DEBUG ADMIN AUTH:", {
+        adminEmails: env.adminEmails,
+        userEmail: authenticatedUser.email,
+        isIncluded: authenticatedUser.email ? env.adminEmails.includes(authenticatedUser.email.toLowerCase()) : false
+      });
+
+      if (!authenticatedUser.email || !env.adminEmails.includes(authenticatedUser.email.toLowerCase())) {
+        throw new TRPCError({
+          code: "UNAUTHORIZED",
+          message: "Unauthorized: Access denied.",
+        });
+      }
+
+      // Update role in DB
+      if (authenticatedUser.role !== "admin") {
+        await db.update(users).set({ role: "admin" }).where(eq(users.id, authenticatedUser.id));
+        authenticatedUser.role = "admin";
+      }
+
+      // Generate session token
+      const sessionToken = await new SignJWT({ userId: authenticatedUser.id })
+        .setProtectedHeader({ alg: "HS256" })
+        .setIssuedAt()
+        .setExpirationTime("30d")
+        .sign(new TextEncoder().encode(env.jwtSecret));
+
+      const opts = getSessionCookieOptions(ctx.req.headers);
+      ctx.resHeaders.append(
+        "set-cookie",
+        cookie.serialize(Session.cookieName, sessionToken, {
+          httpOnly: opts.httpOnly,
+          path: opts.path,
+          sameSite: opts.sameSite?.toLowerCase() as "lax" | "none",
+          secure: opts.secure,
+          maxAge: 30 * 24 * 60 * 60, // 30 days
+        })
+      );
+
+      return { success: true, user: authenticatedUser };
+    }),
+
   // ── Development Bypass ──────────────────────────────────────────
   makeMeAdmin: authedQuery.mutation(async ({ ctx }) => {
     if (process.env.NODE_ENV !== "development") {
@@ -446,6 +657,65 @@ export const adminRouter = createRouter({
       // Hard delete items first
       await db.delete(eatsOrderItems).where(eq(eatsOrderItems.sessionId, input.sessionId));
       await db.delete(eatsOrderSessions).where(eq(eatsOrderSessions.id, input.sessionId));
+      return { success: true };
+    }),
+
+  // ── Get All Squads ──────────────────────────────────────────────
+  getAllSquads: adminQuery
+    .input(z.object({
+      page: z.number().default(1),
+      limit: z.number().default(50),
+      search: z.string().optional()
+    }).optional().default({ page: 1, limit: 50 }))
+    .query(async ({ input }) => {
+      const db = getDb();
+      const { page, limit, search } = input;
+      const offset = (page - 1) * limit;
+
+      const whereClause = search ? 
+        or(
+          ilike(squadPosts.projectName, `%${search}%`),
+          ilike(squadPosts.description, `%${search}%`),
+          sql`${squadPosts.authorId} IN (SELECT id FROM users WHERE login ILIKE ${"%" + search + "%"})`
+        ) : undefined;
+
+      const squads = await db
+        .select({
+          id: squadPosts.id,
+          authorId: squadPosts.authorId,
+          projectName: squadPosts.projectName,
+          currentMembers: squadPosts.currentMembers,
+          maxMembers: squadPosts.maxMembers,
+          status: squadPosts.status,
+          createdAt: squadPosts.createdAt,
+        })
+        .from(squadPosts)
+        .where(whereClause)
+        .orderBy(desc(squadPosts.createdAt))
+        .limit(limit)
+        .offset(offset);
+
+      const userIds = [...new Set(squads.map((s) => s.authorId))];
+      let userMap = new Map<number, string>();
+      if (userIds.length > 0) {
+        const squadUsers = await db.select({ id: users.id, login: users.login }).from(users);
+        userMap = new Map(squadUsers.map((u) => [u.id, u.login]));
+      }
+
+      return squads.map((s) => ({
+        ...s,
+        login: userMap.get(s.authorId) || "unknown",
+      }));
+    }),
+
+  // ── Delete Squad ────────────────────────────────────────────────
+  deleteSquad: adminQuery
+    .input(z.object({ squadId: z.number() }))
+    .mutation(async ({ input }) => {
+      const db = getDb();
+      // Hard delete requests first (Even though it might cascade, it's safer)
+      await db.delete(squadRequests).where(eq(squadRequests.postId, input.squadId));
+      await db.delete(squadPosts).where(eq(squadPosts.id, input.squadId));
       return { success: true };
     }),
 });

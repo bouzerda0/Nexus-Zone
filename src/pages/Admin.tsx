@@ -8,7 +8,7 @@ import {
   ChevronLeft, ChevronRight, LogOut, Crown,
   MessageSquare, Car, Home, Swords, UtensilsCrossed, Loader2, ShieldAlert, TrendingUp,
   Users, RefreshCw, ExternalLink, BookOpen,
-  Award, BarChart2, Star, X,
+  Award, BarChart2, Star, X, Briefcase,
 } from "lucide-react";
 import {
   BarChart, Bar, XAxis, YAxis, CartesianGrid, Tooltip,
@@ -16,8 +16,6 @@ import {
 } from "recharts";
 
 // ─── Config ───────────────────────────────────────────────────────
-const ADMIN_USERNAME = "abouzerd";
-const ADMIN_PASSWORD = "Urzaw_140062";
 const ADMIN_SESSION_KEY = "Nexus_admin_auth";
 const GQL_ENDPOINT = "https://learn.zone01oujda.ma/api/graphql-engine/v1/graphql";
 const PLATFORM_DOMAIN = "learn.zone01oujda.ma";
@@ -137,19 +135,28 @@ function useAdminAuth() {
     setIsAdmin(sessionStorage.getItem(ADMIN_SESSION_KEY) === "true");
   }, []);
 
-  const login = (user: string, pass: string): boolean => {
-    if (user === process.env.NEXT_PUBLIC_ADMIN_USERNAME && pass === process.env.NEXT_PUBLIC_ADMIN_PASSWORD) {
-      sessionStorage.setItem(ADMIN_SESSION_KEY, "true");
-      setIsAdmin(true);
-      return true;
+  const adminLoginMutation = trpc.admin.login.useMutation();
+
+  const login = async (user: string, pass: string): Promise<{ success: boolean; message?: string }> => {
+    try {
+      const res = await adminLoginMutation.mutateAsync({ identifier: user, password: pass });
+      if (res.success) {
+        sessionStorage.setItem(ADMIN_SESSION_KEY, "true");
+        setIsAdmin(true);
+        return { success: true };
+      }
+      return { success: false, message: "Invalid credentials" };
+    } catch (err: any) {
+      return { success: false, message: err.message || "Invalid credentials" };
     }
-    return false;
   };
+
   const logout = () => {
     sessionStorage.removeItem(ADMIN_SESSION_KEY);
     setIsAdmin(false);
   };
-  return { isAdmin, login, logout };
+
+  return { isAdmin, isPending: adminLoginMutation.isPending, login, logout };
 }
 
 // ─── Custom Hook: GQL Data ────────────────────────────────────────
@@ -359,6 +366,7 @@ const sidebarItems = [
   { id: "transit", label: "Transit", icon: Car, color: "text-emerald-500" },
   { id: "listings", label: "Habitat", icon: Home, color: "text-amber-500" },
   { id: "eats", label: "Eats", icon: UtensilsCrossed, color: "text-orange-500" },
+  { id: "squads", label: "Squads", icon: Briefcase, color: "text-cyan-500" },
 ];
 
 function Sidebar({ active, onSelect, collapsed, onToggle }: {
@@ -414,17 +422,19 @@ function Sidebar({ active, onSelect, collapsed, onToggle }: {
 }
 
 // ─── Login Screen ─────────────────────────────────────────────────
-function AdminLogin({ onLogin }: { onLogin: (u: string, p: string) => boolean }) {
+function AdminLogin({ onLogin, isPending }: { onLogin: (u: string, p: string) => Promise<{ success: boolean; message?: string }>; isPending: boolean }) {
   const [username, setUsername] = useState("");
   const [password, setPassword] = useState("");
   const [showPw, setShowPw] = useState(false);
   const [error, setError] = useState("");
   const [shaking, setShaking] = useState(false);
 
-  const handleSubmit = (e: React.FormEvent) => {
+  const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!onLogin(username, password)) {
-      setError("Invalid credentials");
+    if (isPending) return;
+    const res = await onLogin(username, password);
+    if (!res.success) {
+      setError(res.message || "Invalid credentials");
       setShaking(true);
       setTimeout(() => setShaking(false), 500);
     }
@@ -457,7 +467,8 @@ function AdminLogin({ onLogin }: { onLogin: (u: string, p: string) => boolean })
                 type="text"
                 value={username}
                 onChange={(e) => { setUsername(e.target.value); setError(""); }}
-                className="w-full text-sm rounded-xl px-3 py-2.5 bg-slate-100 dark:bg-slate-800/60 border border-slate-200 dark:border-slate-700/60 text-slate-800 dark:text-white outline-none focus:border-purple-500/60 transition-colors"
+                disabled={isPending}
+                className="w-full text-sm rounded-xl px-3 py-2.5 bg-slate-100 dark:bg-slate-800/60 border border-slate-200 dark:border-slate-700/60 text-slate-800 dark:text-white outline-none focus:border-purple-500/60 transition-colors disabled:opacity-50"
                 placeholder="Enter username"
               />
             </div>
@@ -468,13 +479,15 @@ function AdminLogin({ onLogin }: { onLogin: (u: string, p: string) => boolean })
                   type={showPw ? "text" : "password"}
                   value={password}
                   onChange={(e) => { setPassword(e.target.value); setError(""); }}
-                  className="w-full text-sm rounded-xl px-3 py-2.5 pr-10 bg-slate-100 dark:bg-slate-800/60 border border-slate-200 dark:border-slate-700/60 text-slate-800 dark:text-white outline-none focus:border-purple-500/60 transition-colors"
+                  disabled={isPending}
+                  className="w-full text-sm rounded-xl px-3 py-2.5 pr-10 bg-slate-100 dark:bg-slate-800/60 border border-slate-200 dark:border-slate-700/60 text-slate-800 dark:text-white outline-none focus:border-purple-500/60 transition-colors disabled:opacity-50"
                   placeholder="••••••••"
                 />
                 <button
                   type="button"
                   onClick={() => setShowPw(!showPw)}
-                  className="absolute right-3 top-1/2 -translate-y-1/2 text-slate-400 hover:text-slate-600 transition-colors"
+                  disabled={isPending}
+                  className="absolute right-3 top-1/2 -translate-y-1/2 text-slate-400 hover:text-slate-600 transition-colors disabled:opacity-50"
                 >
                   {showPw ? <EyeOff size={15} /> : <Eye size={15} />}
                 </button>
@@ -496,9 +509,11 @@ function AdminLogin({ onLogin }: { onLogin: (u: string, p: string) => boolean })
 
             <button
               type="submit"
-              className="w-full py-2.5 rounded-xl bg-gradient-to-r from-purple-600 to-indigo-600 text-white text-sm font-semibold shadow-md hover:shadow-lg hover:shadow-purple-500/25 hover:scale-[1.02] active:scale-[0.98] transition-all duration-200 flex items-center justify-center gap-2 cursor-pointer mt-2"
+              disabled={isPending}
+              className="w-full py-2.5 rounded-xl bg-gradient-to-r from-purple-600 to-indigo-600 text-white text-sm font-semibold shadow-md hover:shadow-lg hover:shadow-purple-500/25 hover:scale-[1.02] active:scale-[0.98] transition-all duration-200 flex items-center justify-center gap-2 cursor-pointer mt-2 disabled:opacity-50"
             >
-              <Lock size={13} /> Authenticate
+              {isPending ? <Loader2 className="w-4 h-4 animate-spin" /> : <Lock size={13} />}
+              {isPending ? "Authenticating..." : "Authenticate"}
             </button>
           </form>
         </div>
@@ -914,10 +929,33 @@ function CRUDTab<T extends { id: number }>({
   );
 }
 
+// ─── Tab: Squads (tRPC) ───────────────────────────────────────────
+function SquadsTab() {
+  return (
+    <CRUDTab
+      label="Squads"
+      icon={Briefcase}
+      color="text-cyan-500"
+      query={trpc.admin.getAllSquads.useQuery}
+      deleteMutation={trpc.admin.deleteSquad.useMutation}
+      mutateArgBuilder={(id) => ({ squadId: id })}
+      searchPlaceholder="Search by project name or author..."
+      emptyMessage="No squad posts found."
+      columns={[
+        { key: "projectName", label: "Project", render: (r: { projectName: string }) => <span className="font-semibold text-slate-800 dark:text-slate-200 max-w-[160px] truncate block">{r.projectName}</span> },
+        { key: "login", label: "Author" },
+        { key: "members", label: "Members", render: (r: { currentMembers: number; maxMembers: number }) => <Badge color="cyan">{r.currentMembers} / {r.maxMembers}</Badge> },
+        { key: "status", label: "Status", render: (r: { status: string }) => <Badge color={r.status === "open" ? "green" : "red"}>{r.status}</Badge> },
+        { key: "createdAt", label: "Date", render: (r: { createdAt: string }) => new Date(r.createdAt).toLocaleDateString() },
+      ]}
+    />
+  );
+}
+
 // ─── Main Admin Page ──────────────────────────────────────────────
 export default function Admin() {
   const isDemo = localStorage.getItem("is_demo_mode") === "true";
-  const { isAdmin, login, logout } = useAdminAuth();
+  const { isAdmin, isPending, login, logout } = useAdminAuth();
   const [activeTab, setActiveTab] = useState("dashboard");
   const [sidebarCollapsed, setSidebarCollapsed] = useState(false);
 
@@ -933,7 +971,7 @@ export default function Admin() {
     );
   }
 
-  if (!isAdmin) return <AdminLogin onLogin={login} />;
+  if (!isAdmin) return <AdminLogin onLogin={login} isPending={isPending} />;
 
   const sidebarW = sidebarCollapsed ? 64 : 220;
   const activeLabel = sidebarItems.find((i) => i.id === activeTab)?.label ?? "Dashboard";
@@ -942,6 +980,7 @@ export default function Admin() {
     switch (activeTab) {
       case "dashboard": return <DashboardTab />;
       case "students": return <StudentsTab />;
+      case "squads": return <SquadsTab />;
       case "posts":
         return (
           <CRUDTab

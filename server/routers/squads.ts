@@ -2,8 +2,8 @@ import { z } from "zod";
 import { TRPCError } from "@trpc/server";
 import { createRouter, authedQuery, rateLimitedAuthedMutation } from "../middleware.js";
 import { getDb } from "../queries/connection.js";
-import { squadPosts, squadRequests, users } from "../../db/schema.js";
-import { eq, and, desc } from "drizzle-orm";
+import { squadPosts, squadRequests, users, notifications } from "../../db/schema.js";
+import { eq, and, desc, sql } from "drizzle-orm";
 import { env } from "../lib/env.js";
 const JS_TRACK_PROJECTS = [
   { id: "make-your-game", name: "Make Your Game", maxMembers: 2 },
@@ -21,13 +21,23 @@ const GO_TRACK_PROJECTS = [
   { id: "forum", name: "Forum", maxMembers: 3 }
 ];
 
+const MOCK_GUEST_POSTS: any[] = [];
+const MOCK_GUEST_REQUESTS: any[] = [];
+
 export const squadsRouter = createRouter({
   // 1. Fetch available active projects based on user's database track
   getAvailableProjects: authedQuery.query(async ({ ctx }) => {
-    // Guest bypass
-    if (ctx.user.id === 999999 || !ctx.intraToken) {
-      console.log("[Squads Router] Returning JS track projects for Guest account or missing token");
-      return JS_TRACK_PROJECTS.sort((a, b) => a.name.localeCompare(b.name));
+  // 🛑 GUEST BYPASS: Return a mock list of all projects for demo purposes
+    if (ctx.user.id === 999999) {
+      return [
+        { id: "go-reloaded", name: "Go Reloaded", status: "in_progress" },
+        { id: "ascii-art", name: "Ascii-Art", status: "in_progress" },
+        { id: "ascii-art-web", name: "Ascii-Art-Web", status: "in_progress" },
+        { id: "graphql", name: "GraphQL", status: "in_progress" },
+        { id: "make-your-game", name: "Make Your Game", status: "in_progress" },
+        { id: "social-network", name: "Social Network", status: "in_progress" },
+        { id: "forum", name: "Forum", status: "in_progress" }
+      ];
     }
 
     let lastPiscine: "JS" | "Go" = "JS"; // default fallback
@@ -98,11 +108,11 @@ export const squadsRouter = createRouter({
 
       if (gqlRes.ok) {
         const gqlData = (await gqlRes.json()) as any;
-        
+
         if (gqlData?.data?.event && Array.isArray(gqlData.data.event)) {
           // Filter by active track path
           const trackKeyword = lastPiscine === "Go" ? "/go" : "/js";
-          
+
           const filteredEvents = gqlData.data.event.filter((ev: any) => {
             const evPath = ev.path?.toLowerCase() || "";
             // Keep if path includes the track keyword, and ensure it's not a piscine exercise
@@ -111,7 +121,7 @@ export const squadsRouter = createRouter({
 
           // 3. Deduplicate Results using Map
           const uniqueProjectsMap = new Map();
-          
+
           filteredEvents.forEach((ev: any) => {
             if (ev.object && ev.object.name) {
               const projectId = ev.object.name; // Deduplicate by name (e.g. multiple ascii-art-fs entries)
@@ -131,10 +141,10 @@ export const squadsRouter = createRouter({
           fetchedProjects.sort((a: any, b: any) => a.name.localeCompare(b.name));
 
           if (fetchedProjects.length > 0) {
-             console.log(`[Squads Router] Successfully fetched, filtered, and deduplicated ${fetchedProjects.length} projects from Zone API`);
-             return fetchedProjects;
+            console.log(`[Squads Router] Successfully fetched, filtered, and deduplicated ${fetchedProjects.length} projects from Zone API`);
+            return fetchedProjects;
           } else {
-             console.log(`[Squads Router] Filtered projects resulted in 0 items. Falling back.`);
+            console.log(`[Squads Router] Filtered projects resulted in 0 items. Falling back.`);
           }
         }
       }
@@ -159,6 +169,23 @@ export const squadsRouter = createRouter({
       })
     )
     .mutation(async ({ ctx, input }) => {
+      if (ctx.user.id === 999999) {
+        const mockPost = {
+          id: Math.floor(Math.random() * 100000) + 900000,
+          authorId: 999999,
+          projectId: input.projectId,
+          projectName: input.projectName,
+          description: input.description || null,
+          currentMembers: 1,
+          maxMembers: input.maxMembers,
+          status: "open" as "open" | "closed",
+          createdAt: new Date(),
+          acceptedMembers: [] as { login: string; avatarUrl: string | null }[],
+        };
+        MOCK_GUEST_POSTS.push(mockPost);
+        return mockPost;
+      }
+
       const db = getDb();
       const [newPost] = await db
         .insert(squadPosts)
@@ -209,31 +236,106 @@ export const squadsRouter = createRouter({
       .where(eq(squadRequests.applicantId, ctx.user.id));
 
     const requestMap = new Map(userRequests.map((r) => [r.postId, r.status]));
+    MOCK_GUEST_REQUESTS.filter(r => r.applicantId === ctx.user.id).forEach(r => {
+      requestMap.set(r.postId, r.status);
+    });
 
-    return posts.map((post) => ({
+    const acceptedRequests = await db
+      .select({
+        postId: squadRequests.postId,
+        login: users.login,
+        avatarUrl: users.avatarUrl,
+      })
+      .from(squadRequests)
+      .innerJoin(users, eq(squadRequests.applicantId, users.id))
+      .where(eq(squadRequests.status, "accepted"));
+
+    const acceptedMap = new Map<number, { login: string, avatarUrl: string | null }[]>();
+    for (const req of acceptedRequests) {
+      if (!acceptedMap.has(req.postId)) acceptedMap.set(req.postId, []);
+      acceptedMap.get(req.postId)!.push({ login: req.login, avatarUrl: req.avatarUrl });
+    }
+
+    const pendingRequests = await db
+      .select({
+        postId: squadRequests.postId,
+        count: sql<number>`cast(count(${squadRequests.id}) as int)`,
+      })
+      .from(squadRequests)
+      .where(eq(squadRequests.status, "pending"))
+      .groupBy(squadRequests.postId);
+
+    const pendingCountMap = new Map<number, number>();
+    for (const p of pendingRequests) {
+      pendingCountMap.set(p.postId, p.count);
+    }
+
+    let result = posts.map((post) => ({
       ...post,
       currentUserRequestStatus: requestMap.get(post.id) || null,
+      acceptedMembers: acceptedMap.get(post.id) || [],
+      pendingRequestsCount: pendingCountMap.get(post.id) || 0,
     }));
+
+    const mockBoardPosts = MOCK_GUEST_POSTS.map(p => ({
+      ...p,
+      authorLogin: "Guest User",
+      authorAvatarUrl: null,
+      currentUserRequestStatus: MOCK_GUEST_REQUESTS.find(r => r.postId === p.id && r.applicantId === ctx.user.id)?.status || null,
+      acceptedMembers: p.acceptedMembers || [],
+      pendingRequestsCount: MOCK_GUEST_REQUESTS.filter(r => r.postId === p.id && r.status === "pending").length,
+    }));
+    result = [...mockBoardPosts, ...result];
+
+    return result;
   }),
 
-  // 4. Apply to a squad post
-  applyToSquad: rateLimitedAuthedMutation
+  // 4. Toggle application to a squad post
+  toggleSquadApplication: rateLimitedAuthedMutation
     .input(z.object({ postId: z.number() }))
     .mutation(async ({ ctx, input }) => {
+      const isMockPost = MOCK_GUEST_POSTS.some(p => p.id === input.postId);
+      if (isMockPost || ctx.user.id === 999999) {
+        const existingIdx = MOCK_GUEST_REQUESTS.findIndex(r => r.postId === input.postId && r.applicantId === ctx.user.id);
+        if (existingIdx !== -1) {
+          const req = MOCK_GUEST_REQUESTS[existingIdx];
+          if (req.status === "pending") {
+            MOCK_GUEST_REQUESTS.splice(existingIdx, 1);
+            return { action: "cancelled" };
+          }
+          throw new TRPCError({ code: "BAD_REQUEST", message: "Cannot cancel a processed application" });
+        }
+
+        const db = getDb();
+        let login = "Guest User";
+        let avatarUrl = null;
+        if (ctx.user.id !== 999999) {
+          const [dbUser] = await db.select({ login: users.login, avatarUrl: users.avatarUrl }).from(users).where(eq(users.id, ctx.user.id));
+          if (dbUser) {
+            login = dbUser.login;
+            avatarUrl = dbUser.avatarUrl;
+          }
+        }
+        
+        const mockReq = {
+          id: Math.floor(Math.random() * 100000) + 900000,
+          postId: input.postId,
+          applicantId: ctx.user.id,
+          status: "pending" as "pending" | "accepted" | "rejected",
+          createdAt: new Date(),
+          applicantLogin: login,
+          applicantAvatarUrl: avatarUrl,
+        };
+        MOCK_GUEST_REQUESTS.push(mockReq);
+        return { action: "applied", request: mockReq };
+      }
+
       const db = getDb();
 
-      // Check post exists and is open
+      // Check post exists
       const [post] = await db.select().from(squadPosts).where(eq(squadPosts.id, input.postId));
       if (!post) {
         throw new TRPCError({ code: "NOT_FOUND", message: "Squad post not found" });
-      }
-      if (post.status !== "open") {
-        throw new TRPCError({ code: "BAD_REQUEST", message: "This squad is already closed" });
-      }
-
-      // Check user is not the author
-      if (post.authorId === ctx.user.id) {
-        throw new TRPCError({ code: "BAD_REQUEST", message: "You cannot apply to your own squad" });
       }
 
       // Check if user already applied
@@ -248,10 +350,20 @@ export const squadsRouter = createRouter({
         );
 
       if (existingRequest) {
-        throw new TRPCError({ code: "BAD_REQUEST", message: "You have already applied to this squad" });
+        if (existingRequest.status === "pending") {
+          await db.delete(squadRequests).where(eq(squadRequests.id, existingRequest.id));
+          return { action: "cancelled" };
+        }
+        throw new TRPCError({ code: "BAD_REQUEST", message: "Cannot cancel a processed application" });
       }
 
-      // Create request
+      if (post.status !== "open") {
+        throw new TRPCError({ code: "BAD_REQUEST", message: "This squad is already closed" });
+      }
+      if (post.authorId === ctx.user.id) {
+        throw new TRPCError({ code: "BAD_REQUEST", message: "You cannot apply to your own squad" });
+      }
+
       const [newRequest] = await db
         .insert(squadRequests)
         .values({
@@ -261,13 +373,32 @@ export const squadsRouter = createRouter({
         })
         .returning();
 
-      return newRequest;
+      if (ctx.user.id !== 999999) {
+        await db.insert(notifications).values({
+          userId: post.authorId,
+          senderId: ctx.user.id,
+          type: "SQUAD_APPLY",
+          postId: input.postId,
+          isRead: false,
+        });
+      }
+
+      return { action: "applied", request: newRequest };
     }),
 
   // 5. Get incoming requests for a post (author only)
   getRequests: authedQuery
     .input(z.object({ postId: z.number() }))
     .query(async ({ ctx, input }) => {
+      const mockPost = MOCK_GUEST_POSTS.find(p => p.id === input.postId);
+      if (mockPost) {
+        if (mockPost.authorId !== ctx.user.id) {
+          throw new TRPCError({ code: "FORBIDDEN", message: "Only the author can view requests" });
+        }
+        const mockReqsForThisPost = MOCK_GUEST_REQUESTS.filter(r => r.postId === input.postId);
+        return mockReqsForThisPost.sort((a, b) => new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime());
+      }
+
       const db = getDb();
 
       // Verify post exists and user is the author
@@ -295,7 +426,11 @@ export const squadsRouter = createRouter({
         .where(eq(squadRequests.postId, input.postId))
         .orderBy(desc(squadRequests.createdAt));
 
-      return requests;
+      const mockReqsForThisPost = MOCK_GUEST_REQUESTS.filter(r => r.postId === input.postId);
+      const combined = [...mockReqsForThisPost, ...requests];
+      combined.sort((a, b) => new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime());
+
+      return combined;
     }),
 
   // 6. Accept or reject an application (author only)
@@ -307,6 +442,56 @@ export const squadsRouter = createRouter({
       })
     )
     .mutation(async ({ ctx, input }) => {
+      const mockReqIdx = MOCK_GUEST_REQUESTS.findIndex(r => r.id === input.requestId);
+      if (mockReqIdx !== -1) {
+        const mockReq = MOCK_GUEST_REQUESTS[mockReqIdx];
+        if (input.action === "reject") {
+          mockReq.status = "rejected";
+          return { success: true, action: "rejected" as "accept" | "reject" };
+        } else {
+          mockReq.status = "accepted";
+          const mockPostIdx = MOCK_GUEST_POSTS.findIndex(p => p.id === mockReq.postId);
+          let newMembers = 2;
+          let newStatus = "open" as "open" | "closed";
+          if (mockPostIdx !== -1) {
+            MOCK_GUEST_POSTS[mockPostIdx].currentMembers += 1;
+            if (!MOCK_GUEST_POSTS[mockPostIdx].acceptedMembers) MOCK_GUEST_POSTS[mockPostIdx].acceptedMembers = [];
+            MOCK_GUEST_POSTS[mockPostIdx].acceptedMembers.push({
+              login: mockReq.applicantLogin,
+              avatarUrl: mockReq.applicantAvatarUrl
+            });
+            newMembers = MOCK_GUEST_POSTS[mockPostIdx].currentMembers;
+            if (newMembers >= MOCK_GUEST_POSTS[mockPostIdx].maxMembers) {
+              MOCK_GUEST_POSTS[mockPostIdx].status = "closed";
+              newStatus = "closed";
+              MOCK_GUEST_REQUESTS.forEach(r => {
+                if (r.postId === mockReq.postId && r.status === "pending") r.status = "rejected";
+              });
+            }
+          } else {
+            const db = getDb();
+            const [post] = await db.select().from(squadPosts).where(eq(squadPosts.id, mockReq.postId));
+            if (post) {
+              newMembers = post.currentMembers + 1;
+              newStatus = newMembers >= post.maxMembers ? "closed" : "open";
+              await db.update(squadPosts).set({ currentMembers: newMembers, status: newStatus }).where(eq(squadPosts.id, post.id));
+              if (newStatus === "closed") {
+                await db.update(squadRequests).set({ status: "rejected" }).where(and(eq(squadRequests.postId, post.id), eq(squadRequests.status, "pending")));
+              }
+            }
+          }
+          return { success: true, action: "accepted" as "accept" | "reject", newCurrentMembers: newMembers, newStatus };
+        }
+      }
+
+      if (ctx.user.id === 999999) {
+        if (input.action === "reject") {
+          return { success: true, action: "rejected" as "accept" | "reject" };
+        } else {
+          return { success: true, action: "accepted" as "accept" | "reject", newCurrentMembers: 2, newStatus: "open" as "open" | "closed" };
+        }
+      }
+
       const db = getDb();
 
       return db.transaction(async (tx) => {
@@ -392,6 +577,12 @@ export const squadsRouter = createRouter({
   deletePost: rateLimitedAuthedMutation
     .input(z.object({ postId: z.number() }))
     .mutation(async ({ ctx, input }) => {
+      if (ctx.user.id === 999999) {
+        const idx = MOCK_GUEST_POSTS.findIndex((p) => p.id === input.postId);
+        if (idx !== -1) MOCK_GUEST_POSTS.splice(idx, 1);
+        return { success: true };
+      }
+
       const db = getDb();
       const [post] = await db
         .select()
@@ -423,6 +614,27 @@ export const squadsRouter = createRouter({
       })
     )
     .mutation(async ({ ctx, input }) => {
+      if (ctx.user.id === 999999) {
+        const idx = MOCK_GUEST_POSTS.findIndex((p) => p.id === input.postId);
+        if (idx !== -1) {
+          MOCK_GUEST_POSTS[idx].description = input.description || null;
+          MOCK_GUEST_POSTS[idx].maxMembers = input.maxMembers;
+          MOCK_GUEST_POSTS[idx].status = MOCK_GUEST_POSTS[idx].currentMembers >= input.maxMembers ? "closed" : "open";
+          return MOCK_GUEST_POSTS[idx];
+        }
+        return {
+          id: input.postId,
+          authorId: 999999,
+          projectId: "demo-project",
+          projectName: "Demo Project",
+          description: input.description || null,
+          currentMembers: 1,
+          maxMembers: input.maxMembers,
+          status: "open" as "open" | "closed",
+          createdAt: new Date(),
+        };
+      }
+
       const db = getDb();
       return db.transaction(async (tx) => {
         const [post] = await tx
@@ -504,11 +716,59 @@ export const squadsRouter = createRouter({
         .where(eq(squadRequests.applicantId, ctx.user.id));
 
       const requestMap = new Map(userRequests.map((r) => [r.postId, r.status]));
+      MOCK_GUEST_REQUESTS.filter(r => r.applicantId === ctx.user.id).forEach(r => {
+        requestMap.set(r.postId, r.status);
+      });
 
-      return posts.map((post) => ({
+      const acceptedRequests = await db
+        .select({
+          postId: squadRequests.postId,
+          login: users.login,
+          avatarUrl: users.avatarUrl,
+        })
+        .from(squadRequests)
+        .innerJoin(users, eq(squadRequests.applicantId, users.id))
+        .where(eq(squadRequests.status, "accepted"));
+
+      const acceptedMap = new Map<number, { login: string, avatarUrl: string | null }[]>();
+      for (const req of acceptedRequests) {
+        if (!acceptedMap.has(req.postId)) acceptedMap.set(req.postId, []);
+        acceptedMap.get(req.postId)!.push({ login: req.login, avatarUrl: req.avatarUrl });
+      }
+
+      const pendingRequests = await db
+        .select({
+          postId: squadRequests.postId,
+          count: sql<number>`cast(count(${squadRequests.id}) as int)`,
+        })
+        .from(squadRequests)
+        .where(eq(squadRequests.status, "pending"))
+        .groupBy(squadRequests.postId);
+
+      const pendingCountMap = new Map<number, number>();
+      for (const p of pendingRequests) {
+        pendingCountMap.set(p.postId, p.count);
+      }
+
+      let result = posts.map((post) => ({
         ...post,
         currentUserRequestStatus: requestMap.get(post.id) || null,
+        acceptedMembers: acceptedMap.get(post.id) || [],
+        pendingRequestsCount: pendingCountMap.get(post.id) || 0,
       }));
+
+      if (input.authorId === 999999) {
+        const mockBoardPosts = MOCK_GUEST_POSTS.map((p) => ({
+          ...p,
+          authorLogin: "Guest User",
+          authorAvatarUrl: null,
+          currentUserRequestStatus: MOCK_GUEST_REQUESTS.find(r => r.postId === p.id && r.applicantId === ctx.user.id)?.status || null,
+          acceptedMembers: p.acceptedMembers || [],
+          pendingRequestsCount: MOCK_GUEST_REQUESTS.filter(r => r.postId === p.id && r.status === "pending").length,
+        }));
+        result = [...mockBoardPosts, ...result];
+      }
+
+      return result;
     }),
 });
-

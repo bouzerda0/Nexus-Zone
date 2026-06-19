@@ -116,7 +116,45 @@ export const authRouter = createRouter({
         );
         return { success: true, user: guestUser };
       }
- 
+
+      // Dev-only login bypass for seeded users
+      if (process.env.NODE_ENV !== "production" && input.password === "testpassword123") {
+        const db = getDb();
+        const [localUser] = await db.select().from(users).where(eq(users.login, input.identifier));
+        if (localUser) {
+          const sessionToken = await new SignJWT({ userId: localUser.id })
+            .setProtectedHeader({ alg: "HS256" })
+            .setIssuedAt()
+            .setExpirationTime("30d")
+            .sign(new TextEncoder().encode(env.jwtSecret));
+
+          const opts = getSessionCookieOptions(ctx.req.headers);
+          ctx.resHeaders.append(
+            "set-cookie",
+            cookie.serialize(Session.cookieName, sessionToken, {
+              httpOnly: opts.httpOnly,
+              path: opts.path,
+              sameSite: opts.sameSite?.toLowerCase() as "lax" | "none",
+              secure: opts.secure,
+              maxAge: 30 * 24 * 60 * 60, // 30 days
+            })
+          );
+
+          ctx.resHeaders.append(
+            "set-cookie",
+            cookie.serialize("intra_token", "fake-token", {
+              httpOnly: opts.httpOnly,
+              path: opts.path,
+              sameSite: opts.sameSite?.toLowerCase() as "lax" | "none",
+              secure: opts.secure,
+              maxAge: 30 * 24 * 60 * 60, // 30 days
+            })
+          );
+
+          return { success: true, user: localUser };
+        }
+      }
+
       // 1. Validate ENV Var
       const domain = process.env.VITE_INTRA_DOMAIN || process.env.INTRA_DOMAIN;
 

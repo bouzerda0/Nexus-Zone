@@ -2,6 +2,7 @@ import { ErrorMessages } from "../contracts/constants.js";
 import { initTRPC, TRPCError } from "@trpc/server";
 import superjson from "superjson";
 import type { TrpcContext } from "./context.js";
+import { env } from "./lib/env.js";
 
 const t = initTRPC.context<TrpcContext>().create({
   transformer: superjson,
@@ -27,7 +28,21 @@ function requireRole(role: string) {
   return t.middleware(async (opts) => {
     const { ctx, next } = opts;
 
-    if (!ctx.user || ctx.user.role !== role) {
+    if (!ctx.user) {
+      throw new TRPCError({
+        code: "UNAUTHORIZED",
+        message: ErrorMessages.unauthenticated,
+      });
+    }
+
+    if (role === "admin") {
+      if (!ctx.user.email || !env.adminEmails.includes(ctx.user.email.toLowerCase())) {
+        throw new TRPCError({
+          code: "UNAUTHORIZED",
+          message: "Unauthorized: Access denied.",
+        });
+      }
+    } else if (ctx.user.role !== role) {
       throw new TRPCError({
         code: "FORBIDDEN",
         message: ErrorMessages.insufficientRole,

@@ -340,12 +340,11 @@ export type HabitatProfile = typeof habitatProfiles.$inferSelect;
 
 export const notifications = pgTable("notifications", {
   id: serial("id").primaryKey(),
-  userId: integer("userId").notNull(),
-  title: varchar("title", { length: 255 }).notNull(),
-  message: text("message").notNull(),
-  type: notificationTypeEnum("type").notNull(),
-  read: boolean("read").default(false).notNull(),
-  link: varchar("link", { length: 512 }),
+  userId: integer("userId").notNull().references(() => users.id),
+  senderId: integer("senderId").notNull().references(() => users.id),
+  type: varchar("type", { length: 255 }).notNull(),
+  postId: integer("postId").notNull().references(() => squadPosts.id, { onDelete: "cascade" }),
+  isRead: boolean("isRead").default(false).notNull(),
   createdAt: timestamp("createdAt").defaultNow().notNull(),
 });
 

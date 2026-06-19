@@ -6,19 +6,26 @@ import { getDb } from "../queries/connection.js";
 import { users } from "../../db/schema.js";
 import { eq } from "drizzle-orm";
 
-// ── GraphQL query: profile + XP transactions (excludes piscine) ──────
 const PROFILE_AND_XP_QUERY = `
   query {
     user {
       id
       login
       attrs
+      events(
+        where: { event: { path: { _nlike: "%piscine%" } } }
+        order_by: { level: desc }
+        limit: 1
+      ) {
+        level
+      }
       xp_transactions: transactions(
         where: {
           type: { _eq: "xp" }
           path: { _nlike: "%piscine%" }
         }
         order_by: { createdAt: desc }
+        limit: 1000
       ) {
         amount
         path
@@ -28,24 +35,30 @@ const PROFILE_AND_XP_QUERY = `
         where: {
           type: { _like: "skill_%" }
         }
+        limit: 1000
       ) {
         type
         amount
         createdAt
+      }
+      level_transactions: transactions(
+        where: {
+          type: { _eq: "level" }
+          path: { _nlike: "%piscine%" }
+        }
+        order_by: { amount: desc }
+        limit: 1
+      ) {
+        amount
       }
     }
   }
 `;
 
 export const zone01Router = createRouter({
-  /**
-   * getProfile — Publicly viewable profile query based on the local database.
-   * Returns empty XP and transactions since we no longer demand the intra password.
-   */
   getProfile: authedQuery
     .input(z.object({ id: z.number().optional(), login: z.string().optional() }))
     .query(async ({ input, ctx }) => {
-      console.log("SERVER DEBUG - Received input:", input);
       const db = getDb();
       let user;
 
@@ -65,24 +78,24 @@ export const zone01Router = createRouter({
       }
 
       if (!ctx.intraToken) {
-        console.error("SERVER DEBUG - Missing intraToken! Cannot fetch public profile without auth token.");
         throw new TRPCError({
           code: "UNAUTHORIZED",
           message: "Missing Intra token. Cannot fetch profile data.",
         });
       }
 
-      // Fetch real data from GraphQL
       const PUBLIC_PROFILE_QUERY = `
         query getPublicProfile($login: String!) {
           user(where: {login: {_eq: $login}}) {
             attrs
-            events {
-              event {
-                path
-              }
+            events(
+              where: { event: { path: { _nlike: "%piscine%" } } }
+              order_by: { level: desc }
+              limit: 1
+            ) {
+              level
             }
-            all_transactions: transactions {
+            all_transactions: transactions(limit: 1000) {
               path
             }
             xp_transactions: transactions(
@@ -91,6 +104,7 @@ export const zone01Router = createRouter({
                 path: { _nlike: "%piscine%" }
               }
               order_by: { createdAt: desc }
+              limit: 1000
             ) {
               amount
               path
@@ -100,6 +114,7 @@ export const zone01Router = createRouter({
               where: {
                 type: { _like: "skill_%" }
               }
+              limit: 1000
             ) {
               type
               amount
@@ -120,12 +135,11 @@ export const zone01Router = createRouter({
       `;
 
       try {
-        console.log("SENDING GQL QUERY:", PUBLIC_PROFILE_QUERY, "VARIABLES:", { login: user.login });
         const fetchWithRetry = async (url: string, options: any, retries = 3) => {
           for (let i = 0; i < retries; i++) {
             try {
               const controller = new AbortController();
-              const timeoutId = setTimeout(() => controller.abort(), 10000); // 10s timeout
+              const timeoutId = setTimeout(() => controller.abort(), 10000);
               const res = await fetch(url, { ...options, signal: controller.signal });
               clearTimeout(timeoutId);
               return res;
@@ -150,16 +164,13 @@ export const zone01Router = createRouter({
         });
 
         if (!gqlRes.ok) {
-          const text = await gqlRes.text();
-          console.error("SERVER DEBUG - Intra Fetch Failed:", text);
           throw new Error("Failed to reach Zone01 API");
         }
 
         const gqlData = (await gqlRes.json()) as any;
         
         if (gqlData.errors) {
-          console.error("GraphQL Error:", gqlData.errors);
-          throw new Error("GraphQL validation failed: " + JSON.stringify(gqlData.errors));
+          throw new Error("GraphQL validation failed");
         }
 
         const zoneUser = gqlData.data?.user?.[0];
@@ -215,19 +226,11 @@ export const zone01Router = createRouter({
             createdAt: tx.createdAt,
           }));
 
-        // Sort descending: newest to oldest
         projects.sort((a: any, b: any) => new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime());
 
         let parsedCohort: string | null = null;
         let rawCohortName: string | null = null;
 
-        console.log("SERVER DEBUG - Full Events Data:", "[REDACTED]");
-
-        if (zoneUser.events && Array.isArray(zoneUser.events)) {
-          zoneUser.events.forEach((e: any) => console.log("Event Path Found:", e.event?.path));
-        }
-
-        // Try extracting from groups first
         if (zoneUser.groups && Array.isArray(zoneUser.groups)) {
           const cohortGroup = zoneUser.groups.find((g: any) => 
             g.group?.path?.toLowerCase().includes("cohort")
@@ -239,12 +242,6 @@ export const zone01Router = createRouter({
           }
         }
 
-        console.log("SERVER DEBUG - All Transaction Paths:", "[REDACTED]");
-
-        console.log("SERVER DEBUG - Extracted Cohort Number:", parsedCohort);
-
-        console.log("SERVER DEBUG - Full User Attrs Object:", "[REDACTED FOR PII]");
-
         let admissionDateIso: string | null = null;
         if (zoneUser.xp_transactions && zoneUser.xp_transactions.length > 0) {
           const sortedTxs = [...zoneUser.xp_transactions].sort(
@@ -253,7 +250,6 @@ export const zone01Router = createRouter({
           admissionDateIso = sortedTxs[0].createdAt;
         }
 
-        // Fallback to attrs if needed
         if (!parsedCohort && zoneUser.attrs) {
           const rawCohort = zoneUser.attrs.cohort || zoneUser.attrs.promo || zoneUser.attrs.Promo;
           if (typeof rawCohort === "string") {
@@ -267,13 +263,12 @@ export const zone01Router = createRouter({
         }
 
         let finalTotalXp = totalXp;
-        let finalLevel = zoneUser.level_transactions?.[0]?.amount ?? 0;
+        let finalLevel = zoneUser.events?.[0]?.level ?? zoneUser.level_transactions?.[0]?.amount ?? 0;
         let finalCohort = parsedCohort;
         let finalSkillsData = zoneUser.skill_transactions || [];
         let finalProjectsData = projects;
         
-        // If viewing own profile, cache the data
-        if (user.login === ctx.user?.login && finalTotalXp > 0) {
+        if (finalTotalXp > 0) {
            await db.update(users).set({
              totalXp: finalTotalXp,
              level: finalLevel.toString(),
@@ -281,8 +276,7 @@ export const zone01Router = createRouter({
              skillsData: finalSkillsData,
              projectsData: finalProjectsData
            }).where(eq(users.id, user.id));
-        } else if (user.login !== ctx.user?.login && finalTotalXp === 0) {
-           // If viewing someone else and GraphQL returned empty due to RLS, use cache
+        } else if (finalTotalXp === 0) {
            if ((user.totalXp ?? 0) > 0) {
              finalTotalXp = user.totalXp ?? 0;
              finalLevel = typeof user.level === 'string' ? parseFloat(user.level) : (user.level ?? 0);
@@ -299,7 +293,7 @@ export const zone01Router = createRouter({
           lastName: zoneUser.attrs?.lastName || "",
           avatarUrl: user.avatarUrl,
           totalXp: finalTotalXp,
-          recentTransactions, // We can optionally cache this, but it's just a slice of projects
+          recentTransactions,
           projects: finalProjectsData,
           skillsData: finalSkillsData,
           bio: user.bio,
@@ -314,19 +308,30 @@ export const zone01Router = createRouter({
           level: finalLevel,
         };
       } catch (err: any) {
-        console.error("SERVER DEBUG - Exact Error:", err);
-        console.error("GraphQL profile fetch error:", err);
-        throw new TRPCError({
-          code: "INTERNAL_SERVER_ERROR",
-          message: "Failed to fetch from Intra: " + err.message,
-        });
+        return {
+          id: user.id,
+          login: user.login,
+          firstName: "User",
+          lastName: "",
+          avatarUrl: user.avatarUrl,
+          totalXp: user.totalXp ?? 0,
+          recentTransactions: [],
+          projects: (user.projectsData as any) || [],
+          skillsData: (user.skillsData as any) || [],
+          bio: user.bio || "",
+          githubUrl: user.githubUrl,
+          linkedinUrl: user.linkedinUrl,
+          discordUsername: user.discordUsername,
+          portfolioUrl: user.portfolioUrl,
+          skills: user.skills,
+          cohort: user.cohort || null,
+          cohortName: null,
+          admissionDate: null,
+          level: typeof user.level === 'string' ? parseFloat(user.level) : (user.level ?? 0),
+        };
       }
     }),
 
-  /**
-   * fetchProfile — Authenticates against Zone 01 API, fetches profile + XP.
-   * Requires the user's Zone 01 credentials (one-time fetch, JWT is not stored).
-   */
   fetchProfile: authedQuery
     .input(
       z.object({
@@ -344,7 +349,6 @@ export const zone01Router = createRouter({
         });
       }
 
-      // ── Step 1: Authenticate to get JWT ────────────────────────
       const encodedCredentials = Buffer.from(
         `${input.identifier}:${input.password}`,
         "utf-8"
@@ -362,7 +366,6 @@ export const zone01Router = createRouter({
           body: JSON.stringify({}),
         });
       } catch (error) {
-        console.error("Zone01 auth fetch failed:", error);
         throw new TRPCError({
           code: "INTERNAL_SERVER_ERROR",
           message: "Failed to reach Zone 01 authentication server",
@@ -376,7 +379,6 @@ export const zone01Router = createRouter({
         });
       }
 
-      // Parse JWT from response (can be raw string or JSON object)
       let jwt = "";
       try {
         const text = await signinRes.text();
@@ -393,7 +395,6 @@ export const zone01Router = createRouter({
         });
       }
 
-      // ── Step 2: GraphQL query for profile + XP ─────────────────
       let gqlRes: Response;
       try {
         gqlRes = await fetch(
@@ -408,7 +409,6 @@ export const zone01Router = createRouter({
           }
         );
       } catch (error) {
-        console.error("Zone01 GraphQL fetch failed:", error);
         throw new TRPCError({
           code: "INTERNAL_SERVER_ERROR",
           message: "Failed to reach Zone 01 GraphQL endpoint",
@@ -425,7 +425,6 @@ export const zone01Router = createRouter({
       const gqlData = (await gqlRes.json()) as any;
 
       if (gqlData.errors) {
-        console.error("Zone01 GraphQL errors:", gqlData.errors);
         throw new TRPCError({
           code: "INTERNAL_SERVER_ERROR",
           message: "Zone 01 GraphQL returned errors",
@@ -441,7 +440,6 @@ export const zone01Router = createRouter({
         });
       }
 
-      // ── Step 3: Extract profile fields ─────────────────────────
       let attrs = user.attrs || {};
       if (typeof attrs === "string") {
         try { attrs = JSON.parse(attrs); } catch { attrs = {}; }
@@ -452,7 +450,6 @@ export const zone01Router = createRouter({
       const lastName: string =
         attrs.lastName || attrs.last_name || attrs.familyName || "";
 
-      // Avatar: avatarUrl is the key Zone 01 uses; fall back to legacy keys
       const baseDomain = domain.replace(/\/$/, "");
       const rawAvatar: string | null =
         attrs.avatarUrl || attrs.avatar || attrs.image || attrs.picture || null;
@@ -462,17 +459,13 @@ export const zone01Router = createRouter({
           : `${baseDomain}${rawAvatar.startsWith("/") ? "" : "/"}${rawAvatar}`
         : null;
 
-      // Update the global user state with the full avatar URL
       if (avatarUrl && input.identifier === ctx.user?.login) {
         try {
           const db = getDb();
           await db.update(users).set({ avatarUrl }).where(eq(users.id, ctx.user.id));
-        } catch (err) {
-          console.error("[zone01] Failed to persist avatarUrl to DB:", err);
-        }
+        } catch (err) {}
       }
 
-      // ── Step 4: Compute XP ─────────────────────────────────────
       const xpTransactions: Array<{
         amount: number;
         path: string;
@@ -484,12 +477,13 @@ export const zone01Router = createRouter({
         0
       );
 
-      // Extract project name from path (last segment)
       const recentTransactions = xpTransactions.slice(0, 10).map((t) => ({
         amount: t.amount,
         project: t.path.split("/").filter(Boolean).pop() || t.path,
         createdAt: t.createdAt,
       }));
+      
+      const level = user.events?.[0]?.level ?? user.level_transactions?.[0]?.amount ?? 0;
 
       return {
         login,
@@ -497,6 +491,7 @@ export const zone01Router = createRouter({
         lastName,
         avatarUrl,
         totalXp,
+        level,
         recentTransactions,
         skillsData: user.skill_transactions || [],
       };
