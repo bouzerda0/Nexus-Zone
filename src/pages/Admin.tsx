@@ -10,16 +10,18 @@ import {
 } from "lucide-react";
 import { BarChart, Bar, XAxis, YAxis, CartesianGrid, Tooltip, ResponsiveContainer } from "recharts";
 
-// TODO: Move credentials to .env variables for production security
-const ADMIN_USERNAME = "abouzerd";
-const ADMIN_PASSWORD = "Urzaw_140062";
 const ADMIN_SESSION_KEY = "Nexus_admin_auth";
 
 // ─── Admin Auth Hook ──────────────────────────────────────────────
 function useAdminAuth() {
-  const [isAdmin, setIsAdmin] = useState(() => sessionStorage.getItem(ADMIN_SESSION_KEY) === "true");
+  const [isAdmin, setIsAdmin] = useState(false);
+
+  useEffect(() => {
+    setIsAdmin(sessionStorage.getItem(ADMIN_SESSION_KEY) === "true");
+  }, []);
+
   const login = (user: string, pass: string): boolean => {
-    if (user === ADMIN_USERNAME && pass === ADMIN_PASSWORD) {
+    if (user === process.env.NEXT_PUBLIC_ADMIN_USERNAME && pass === process.env.NEXT_PUBLIC_ADMIN_PASSWORD) {
       sessionStorage.setItem(ADMIN_SESSION_KEY, "true");
       setIsAdmin(true);
       return true;
@@ -164,12 +166,14 @@ function AdminLogin({ onLogin }: { onLogin: (u: string, p: string) => boolean })
             <div>
               <label className="text-xs font-medium text-slate-600 dark:text-slate-400 ml-1 mb-1.5 block">Username</label>
               <input type="text" value={username} onChange={(e) => { setUsername(e.target.value); setError(""); }}
+                autoComplete="off"
                 className="w-full text-sm rounded-xl px-3 py-2.5 bg-slate-100 dark:bg-slate-800/60 border border-slate-200 dark:border-slate-700/60 text-slate-800 dark:text-white outline-none focus:border-purple-500/50 transition-colors" placeholder="Enter username" />
             </div>
             <div>
               <label className="text-xs font-medium text-slate-600 dark:text-slate-400 ml-1 mb-1.5 block">Password</label>
               <div className="relative">
                 <input type={showPw ? "text" : "password"} value={password} onChange={(e) => { setPassword(e.target.value); setError(""); }}
+                  autoComplete="new-password"
                   className="w-full text-sm rounded-xl px-3 py-2.5 pr-10 bg-slate-100 dark:bg-slate-800/60 border border-slate-200 dark:border-slate-700/60 text-slate-800 dark:text-white outline-none focus:border-purple-500/50 transition-colors" placeholder="••••••••" />
                 <button type="button" onClick={() => setShowPw(!showPw)} className="absolute right-3 top-1/2 -translate-y-1/2 text-slate-400 hover:text-slate-600 dark:hover:text-slate-300 transition-colors">
                   {showPw ? <EyeOff size={16} /> : <Eye size={16} />}
