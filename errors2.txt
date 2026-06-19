@@ -1,0 +1,473 @@
+server/routers/zone01.ts(321,53): error TS18046: 'err' is of type 'unknown'.
+src/components/AuthLayout.tsx(209,28): error TS2339: Property 'avatarUrl' does not exist on type '{}'.
+src/components/AuthLayout.tsx(210,38): error TS2339: Property 'avatarUrl' does not exist on type '{}'.
+src/components/AuthLayout.tsx(210,59): error TS2339: Property 'login' does not exist on type '{}'.
+src/components/AuthLayout.tsx(213,30): error TS2339: Property 'login' does not exist on type '{}'.
+src/components/AuthLayout.tsx(218,30): error TS2339: Property 'login' does not exist on type '{}'.
+src/components/AuthLayout.tsx(221,30): error TS2339: Property 'email' does not exist on type '{}'.
+src/components/Forum/EventCard.tsx(10,21): error TS18046: 'event' is of type 'unknown'.
+src/components/Forum/EventCard.tsx(10,48): error TS18046: 'event' is of type 'unknown'.
+src/components/Forum/EventCard.tsx(20,28): error TS18046: 'event' is of type 'unknown'.
+src/components/Forum/EventCard.tsx(30,10): error TS18046: 'event' is of type 'unknown'.
+src/components/Forum/EventCard.tsx(32,18): error TS18046: 'event' is of type 'unknown'.
+src/components/Forum/EventCard.tsx(65,12): error TS18046: 'event' is of type 'unknown'.
+src/components/Forum/EventCard.tsx(69,12): error TS18046: 'event' is of type 'unknown'.
+src/components/Forum/EventCard.tsx(73,12): error TS18046: 'event' is of type 'unknown'.
+src/components/Forum/EventCard.tsx(76,22): error TS18046: 'event' is of type 'unknown'.
+src/components/Forum/EventCard.tsx(108,12): error TS18046: 'event' is of type 'unknown'.
+src/components/Forum/EventCard.tsx(110,21): error TS18046: 'event' is of type 'unknown'.
+src/components/Forum/PostCard.tsx(14,46): error TS18046: 'post' is of type 'unknown'.
+src/components/Forum/PostCard.tsx(15,50): error TS18046: 'post' is of type 'unknown'.
+src/components/Forum/PostCard.tsx(19,27): error TS18046: 'post' is of type 'unknown'.
+src/components/Forum/PostCard.tsx(19,48): error TS2339: Property 'id' does not exist on type '{}'.
+src/components/Forum/PostCard.tsx(73,9): error TS18046: 'post' is of type 'unknown'.
+src/components/Forum/PostCard.tsx(74,19): error TS18046: 'post' is of type 'unknown'.
+src/components/Forum/PostCard.tsx(76,26): error TS18046: 'post' is of type 'unknown'.
+src/components/Forum/PostCard.tsx(89,31): error TS18046: 'post' is of type 'unknown'.
+src/components/Forum/PostCard.tsx(90,12): error TS18046: 'post' is of type 'unknown'.
+src/components/Forum/PostCard.tsx(92,25): error TS18046: 'post' is of type 'unknown'.
+src/components/Forum/PostCard.tsx(92,51): error TS18046: 'post' is of type 'unknown'.
+src/components/Forum/PostCard.tsx(96,16): error TS18046: 'post' is of type 'unknown'.
+src/components/Forum/PostCard.tsx(101,33): error TS18046: 'post' is of type 'unknown'.
+src/components/Forum/PostCard.tsx(102,155): error TS18046: 'post' is of type 'unknown'.
+src/components/Forum/PostCard.tsx(105,15): error TS18046: 'post' is of type 'unknown'.
+src/components/Forum/PostCard.tsx(105,90): error TS18046: 'post' is of type 'unknown'.
+src/components/Forum/PostCard.tsx(113,30): error TS18046: 'post' is of type 'unknown'.
+src/components/Forum/PostCard.tsx(114,32): error TS18046: 'post' is of type 'unknown'.
+src/components/Forum/PostCard.tsx(124,47): error TS18046: 'post' is of type 'unknown'.
+src/components/Forum/PostCard.tsx(137,13): error TS18046: 'post' is of type 'unknown'.
+src/components/Forum/PostCard.tsx(139,17): error TS18046: 'post' is of type 'unknown'.
+src/components/Forum/PostCard.tsx(144,12): error TS18046: 'post' is of type 'unknown'.
+src/components/Forum/PostCard.tsx(144,44): error TS18046: 'post' is of type 'unknown'.
+src/components/Forum/PostCard.tsx(185,23): error TS18046: 'post' is of type 'unknown'.
+src/components/Forum/PostCard.tsx(200,102): error TS18046: 'post' is of type 'unknown'.
+src/components/Forum/PostCard.tsx(201,100): error TS18046: 'post' is of type 'unknown'.
+src/components/Forum/PostCard.tsx(204,12): error TS18046: 'post' is of type 'unknown'.
+src/components/Forum/PostCard.tsx(206,25): error TS18046: 'post' is of type 'unknown'.
+src/components/Forum/PostCard.tsx(211,12): error TS18046: 'post' is of type 'unknown'.
+src/components/Forum/PostCard.tsx(211,36): error TS18046: 'post' is of type 'unknown'.
+src/components/Forum/PostCard.tsx(213,93): error TS18046: 'post' is of type 'unknown'.
+src/components/Forum/PostCard.tsx(216,48): error TS18046: 'post' is of type 'unknown'.
+src/components/Forum/PostCard.tsx(216,86): error TS18046: 'o' is of type 'unknown'.
+src/components/Forum/PostCard.tsx(217,26): error TS18046: 'post' is of type 'unknown'.
+src/components/Forum/PostCard.tsx(218,40): error TS18046: 'post' is of type 'unknown'.
+src/components/Forum/PostCard.tsx(219,37): error TS18046: 'option' is of type 'unknown'.
+src/components/Forum/PostCard.tsx(219,56): error TS18046: 'post' is of type 'unknown'.
+src/components/Forum/PostCard.tsx(220,39): error TS18046: 'post' is of type 'unknown'.
+src/components/Forum/PostCard.tsx(220,62): error TS18046: 'option' is of type 'unknown'.
+src/components/Forum/PostCard.tsx(221,38): error TS18046: 'option' is of type 'unknown'.
+src/components/Forum/PostCard.tsx(221,73): error TS18046: 'v' is of type 'unknown'.
+src/components/Forum/PostCard.tsx(221,92): error TS2339: Property 'id' does not exist on type '{}'.
+src/components/Forum/PostCard.tsx(223,36): error TS18046: 'option' is of type 'unknown'.
+src/components/Forum/PostCard.tsx(226,59): error TS18046: 'post' is of type 'unknown'.
+src/components/Forum/PostCard.tsx(226,84): error TS18046: 'option' is of type 'unknown'.
+src/components/Forum/PostCard.tsx(231,27): error TS18046: 'post' is of type 'unknown'.
+src/components/Forum/PostCard.tsx(240,26): error TS18046: 'post' is of type 'unknown'.
+src/components/Forum/PostCard.tsx(254,30): error TS18046: 'option' is of type 'unknown'.
+src/components/Forum/PostCard.tsx(257,28): error TS18046: 'post' is of type 'unknown'.
+src/components/Forum/PostCard.tsx(270,20): error TS18046: 'post' is of type 'unknown'.
+src/components/Forum/PostCard.tsx(270,47): error TS18046: 'post' is of type 'unknown'.
+src/components/Forum/PostCard.tsx(273,20): error TS18046: 'post' is of type 'unknown'.
+src/components/Forum/PostCard.tsx(277,76): error TS18046: 'post' is of type 'unknown'.
+src/components/Forum/PostCard.tsx(298,18): error TS18046: 'post' is of type 'unknown'.
+src/components/Forum/PostCard.tsx(298,54): error TS18046: 'post' is of type 'unknown'.
+src/components/Forum/PostCard.tsx(312,56): error TS18046: 'post' is of type 'unknown'.
+src/components/Forum/PostCard.tsx(319,76): error TS18046: 'post' is of type 'unknown'.
+src/components/Forum/PostCard.tsx(328,18): error TS18046: 'post' is of type 'unknown'.
+src/components/Forum/PostCard.tsx(329,29): error TS18046: 'comment' is of type 'unknown'.
+src/components/Forum/PostCard.tsx(330,43): error TS18046: 'comment' is of type 'unknown'.
+src/components/Forum/PostCard.tsx(331,24): error TS18046: 'comment' is of type 'unknown'.
+src/components/Forum/PostCard.tsx(333,37): error TS18046: 'comment' is of type 'unknown'.
+src/components/Forum/PostCard.tsx(333,66): error TS18046: 'comment' is of type 'unknown'.
+src/components/Forum/PostCard.tsx(337,28): error TS18046: 'comment' is of type 'unknown'.
+src/components/Forum/PostCard.tsx(343,47): error TS18046: 'comment' is of type 'unknown'.
+src/components/Forum/PostCard.tsx(344,149): error TS18046: 'comment' is of type 'unknown'.
+src/components/Forum/PostCard.tsx(347,57): error TS18046: 'comment' is of type 'unknown'.
+src/components/Forum/PostCard.tsx(350,97): error TS18046: 'comment' is of type 'unknown'.
+src/components/Header.tsx(61,26): error TS2339: Property 'login' does not exist on type '{}'.
+src/components/Header.tsx(62,12): error TS2339: Property 'login' does not exist on type '{}'.
+src/components/Header.tsx(65,22): error TS2339: Property 'avatarUrl' does not exist on type '{}'.
+src/components/Header.tsx(234,38): error TS18046: 'notif' is of type 'unknown'.
+src/components/Header.tsx(234,71): error TS18046: 'notif' is of type 'unknown'.
+src/components/Header.tsx(234,105): error TS18046: 'notif' is of type 'unknown'.
+src/components/Header.tsx(234,136): error TS18046: 'notif' is of type 'unknown'.
+src/components/Header.tsx(235,43): error TS18046: 'notif' is of type 'unknown'.
+src/components/Header.tsx(235,88): error TS18046: 'notif' is of type 'unknown'.
+src/components/Header.tsx(235,131): error TS18046: 'notif' is of type 'unknown'.
+src/components/Header.tsx(235,174): error TS18046: 'notif' is of type 'unknown'.
+src/components/Header.tsx(236,40): error TS18046: 'notif' is of type 'unknown'.
+src/components/Header.tsx(236,86): error TS18046: 'notif' is of type 'unknown'.
+src/components/Header.tsx(236,130): error TS18046: 'notif' is of type 'unknown'.
+src/components/Header.tsx(236,174): error TS18046: 'notif' is of type 'unknown'.
+src/components/Header.tsx(239,37): error TS18046: 'notif' is of type 'unknown'.
+src/components/Header.tsx(244,109): error TS18046: 'notif' is of type 'unknown'.
+src/components/Header.tsx(245,108): error TS18046: 'notif' is of type 'unknown'.
+src/components/Header.tsx(247,63): error TS18046: 'notif' is of type 'unknown'.
+src/components/Header.tsx(251,70): error TS18046: 'notif' is of type 'unknown'.
+src/components/Header.tsx(284,35): error TS2339: Property 'login' does not exist on type '{}'.
+src/components/Header.tsx(290,28): error TS2339: Property 'login' does not exist on type '{}'.
+src/components/Header.tsx(301,22): error TS2339: Property 'login' does not exist on type '{}'.
+src/components/InteractiveBackground.tsx(8,19): error TS6133: 'setMounted' is declared but its value is never read.
+src/components/ShaderBackground.tsx(151,20): error TS2571: Object is of type 'unknown'.
+src/components/SkillRadar.tsx(21,26): error TS2339: Property 'active' does not exist on type 'unknown'.
+src/components/SkillRadar.tsx(21,34): error TS2339: Property 'payload' does not exist on type 'unknown'.
+src/lib/api-client.ts(66,9): error TS18046: 'error' is of type 'unknown'.
+src/pages/Admin.tsx(203,7): error TS2322: Type '{ hidden: { opacity: number; y: number; }; show: { opacity: number; y: number; transition: { type: string; stiffness: number; damping: number; }; }; }' is not assignable to type 'Variants'.
+  Property 'show' is incompatible with index signature.
+    Type '{ opacity: number; y: number; transition: { type: string; stiffness: number; damping: number; }; }' is not assignable to type 'Variant'.
+      Type '{ opacity: number; y: number; transition: { type: string; stiffness: number; damping: number; }; }' is not assignable to type 'TargetAndTransition'.
+        Type '{ opacity: number; y: number; transition: { type: string; stiffness: number; damping: number; }; }' is not assignable to type '{ transition?: Transition<any> | undefined; transitionEnd?: ResolvedValues$1 | undefined; }'.
+          Types of property 'transition' are incompatible.
+            Type '{ type: string; stiffness: number; damping: number; }' is not assignable to type 'Transition<any> | undefined'.
+              Type '{ type: string; stiffness: number; damping: number; }' is not assignable to type 'TransitionWithValueOverrides<any>'.
+                Type '{ type: string; stiffness: number; damping: number; }' is not assignable to type 'ValueAnimationTransition<any>'.
+                  Types of property 'type' are incompatible.
+                    Type 'string' is not assignable to type 'AnimationGeneratorType | undefined'.
+src/pages/Admin.tsx(242,17): error TS2322: Type 'number' is not assignable to type 'never'.
+src/pages/Admin.tsx(242,27): error TS2322: Type 'string' is not assignable to type 'never'.
+src/pages/Admin.tsx(280,15): error TS2322: Type '{ hidden: { opacity: number; y: number; }; show: { opacity: number; y: number; transition: { type: string; stiffness: number; damping: number; }; }; }' is not assignable to type 'Variants'.
+  Property 'show' is incompatible with index signature.
+    Type '{ opacity: number; y: number; transition: { type: string; stiffness: number; damping: number; }; }' is not assignable to type 'Variant'.
+      Type '{ opacity: number; y: number; transition: { type: string; stiffness: number; damping: number; }; }' is not assignable to type 'TargetAndTransition'.
+        Type '{ opacity: number; y: number; transition: { type: string; stiffness: number; damping: number; }; }' is not assignable to type '{ transition?: Transition<any> | undefined; transitionEnd?: ResolvedValues$1 | undefined; }'.
+          Types of property 'transition' are incompatible.
+            Type '{ type: string; stiffness: number; damping: number; }' is not assignable to type 'Transition<any> | undefined'.
+              Type '{ type: string; stiffness: number; damping: number; }' is not assignable to type 'TransitionWithValueOverrides<any>'.
+                Type '{ type: string; stiffness: number; damping: number; }' is not assignable to type 'ValueAnimationTransition<any>'.
+                  Types of property 'type' are incompatible.
+                    Type 'string' is not assignable to type 'AnimationGeneratorType | undefined'.
+src/pages/Admin.tsx(286,13): error TS2322: Type 'string' is not assignable to type 'never'.
+src/pages/Admin.tsx(294,15): error TS2322: Type '{ hidden: { opacity: number; y: number; }; show: { opacity: number; y: number; transition: { type: string; stiffness: number; damping: number; }; }; }' is not assignable to type 'Variants'.
+  Property 'show' is incompatible with index signature.
+    Type '{ opacity: number; y: number; transition: { type: string; stiffness: number; damping: number; }; }' is not assignable to type 'Variant'.
+      Type '{ opacity: number; y: number; transition: { type: string; stiffness: number; damping: number; }; }' is not assignable to type 'TargetAndTransition'.
+        Type '{ opacity: number; y: number; transition: { type: string; stiffness: number; damping: number; }; }' is not assignable to type '{ transition?: Transition<any> | undefined; transitionEnd?: ResolvedValues$1 | undefined; }'.
+          Types of property 'transition' are incompatible.
+            Type '{ type: string; stiffness: number; damping: number; }' is not assignable to type 'Transition<any> | undefined'.
+              Type '{ type: string; stiffness: number; damping: number; }' is not assignable to type 'TransitionWithValueOverrides<any>'.
+                Type '{ type: string; stiffness: number; damping: number; }' is not assignable to type 'ValueAnimationTransition<any>'.
+                  Types of property 'type' are incompatible.
+                    Type 'string' is not assignable to type 'AnimationGeneratorType | undefined'.
+src/pages/Admin.tsx(748,11): error TS2322: Type '(r: { login: string; }) => React.JSX.Element' is not assignable to type '(row: { id: number; }) => ReactNode'.
+  Types of parameters 'r' and 'row' are incompatible.
+    Property 'login' is missing in type '{ id: number; }' but required in type '{ login: string; }'.
+src/pages/Admin.tsx(757,41): error TS2322: Type '(r: { email: string | null; }) => React.JSX.Element' is not assignable to type '(row: { id: number; }) => ReactNode'.
+  Types of parameters 'r' and 'row' are incompatible.
+    Property 'email' is missing in type '{ id: number; }' but required in type '{ email: string | null; }'.
+src/pages/Admin.tsx(758,46): error TS2322: Type '(r: { createdAt: string | Date; }) => React.JSX.Element' is not assignable to type '(row: { id: number; }) => ReactNode'.
+  Types of parameters 'r' and 'row' are incompatible.
+    Property 'createdAt' is missing in type '{ id: number; }' but required in type '{ createdAt: string | Date; }'.
+src/pages/Admin.tsx(815,19): error TS2322: Type 'number' is not assignable to type 'never'.
+src/pages/Admin.tsx(815,29): error TS2322: Type 'string' is not assignable to type 'never'.
+src/pages/Admin.tsx(855,30): error TS2322: Type '{ hidden: { opacity: number; y: number; }; show: { opacity: number; y: number; transition: { type: string; stiffness: number; damping: number; }; }; }' is not assignable to type 'Variants'.
+  Property 'show' is incompatible with index signature.
+    Type '{ opacity: number; y: number; transition: { type: string; stiffness: number; damping: number; }; }' is not assignable to type 'Variant'.
+      Type '{ opacity: number; y: number; transition: { type: string; stiffness: number; damping: number; }; }' is not assignable to type 'TargetAndTransition'.
+        Type '{ opacity: number; y: number; transition: { type: string; stiffness: number; damping: number; }; }' is not assignable to type '{ transition?: Transition<any> | undefined; transitionEnd?: ResolvedValues$1 | undefined; }'.
+          Types of property 'transition' are incompatible.
+            Type '{ type: string; stiffness: number; damping: number; }' is not assignable to type 'Transition<any> | undefined'.
+              Type '{ type: string; stiffness: number; damping: number; }' is not assignable to type 'TransitionWithValueOverrides<any>'.
+                Type '{ type: string; stiffness: number; damping: number; }' is not assignable to type 'ValueAnimationTransition<any>'.
+                  Types of property 'type' are incompatible.
+                    Type 'string' is not assignable to type 'AnimationGeneratorType | undefined'.
+src/pages/Admin.tsx(951,47): error TS2322: Type '(r: { title: string; }) => React.JSX.Element' is not assignable to type '(row: { id: number; }) => ReactNode'.
+  Types of parameters 'r' and 'row' are incompatible.
+    Property 'title' is missing in type '{ id: number; }' but required in type '{ title: string; }'.
+src/pages/Admin.tsx(953,45): error TS2322: Type '(r: { type: string; }) => React.JSX.Element' is not assignable to type '(row: { id: number; }) => ReactNode'.
+  Types of parameters 'r' and 'row' are incompatible.
+    Property 'type' is missing in type '{ id: number; }' but required in type '{ type: string; }'.
+src/pages/Admin.tsx(954,50): error TS2322: Type '(r: { createdAt: string; }) => string' is not assignable to type '(row: { id: number; }) => ReactNode'.
+  Types of parameters 'r' and 'row' are incompatible.
+    Property 'createdAt' is missing in type '{ id: number; }' but required in type '{ createdAt: string; }'.
+src/pages/Admin.tsx(970,53): error TS2322: Type '(r: { location: string; }) => React.JSX.Element' is not assignable to type '(row: { id: number; }) => ReactNode'.
+  Types of parameters 'r' and 'row' are incompatible.
+    Property 'location' is missing in type '{ id: number; }' but required in type '{ location: string; }'.
+src/pages/Admin.tsx(972,50): error TS2322: Type '(r: { matchType: string; }) => React.JSX.Element' is not assignable to type '(row: { id: number; }) => ReactNode'.
+  Types of parameters 'r' and 'row' are incompatible.
+    Property 'matchType' is missing in type '{ id: number; }' but required in type '{ matchType: string; }'.
+src/pages/Admin.tsx(973,50): error TS2322: Type '(r: { createdAt: string; }) => string' is not assignable to type '(row: { id: number; }) => ReactNode'.
+  Types of parameters 'r' and 'row' are incompatible.
+    Property 'createdAt' is missing in type '{ id: number; }' but required in type '{ createdAt: string; }'.
+src/pages/Admin.tsx(989,47): error TS2322: Type '(r: { fromLocation: string; toLocation: string; }) => React.JSX.Element' is not assignable to type '(row: { id: number; }) => ReactNode'.
+  Types of parameters 'r' and 'row' are incompatible.
+    Type '{ id: number; }' is missing the following properties from type '{ fromLocation: string; toLocation: string; }': fromLocation, toLocation
+src/pages/Admin.tsx(991,55): error TS2322: Type '(r: { direction: string; }) => React.JSX.Element' is not assignable to type '(row: { id: number; }) => ReactNode'.
+  Types of parameters 'r' and 'row' are incompatible.
+    Property 'direction' is missing in type '{ id: number; }' but required in type '{ direction: string; }'.
+src/pages/Admin.tsx(992,50): error TS2322: Type '(r: { createdAt: string; }) => string' is not assignable to type '(row: { id: number; }) => ReactNode'.
+  Types of parameters 'r' and 'row' are incompatible.
+    Property 'createdAt' is missing in type '{ id: number; }' but required in type '{ createdAt: string; }'.
+src/pages/Admin.tsx(1008,47): error TS2322: Type '(r: { title: string; }) => React.JSX.Element' is not assignable to type '(row: { id: number; }) => ReactNode'.
+  Types of parameters 'r' and 'row' are incompatible.
+    Property 'title' is missing in type '{ id: number; }' but required in type '{ title: string; }'.
+src/pages/Admin.tsx(1010,47): error TS2322: Type '(r: { price: number; }) => React.JSX.Element' is not assignable to type '(row: { id: number; }) => ReactNode'.
+  Types of parameters 'r' and 'row' are incompatible.
+    Property 'price' is missing in type '{ id: number; }' but required in type '{ price: number; }'.
+src/pages/Admin.tsx(1011,49): error TS2322: Type '(r: { status: string; }) => React.JSX.Element' is not assignable to type '(row: { id: number; }) => ReactNode'.
+  Types of parameters 'r' and 'row' are incompatible.
+    Property 'status' is missing in type '{ id: number; }' but required in type '{ status: string; }'.
+src/pages/Admin.tsx(1012,50): error TS2322: Type '(r: { createdAt: string; }) => string' is not assignable to type '(row: { id: number; }) => ReactNode'.
+  Types of parameters 'r' and 'row' are incompatible.
+    Property 'createdAt' is missing in type '{ id: number; }' but required in type '{ createdAt: string; }'.
+src/pages/Admin.tsx(1028,61): error TS2322: Type '(r: { restaurantName: string; }) => React.JSX.Element' is not assignable to type '(row: { id: number; }) => ReactNode'.
+  Types of parameters 'r' and 'row' are incompatible.
+    Property 'restaurantName' is missing in type '{ id: number; }' but required in type '{ restaurantName: string; }'.
+src/pages/Admin.tsx(1030,49): error TS2322: Type '(r: { status: string; }) => React.JSX.Element' is not assignable to type '(row: { id: number; }) => ReactNode'.
+  Types of parameters 'r' and 'row' are incompatible.
+    Property 'status' is missing in type '{ id: number; }' but required in type '{ status: string; }'.
+src/pages/Admin.tsx(1031,50): error TS2322: Type '(r: { createdAt: string; }) => string' is not assignable to type '(row: { id: number; }) => ReactNode'.
+  Types of parameters 'r' and 'row' are incompatible.
+    Property 'createdAt' is missing in type '{ id: number; }' but required in type '{ createdAt: string; }'.
+src/pages/Eats.tsx(129,121): error TS2339: Property 'id' does not exist on type '{}'.
+src/pages/Eats.tsx(151,85): error TS2698: Spread types may only be created from object types.
+src/pages/Eats.tsx(186,20): error TS18046: 'session' is of type 'unknown'.
+src/pages/Eats.tsx(186,48): error TS18046: 'session' is of type 'unknown'.
+src/pages/Eats.tsx(188,23): error TS18046: 'session' is of type 'unknown'.
+src/pages/Eats.tsx(188,77): error TS18046: 'session' is of type 'unknown'.
+src/pages/Eats.tsx(197,16): error TS18046: 'session' is of type 'unknown'.
+src/pages/Eats.tsx(209,38): error TS18046: 'session' is of type 'unknown'.
+src/pages/Eats.tsx(214,29): error TS18046: 'session' is of type 'unknown'.
+src/pages/Eats.tsx(215,10): error TS18046: 'session' is of type 'unknown'.
+src/pages/Eats.tsx(216,21): error TS18046: 'session' is of type 'unknown'.
+src/pages/Eats.tsx(220,14): error TS18046: 'session' is of type 'unknown'.
+src/pages/Eats.tsx(224,12): error TS18046: 'session' is of type 'unknown'.
+src/pages/Eats.tsx(235,18): error TS18046: 'session' is of type 'unknown'.
+src/pages/Eats.tsx(282,39): error TS2339: Property 'id' does not exist on type '{}'.
+src/pages/Eats.tsx(313,25): error TS18046: 'item' is of type 'unknown'.
+src/pages/Eats.tsx(316,41): error TS18046: 'item' is of type 'unknown'.
+src/pages/Eats.tsx(317,22): error TS18046: 'item' is of type 'unknown'.
+src/pages/Eats.tsx(318,33): error TS18046: 'item' is of type 'unknown'.
+src/pages/Eats.tsx(322,26): error TS18046: 'item' is of type 'unknown'.
+src/pages/Eats.tsx(327,104): error TS18046: 'item' is of type 'unknown'.
+src/pages/Eats.tsx(328,22): error TS18046: 'item' is of type 'unknown'.
+src/pages/Eats.tsx(328,117): error TS18046: 'item' is of type 'unknown'.
+src/pages/Eats.tsx(331,91): error TS18046: 'item' is of type 'unknown'.
+src/pages/Eats.tsx(423,26): error TS2769: No overload matches this call.
+  Overload 1 of 4, '(value: string | number | Date): Date', gave the following error.
+    Argument of type '{}' is not assignable to parameter of type 'string | number | Date'.
+  Overload 2 of 4, '(value: string | number): Date', gave the following error.
+    Argument of type '{}' is not assignable to parameter of type 'string | number'.
+src/pages/Eats.tsx(431,21): error TS18046: 'session' is of type 'unknown'.
+src/pages/Eats.tsx(432,14): error TS18046: 'session' is of type 'unknown'.
+src/pages/Eats.tsx(433,18): error TS18046: 'session' is of type 'unknown'.
+src/pages/Eats.tsx(434,34): error TS18046: 'session' is of type 'unknown'.
+src/pages/Eats.tsx(442,33): error TS18046: 'session' is of type 'unknown'.
+src/pages/Eats.tsx(442,57): error TS18046: 'data' is of type 'unknown'.
+src/pages/Eats.tsx(443,27): error TS18046: 'session' is of type 'unknown'.
+src/pages/Eats.tsx(443,51): error TS18046: 'data' is of type 'unknown'.
+src/pages/Eats.tsx(445,17): error TS18046: 'session' is of type 'unknown'.
+src/pages/Eats.tsx(445,38): error TS18046: 'data' is of type 'unknown'.
+src/pages/Eats.tsx(446,46): error TS18046: 'session' is of type 'unknown'.
+src/pages/Eats.tsx(452,7): error TS18046: 'data' is of type 'unknown'.
+src/pages/Eats.tsx(454,21): error TS2769: No overload matches this call.
+  Overload 1 of 2, '(o: {}): string[]', gave the following error.
+    Argument of type 'unknown' is not assignable to parameter of type '{}'.
+  Overload 2 of 2, '(o: object): string[]', gave the following error.
+    Argument of type 'unknown' is not assignable to parameter of type 'object'.
+src/pages/Habitat.tsx(215,49): error TS2339: Property 'id' does not exist on type '{}'.
+src/pages/Habitat.tsx(280,39): error TS2339: Property 'avatarUrl' does not exist on type '{}'.
+src/pages/Habitat.tsx(281,50): error TS2339: Property 'id' does not exist on type '{}'.
+src/pages/Habitat.tsx(281,66): error TS2339: Property 'avatarUrl' does not exist on type '{}'.
+src/pages/Habitat.tsx(281,89): error TS2339: Property 'login' does not exist on type '{}'.
+src/pages/Habitat.tsx(284,43): error TS18046: 'booker' is of type 'unknown'.
+src/pages/Habitat.tsx(286,44): error TS2339: Property 'login' does not exist on type '{}'.
+src/pages/Habitat.tsx(303,47): error TS2339: Property 'id' does not exist on type '{}'.
+src/pages/Habitat.tsx(310,66): error TS2339: Property 'id' does not exist on type '{}'.
+src/pages/Habitat.tsx(310,79): error TS2339: Property 'id' does not exist on type '{}'.
+src/pages/Habitat.tsx(481,68): error TS2339: Property 'id' does not exist on type '{}'.
+src/pages/Habitat.tsx(488,87): error TS2698: Spread types may only be created from object types.
+src/pages/Habitat.tsx(686,12): error TS18046: 'listing' is of type 'unknown'.
+src/pages/Habitat.tsx(687,18): error TS18046: 'listing' is of type 'unknown'.
+src/pages/Habitat.tsx(688,15): error TS18046: 'listing' is of type 'unknown'.
+src/pages/Habitat.tsx(689,12): error TS18046: 'listing' is of type 'unknown'.
+src/pages/Habitat.tsx(690,16): error TS18046: 'listing' is of type 'unknown'.
+src/pages/Habitat.tsx(691,12): error TS18046: 'listing' is of type 'unknown'.
+src/pages/Habitat.tsx(692,17): error TS18046: 'listing' is of type 'unknown'.
+src/pages/Habitat.tsx(698,24): error TS18046: 'listing' is of type 'unknown'.
+src/pages/Habitat.tsx(698,39): error TS18046: 'data' is of type 'unknown'.
+src/pages/Habitat.tsx(699,30): error TS18046: 'listing' is of type 'unknown'.
+src/pages/Habitat.tsx(699,51): error TS18046: 'data' is of type 'unknown'.
+src/pages/Habitat.tsx(700,27): error TS18046: 'listing' is of type 'unknown'.
+src/pages/Habitat.tsx(700,45): error TS18046: 'data' is of type 'unknown'.
+src/pages/Habitat.tsx(702,26): error TS18046: 'listing' is of type 'unknown'.
+src/pages/Habitat.tsx(702,42): error TS18046: 'data' is of type 'unknown'.
+src/pages/Habitat.tsx(703,29): error TS18046: 'listing' is of type 'unknown'.
+src/pages/Habitat.tsx(703,55): error TS18046: 'data' is of type 'unknown'.
+src/pages/Habitat.tsx(704,25): error TS18046: 'listing' is of type 'unknown'.
+src/pages/Habitat.tsx(704,47): error TS18046: 'data' is of type 'unknown'.
+src/pages/Habitat.tsx(706,19): error TS18046: 'listing' is of type 'unknown'.
+src/pages/Habitat.tsx(706,39): error TS18046: 'data' is of type 'unknown'.
+src/pages/Habitat.tsx(707,21): error TS2769: No overload matches this call.
+  Overload 1 of 2, '(o: {}): string[]', gave the following error.
+    Argument of type 'unknown' is not assignable to parameter of type '{}'.
+  Overload 2 of 2, '(o: object): string[]', gave the following error.
+    Argument of type 'unknown' is not assignable to parameter of type 'object'.
+src/pages/Habitat.tsx(781,26): error TS2339: Property 'bio' does not exist on type '{}'.
+src/pages/Habitat.tsx(782,32): error TS2339: Property 'maxBudget' does not exist on type '{}'.
+src/pages/Habitat.tsx(783,31): error TS2339: Property 'isSmoker' does not exist on type '{}'.
+src/pages/Habitat.tsx(784,36): error TS2339: Property 'sleepSchedule' does not exist on type '{}'.
+src/pages/Habitat.tsx(785,33): error TS2339: Property 'noiseLevel' does not exist on type '{}'.
+src/pages/Habitat.tsx(795,7): error TS2322: Type 'unknown' is not assignable to type '"EARLY_BIRD" | "NIGHT_OWL" | "FLEXIBLE"'.
+src/pages/Habitat.tsx(796,7): error TS2322: Type 'unknown' is not assignable to type '"QUIET" | "MODERATE" | "LOUD"'.
+src/pages/Hub.tsx(80,32): error TS2339: Property 'login' does not exist on type '{}'.
+src/pages/Hub.tsx(246,24): error TS18046: 'event' is of type 'unknown'.
+src/pages/Hub.tsx(247,16): error TS18046: 'event' is of type 'unknown'.
+src/pages/Hub.tsx(267,14): error TS18046: 'event' is of type 'unknown'.
+src/pages/Hub.tsx(292,18): error TS18046: 'ride' is of type 'unknown'.
+src/pages/Hub.tsx(295,23): error TS18046: 'ride' is of type 'unknown'.
+src/pages/Hub.tsx(295,131): error TS18046: 'ride' is of type 'unknown'.
+src/pages/Hub.tsx(316,14): error TS18046: 'session' is of type 'unknown'.
+src/pages/Hub.tsx(319,33): error TS18046: 'session' is of type 'unknown'.
+src/pages/SpiritArena.tsx(206,62): error TS2339: Property 'id' does not exist on type '{}'.
+src/pages/SpiritArena.tsx(208,77): error TS18046: 'p' is of type 'unknown'.
+src/pages/SpiritArena.tsx(209,77): error TS18046: 'p' is of type 'unknown'.
+src/pages/SpiritArena.tsx(210,80): error TS18046: 'p' is of type 'unknown'.
+src/pages/SpiritArena.tsx(210,99): error TS2339: Property 'id' does not exist on type '{}'.
+src/pages/SpiritArena.tsx(568,19): error TS18046: 'match' is of type 'unknown'.
+src/pages/SpiritArena.tsx(582,33): error TS18046: 'match' is of type 'unknown'.
+src/pages/SpiritArena.tsx(595,133): error TS18046: 'match' is of type 'unknown'.
+src/pages/SpiritArena.tsx(597,51): error TS18046: 'p' is of type 'unknown'.
+src/pages/SpiritArena.tsx(598,38): error TS18046: 'player' is of type 'unknown'.
+src/pages/SpiritArena.tsx(602,33): error TS18046: 'player' is of type 'unknown'.
+src/pages/SpiritArena.tsx(616,51): error TS18046: 'p' is of type 'unknown'.
+src/pages/SpiritArena.tsx(624,129): error TS18046: 'match' is of type 'unknown'.
+src/pages/SpiritArena.tsx(626,51): error TS18046: 'p' is of type 'unknown'.
+src/pages/SpiritArena.tsx(627,38): error TS18046: 'player' is of type 'unknown'.
+src/pages/SpiritArena.tsx(631,33): error TS18046: 'player' is of type 'unknown'.
+src/pages/SpiritArena.tsx(645,51): error TS18046: 'p' is of type 'unknown'.
+src/pages/SpiritArena.tsx(666,17): error TS18046: 'match' is of type 'unknown'.
+src/pages/SpiritArena.tsx(667,12): error TS18046: 'match' is of type 'unknown'.
+src/pages/SpiritArena.tsx(668,12): error TS18046: 'match' is of type 'unknown'.
+src/pages/SpiritArena.tsx(669,15): error TS18046: 'match' is of type 'unknown'.
+src/pages/SpiritArena.tsx(670,16): error TS18046: 'match' is of type 'unknown'.
+src/pages/SpiritArena.tsx(671,16): error TS18046: 'match' is of type 'unknown'.
+src/pages/SpiritArena.tsx(672,24): error TS18046: 'match' is of type 'unknown'.
+src/pages/SpiritArena.tsx(673,12): error TS18046: 'match' is of type 'unknown'.
+src/pages/SpiritArena.tsx(692,16): error TS18046: 'match' is of type 'unknown'.
+src/pages/SpiritArena.tsx(816,24): error TS18046: 'match' is of type 'unknown'.
+src/pages/SpiritArena.tsx(816,62): error TS18046: 'p' is of type 'unknown'.
+src/pages/SpiritArena.tsx(817,24): error TS18046: 'match' is of type 'unknown'.
+src/pages/SpiritArena.tsx(817,62): error TS18046: 'p' is of type 'unknown'.
+src/pages/SpiritArena.tsx(871,74): error TS18046: 'match' is of type 'unknown'.
+src/pages/SpiritArena.tsx(893,74): error TS18046: 'match' is of type 'unknown'.
+src/pages/Squads.tsx(19,37): error TS2304: Cannot find name 'useState'.
+src/pages/Squads.tsx(20,41): error TS2304: Cannot find name 'useState'.
+src/pages/Squads.tsx(21,43): error TS2304: Cannot find name 'useState'.
+src/pages/Squads.tsx(22,43): error TS2304: Cannot find name 'useState'.
+src/pages/Squads.tsx(25,53): error TS2304: Cannot find name 'useState'.
+src/pages/Squads.tsx(26,51): error TS2304: Cannot find name 'useState'.
+src/pages/Squads.tsx(27,39): error TS2304: Cannot find name 'useState'.
+src/pages/Squads.tsx(28,47): error TS2304: Cannot find name 'useState'.
+src/pages/Squads.tsx(29,45): error TS2304: Cannot find name 'useState'.
+src/pages/Squads.tsx(32,49): error TS2304: Cannot find name 'useState'.
+src/pages/Squads.tsx(33,53): error TS2304: Cannot find name 'useState'.
+src/pages/Squads.tsx(50,3): error TS2304: Cannot find name 'useEffect'.
+src/pages/Squads.tsx(56,43): error TS2339: Property 'id' does not exist on type '{}'.
+src/pages/Squads.tsx(68,43): error TS2339: Property 'id' does not exist on type '{}'.
+src/pages/Squads.tsx(75,39): error TS2339: Property 'id' does not exist on type '{}'.
+src/pages/Squads.tsx(103,67): error TS18046: 'p' is of type 'unknown'.
+src/pages/Squads.tsx(108,57): error TS2339: Property 'id' does not exist on type '{}'.
+src/pages/Squads.tsx(124,22): error TS18046: 'post' is of type 'unknown'.
+src/pages/Squads.tsx(125,26): error TS18046: 'post' is of type 'unknown'.
+src/pages/Squads.tsx(126,25): error TS18046: 'post' is of type 'unknown'.
+src/pages/Squads.tsx(127,19): error TS18046: 'post' is of type 'unknown'.
+src/pages/Squads.tsx(207,98): error TS2339: Property 'id' does not exist on type '{}'.
+src/pages/Squads.tsx(272,42): error TS2339: Property 'id' does not exist on type '{}'.
+src/pages/Squads.tsx(378,38): error TS18046: 'p' is of type 'unknown'.
+src/pages/Squads.tsx(380,56): error TS18046: 'p' is of type 'unknown'.
+src/pages/Squads.tsx(381,49): error TS18046: 'p' is of type 'unknown'.
+src/pages/Squads.tsx(384,171): error TS18046: 'p' is of type 'unknown'.
+src/pages/Squads.tsx(389,40): error TS18046: 'p' is of type 'unknown'.
+src/pages/Squads.tsx(391,45): error TS18046: 'p' is of type 'unknown'.
+src/pages/Talents.tsx(46,30): error TS2571: Object is of type 'unknown'.
+src/pages/Talents.tsx(47,29): error TS2571: Object is of type 'unknown'.
+src/pages/Talents.tsx(60,50): error TS2571: Object is of type 'unknown'.
+src/pages/Talents.tsx(157,30): error TS2339: Property 'avatarUrl' does not exist on type '{}'.
+src/pages/Talents.tsx(158,15): error TS2339: Property 'avatarUrl' does not exist on type '{}'.
+src/pages/Talents.tsx(159,17): error TS2339: Property 'avatarUrl' does not exist on type '{}'.
+src/pages/Talents.tsx(160,61): error TS2339: Property 'avatarUrl' does not exist on type '{}'.
+src/pages/Talents.tsx(168,33): error TS2339: Property 'login' does not exist on type '{}'.
+src/pages/Talents.tsx(178,28): error TS2339: Property 'login' does not exist on type '{}'.
+src/pages/Talents.tsx(186,24): error TS2339: Property 'login' does not exist on type '{}'.
+src/pages/Talents.tsx(192,22): error TS2339: Property 'login' does not exist on type '{}'.
+src/pages/Talents.tsx(195,37): error TS2339: Property 'firstLevelTransactionDate' does not exist on type '{}'.
+src/pages/Talents.tsx(195,74): error TS2339: Property 'createdAt' does not exist on type '{}'.
+src/pages/Talents.tsx(204,22): error TS2339: Property 'githubUrl' does not exist on type '{}'.
+src/pages/Talents.tsx(207,22): error TS2339: Property 'linkedinUrl' does not exist on type '{}'.
+src/pages/Transit.tsx(72,26): error TS2769: No overload matches this call.
+  Overload 1 of 4, '(value: string | number | Date): Date', gave the following error.
+    Argument of type '{}' is not assignable to parameter of type 'string | number | Date'.
+  Overload 2 of 4, '(value: string | number): Date', gave the following error.
+    Argument of type '{}' is not assignable to parameter of type 'string | number'.
+src/pages/Transit.tsx(87,58): error TS2339: Property 'id' does not exist on type '{}'.
+src/pages/Transit.tsx(92,34): error TS2339: Property 'id' does not exist on type '{}'.
+src/pages/Transit.tsx(327,75): error TS2698: Spread types may only be created from object types.
+src/pages/Transit.tsx(334,74): error TS18046: 'b' is of type 'unknown'.
+src/pages/Transit.tsx(442,26): error TS2769: No overload matches this call.
+  Overload 1 of 4, '(value: string | number | Date): Date', gave the following error.
+    Argument of type '{}' is not assignable to parameter of type 'string | number | Date'.
+  Overload 2 of 4, '(value: string | number): Date', gave the following error.
+    Argument of type '{}' is not assignable to parameter of type 'string | number'.
+src/pages/Transit.tsx(450,16): error TS18046: 'post' is of type 'unknown'.
+src/pages/Transit.tsx(451,19): error TS18046: 'post' is of type 'unknown'.
+src/pages/Transit.tsx(452,17): error TS18046: 'post' is of type 'unknown'.
+src/pages/Transit.tsx(453,39): error TS18046: 'post' is of type 'unknown'.
+src/pages/Transit.tsx(454,19): error TS18046: 'post' is of type 'unknown'.
+src/pages/Transit.tsx(455,12): error TS18046: 'post' is of type 'unknown'.
+src/pages/Transit.tsx(456,18): error TS18046: 'post' is of type 'unknown'.
+src/pages/Transit.tsx(457,12): error TS18046: 'post' is of type 'unknown'.
+src/pages/Transit.tsx(463,28): error TS18046: 'post' is of type 'unknown'.
+src/pages/Transit.tsx(463,44): error TS18046: 'data' is of type 'unknown'.
+src/pages/Transit.tsx(464,31): error TS18046: 'post' is of type 'unknown'.
+src/pages/Transit.tsx(464,50): error TS18046: 'data' is of type 'unknown'.
+src/pages/Transit.tsx(465,29): error TS18046: 'post' is of type 'unknown'.
+src/pages/Transit.tsx(465,46): error TS18046: 'data' is of type 'unknown'.
+src/pages/Transit.tsx(466,51): error TS18046: 'post' is of type 'unknown'.
+src/pages/Transit.tsx(467,13): error TS18046: 'data' is of type 'unknown'.
+src/pages/Transit.tsx(469,31): error TS18046: 'post' is of type 'unknown'.
+src/pages/Transit.tsx(469,50): error TS18046: 'data' is of type 'unknown'.
+src/pages/Transit.tsx(470,25): error TS18046: 'post' is of type 'unknown'.
+src/pages/Transit.tsx(470,44): error TS18046: 'data' is of type 'unknown'.
+src/pages/Transit.tsx(471,30): error TS18046: 'post' is of type 'unknown'.
+src/pages/Transit.tsx(471,48): error TS18046: 'data' is of type 'unknown'.
+src/pages/Transit.tsx(472,24): error TS18046: 'post' is of type 'unknown'.
+src/pages/Transit.tsx(472,36): error TS18046: 'data' is of type 'unknown'.
+src/pages/Transit.tsx(473,21): error TS2769: No overload matches this call.
+  Overload 1 of 2, '(o: {}): string[]', gave the following error.
+    Argument of type 'unknown' is not assignable to parameter of type '{}'.
+  Overload 2 of 2, '(o: object): string[]', gave the following error.
+    Argument of type 'unknown' is not assignable to parameter of type 'object'.
+src/pages/Transit.tsx(589,56): error TS2345: Argument of type 'unknown' is not assignable to parameter of type 'void | { direction?: "aller" | "retour" | undefined; status?: "open" | "full" | "completed" | "cancelled" | undefined; mine?: boolean | undefined; } | undefined'.
+src/pages/Transit.tsx(595,30): error TS2339: Property 'mine' does not exist on type '{}'.
+src/pages/Transit.tsx(596,30): error TS2339: Property 'direction' does not exist on type '{}'.
+src/pages/Transit.tsx(601,27): error TS2339: Property 'id' does not exist on type '{}'.
+src/pages/Transit.tsx(613,53): error TS2339: Property 'avatarUrl' does not exist on type '{}'.
+src/pages/Transit.tsx(618,38): error TS2345: Argument of type 'unknown' is not assignable to parameter of type 'void | { direction?: "aller" | "retour" | undefined; status?: "open" | "full" | "completed" | "cancelled" | undefined; mine?: boolean | undefined; } | undefined'.
+src/pages/Transit.tsx(625,36): error TS2345: Argument of type 'unknown' is not assignable to parameter of type 'void | { direction?: "aller" | "retour" | undefined; status?: "open" | "full" | "completed" | "cancelled" | undefined; mine?: boolean | undefined; } | undefined'.
+src/pages/TransitRideDetail.tsx(176,31): error TS18046: 'booking' is of type 'unknown'.
+src/pages/TransitRideDetail.tsx(177,24): error TS18046: 'booking' is of type 'unknown'.
+src/pages/TransitRideDetail.tsx(178,35): error TS18046: 'booking' is of type 'unknown'.
+src/pages/TransitRideDetail.tsx(178,64): error TS18046: 'booking' is of type 'unknown'.
+src/pages/TransitRideDetail.tsx(181,28): error TS18046: 'booking' is of type 'unknown'.
+src/pages/TransitRideDetail.tsx(185,94): error TS18046: 'booking' is of type 'unknown'.
+src/pages/Zone01Profile.tsx(146,51): error TS2339: Property 'level' does not exist on type '{}'.
+src/pages/Zone01Profile.tsx(153,56): error TS18046: 'b' is of type 'unknown'.
+src/pages/Zone01Profile.tsx(153,90): error TS18046: 'a' is of type 'unknown'.
+src/pages/Zone01Profile.tsx(154,38): error TS18046: 'item' is of type 'unknown'.
+src/pages/Zone01Profile.tsx(154,51): error TS18046: 'item' is of type 'unknown'.
+src/pages/Zone01Profile.tsx(209,54): error TS2339: Property 'admissionDate' does not exist on type '{}'.
+src/pages/Zone01Profile.tsx(352,18): error TS2571: Object is of type 'unknown'.
+src/pages/Zone01Profile.tsx(439,49): error TS18046: 'skillObj' is of type 'unknown'.
+src/pages/Zone01Profile.tsx(439,66): error TS18046: 'skillObj' is of type 'unknown'.
+src/pages/Zone01Profile.tsx(459,56): error TS2339: Property 'login' does not exist on type '{}'.
+src/pages/Zone01Profile.tsx(652,49): error TS2339: Property 'id' does not exist on type '{}'.
+src/pages/Zone01Profile.tsx(863,47): error TS18046: 'skillObj' is of type 'unknown'.
+src/pages/Zone01Profile.tsx(863,64): error TS18046: 'skillObj' is of type 'unknown'.
+src/pages/Zone01Profile.tsx(907,18): error TS2571: Object is of type 'unknown'.
+src/pages/Zone01Profile.tsx(907,55): error TS2571: Object is of type 'unknown'.
+src/pages/Zone01Profile.tsx(908,19): error TS2571: Object is of type 'unknown'.
+src/pages/Zone01Profile.tsx(915,28): error TS18046: 'proj' is of type 'unknown'.
+src/pages/Zone01Profile.tsx(918,28): error TS18046: 'proj' is of type 'unknown'.
+src/pages/Zone01Profile.tsx(923,38): error TS18046: 'proj' is of type 'unknown'.
+src/pages/Zone01Profile.tsx(926,37): error TS18046: 'proj' is of type 'unknown'.
+server/routers/zone01.ts(321,53): error TS18046: 'err' is of type 'unknown'.

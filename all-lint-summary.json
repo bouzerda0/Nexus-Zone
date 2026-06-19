@@ -1,0 +1,898 @@
+{
+  "/home/abouzerd/Desktop/Free Projects/Kimi_Agent_Forum to Super-App Navbar/app/db/seed.ts": [
+    {
+      "line": 4,
+      "ruleId": "@typescript-eslint/no-unused-vars",
+      "message": "'sql' is defined but never used."
+    }
+  ],
+  "/home/abouzerd/Desktop/Free Projects/Kimi_Agent_Forum to Super-App Navbar/app/scratch.tsx": [
+    {
+      "line": 1,
+      "ruleId": "@typescript-eslint/no-unused-vars",
+      "message": "'React' is defined but never used."
+    },
+    {
+      "line": 3,
+      "ruleId": "@typescript-eslint/no-unused-vars",
+      "message": "'query' is defined but never used."
+    },
+    {
+      "line": 3,
+      "ruleId": "@typescript-eslint/no-unused-vars",
+      "message": "'variables' is defined but never used."
+    },
+    {
+      "line": 50,
+      "ruleId": "react-hooks/exhaustive-deps",
+      "message": "React Hook useEffect has a spread element in its dependency array. This means we can't statically verify whether you've passed the correct dependencies."
+    }
+  ],
+  "/home/abouzerd/Desktop/Free Projects/Kimi_Agent_Forum to Super-App Navbar/app/scratch2.tsx": [
+    {
+      "line": 1,
+      "ruleId": "@typescript-eslint/no-unused-vars",
+      "message": "'React' is defined but never used."
+    },
+    {
+      "line": 1,
+      "ruleId": "@typescript-eslint/no-unused-vars",
+      "message": "'useState' is defined but never used."
+    },
+    {
+      "line": 1,
+      "ruleId": "@typescript-eslint/no-unused-vars",
+      "message": "'useEffect' is defined but never used."
+    },
+    {
+      "line": 1,
+      "ruleId": "@typescript-eslint/no-unused-vars",
+      "message": "'useCallback' is defined but never used."
+    },
+    {
+      "line": 1,
+      "ruleId": "@typescript-eslint/no-unused-vars",
+      "message": "'useMemo' is defined but never used."
+    },
+    {
+      "line": 3,
+      "ruleId": "@typescript-eslint/no-unused-vars",
+      "message": "'test' is defined but never used."
+    }
+  ],
+  "/home/abouzerd/Desktop/Free Projects/Kimi_Agent_Forum to Super-App Navbar/app/server/auth-router.ts": [
+    {
+      "line": 36,
+      "ruleId": "@typescript-eslint/no-explicit-any",
+      "message": "Unexpected any. Specify a different type."
+    },
+    {
+      "line": 237,
+      "ruleId": "@typescript-eslint/no-explicit-any",
+      "message": "Unexpected any. Specify a different type."
+    }
+  ],
+  "/home/abouzerd/Desktop/Free Projects/Kimi_Agent_Forum to Super-App Navbar/app/server/lib/http.ts": [
+    {
+      "line": 58,
+      "ruleId": "@typescript-eslint/no-explicit-any",
+      "message": "Unexpected any. Specify a different type."
+    },
+    {
+      "line": 74,
+      "ruleId": "@typescript-eslint/no-explicit-any",
+      "message": "Unexpected any. Specify a different type."
+    }
+  ],
+  "/home/abouzerd/Desktop/Free Projects/Kimi_Agent_Forum to Super-App Navbar/app/server/queries/users.ts": [
+    {
+      "line": 5,
+      "ruleId": "@typescript-eslint/no-unused-vars",
+      "message": "'env' is defined but never used."
+    }
+  ],
+  "/home/abouzerd/Desktop/Free Projects/Kimi_Agent_Forum to Super-App Navbar/app/server/routers/forum.ts": [
+    {
+      "line": 142,
+      "ruleId": "@typescript-eslint/no-explicit-any",
+      "message": "Unexpected any. Specify a different type."
+    },
+    {
+      "line": 143,
+      "ruleId": "@typescript-eslint/no-explicit-any",
+      "message": "Unexpected any. Specify a different type."
+    },
+    {
+      "line": 373,
+      "ruleId": "@typescript-eslint/no-explicit-any",
+      "message": "Unexpected any. Specify a different type."
+    },
+    {
+      "line": 400,
+      "ruleId": "@typescript-eslint/no-explicit-any",
+      "message": "Unexpected any. Specify a different type."
+    },
+    {
+      "line": 460,
+      "ruleId": "@typescript-eslint/no-explicit-any",
+      "message": "Unexpected any. Specify a different type."
+    }
+  ],
+  "/home/abouzerd/Desktop/Free Projects/Kimi_Agent_Forum to Super-App Navbar/app/server/routers/habitat.ts": [
+    {
+      "line": 567,
+      "ruleId": "@typescript-eslint/no-explicit-any",
+      "message": "Unexpected any. Specify a different type."
+    },
+    {
+      "line": 603,
+      "ruleId": "@typescript-eslint/no-explicit-any",
+      "message": "Unexpected any. Specify a different type."
+    }
+  ],
+  "/home/abouzerd/Desktop/Free Projects/Kimi_Agent_Forum to Super-App Navbar/app/server/routers/hub.ts": [
+    {
+      "line": 40,
+      "ruleId": "@typescript-eslint/no-explicit-any",
+      "message": "Unexpected any. Specify a different type."
+    },
+    {
+      "line": 81,
+      "ruleId": "@typescript-eslint/no-explicit-any",
+      "message": "Unexpected any. Specify a different type."
+    },
+    {
+      "line": 82,
+      "ruleId": "@typescript-eslint/no-explicit-any",
+      "message": "Unexpected any. Specify a different type."
+    },
+    {
+      "line": 83,
+      "ruleId": "@typescript-eslint/no-explicit-any",
+      "message": "Unexpected any. Specify a different type."
+    },
+    {
+      "line": 125,
+      "ruleId": "@typescript-eslint/no-explicit-any",
+      "message": "Unexpected any. Specify a different type."
+    }
+  ],
+  "/home/abouzerd/Desktop/Free Projects/Kimi_Agent_Forum to Super-App Navbar/app/server/routers/squads.ts": [
+    {
+      "line": 47,
+      "ruleId": "@typescript-eslint/no-explicit-any",
+      "message": "Unexpected any. Specify a different type."
+    },
+    {
+      "line": 48,
+      "ruleId": "@typescript-eslint/no-explicit-any",
+      "message": "Unexpected any. Specify a different type."
+    },
+    {
+      "line": 100,
+      "ruleId": "@typescript-eslint/no-explicit-any",
+      "message": "Unexpected any. Specify a different type."
+    },
+    {
+      "line": 106,
+      "ruleId": "prefer-const",
+      "message": "'filteredEvents' is never reassigned. Use 'const' instead."
+    },
+    {
+      "line": 106,
+      "ruleId": "@typescript-eslint/no-explicit-any",
+      "message": "Unexpected any. Specify a different type."
+    },
+    {
+      "line": 115,
+      "ruleId": "@typescript-eslint/no-explicit-any",
+      "message": "Unexpected any. Specify a different type."
+    },
+    {
+      "line": 128,
+      "ruleId": "prefer-const",
+      "message": "'fetchedProjects' is never reassigned. Use 'const' instead."
+    },
+    {
+      "line": 131,
+      "ruleId": "@typescript-eslint/no-explicit-any",
+      "message": "Unexpected any. Specify a different type."
+    },
+    {
+      "line": 131,
+      "ruleId": "@typescript-eslint/no-explicit-any",
+      "message": "Unexpected any. Specify a different type."
+    }
+  ],
+  "/home/abouzerd/Desktop/Free Projects/Kimi_Agent_Forum to Super-App Navbar/app/server/routers/transit.ts": [
+    {
+      "line": 290,
+      "ruleId": "@typescript-eslint/no-explicit-any",
+      "message": "Unexpected any. Specify a different type."
+    }
+  ],
+  "/home/abouzerd/Desktop/Free Projects/Kimi_Agent_Forum to Super-App Navbar/app/server/routers/zone01.ts": [
+    {
+      "line": 124,
+      "ruleId": "@typescript-eslint/no-explicit-any",
+      "message": "Unexpected any. Specify a different type."
+    },
+    {
+      "line": 132,
+      "ruleId": "@typescript-eslint/no-explicit-any",
+      "message": "Unexpected any. Specify a different type."
+    },
+    {
+      "line": 158,
+      "ruleId": "@typescript-eslint/no-explicit-any",
+      "message": "Unexpected any. Specify a different type."
+    },
+    {
+      "line": 176,
+      "ruleId": "@typescript-eslint/no-explicit-any",
+      "message": "Unexpected any. Specify a different type."
+    },
+    {
+      "line": 177,
+      "ruleId": "@typescript-eslint/no-explicit-any",
+      "message": "Unexpected any. Specify a different type."
+    },
+    {
+      "line": 191,
+      "ruleId": "@typescript-eslint/no-explicit-any",
+      "message": "Unexpected any. Specify a different type."
+    },
+    {
+      "line": 197,
+      "ruleId": "@typescript-eslint/no-explicit-any",
+      "message": "Unexpected any. Specify a different type."
+    },
+    {
+      "line": 204,
+      "ruleId": "@typescript-eslint/no-explicit-any",
+      "message": "Unexpected any. Specify a different type."
+    },
+    {
+      "line": 211,
+      "ruleId": "@typescript-eslint/no-explicit-any",
+      "message": "Unexpected any. Specify a different type."
+    },
+    {
+      "line": 219,
+      "ruleId": "@typescript-eslint/no-explicit-any",
+      "message": "Unexpected any. Specify a different type."
+    },
+    {
+      "line": 219,
+      "ruleId": "@typescript-eslint/no-explicit-any",
+      "message": "Unexpected any. Specify a different type."
+    },
+    {
+      "line": 227,
+      "ruleId": "@typescript-eslint/no-explicit-any",
+      "message": "Unexpected any. Specify a different type."
+    },
+    {
+      "line": 232,
+      "ruleId": "@typescript-eslint/no-explicit-any",
+      "message": "Unexpected any. Specify a different type."
+    },
+    {
+      "line": 251,
+      "ruleId": "@typescript-eslint/no-explicit-any",
+      "message": "Unexpected any. Specify a different type."
+    },
+    {
+      "line": 251,
+      "ruleId": "@typescript-eslint/no-explicit-any",
+      "message": "Unexpected any. Specify a different type."
+    },
+    {
+      "line": 290,
+      "ruleId": "@typescript-eslint/no-explicit-any",
+      "message": "Unexpected any. Specify a different type."
+    },
+    {
+      "line": 291,
+      "ruleId": "@typescript-eslint/no-explicit-any",
+      "message": "Unexpected any. Specify a different type."
+    },
+    {
+      "line": 316,
+      "ruleId": "@typescript-eslint/no-explicit-any",
+      "message": "Unexpected any. Specify a different type."
+    },
+    {
+      "line": 425,
+      "ruleId": "@typescript-eslint/no-explicit-any",
+      "message": "Unexpected any. Specify a different type."
+    },
+    {
+      "line": 519,
+      "ruleId": "@typescript-eslint/no-explicit-any",
+      "message": "Unexpected any. Specify a different type."
+    }
+  ],
+  "/home/abouzerd/Desktop/Free Projects/Kimi_Agent_Forum to Super-App Navbar/app/src/components/AuthLayout.tsx": [
+    {
+      "line": 122,
+      "ruleId": "react-hooks/set-state-in-effect",
+      "message": "Error: Calling setState synchronously within an effect can trigger cascading renders\n\nEffects are intended to synchronize state between React and external systems such as manually updating the DOM, state management libraries, or other platform APIs. In general, the body of an effect should do one or both of the following:\n* Update external systems with the latest state from React.\n* Subscribe for updates from some external system, calling setState in a callback function when external state changes.\n\nCalling setState synchronously within an effect body causes cascading renders that can hurt performance, and is not recommended. (https://react.dev/learn/you-might-not-need-an-effect).\n\n/home/abouzerd/Desktop/Free Projects/Kimi_Agent_Forum to Super-App Navbar/app/src/components/AuthLayout.tsx:122:7\n  120 |   useEffect(() => {\n  121 |     if (isCollapsed) {\n> 122 |       setIsResizing(false);\n      |       ^^^^^^^^^^^^^ Avoid calling setState() directly within an effect\n  123 |     }\n  124 |   }, [isCollapsed]);\n  125 |"
+    }
+  ],
+  "/home/abouzerd/Desktop/Free Projects/Kimi_Agent_Forum to Super-App Navbar/app/src/components/Forum/EventCard.tsx": [
+    {
+      "line": 6,
+      "ruleId": "@typescript-eslint/no-explicit-any",
+      "message": "Unexpected any. Specify a different type."
+    }
+  ],
+  "/home/abouzerd/Desktop/Free Projects/Kimi_Agent_Forum to Super-App Navbar/app/src/components/Forum/PostCard.tsx": [
+    {
+      "line": 9,
+      "ruleId": "@typescript-eslint/no-explicit-any",
+      "message": "Unexpected any. Specify a different type."
+    },
+    {
+      "line": 215,
+      "ruleId": "@typescript-eslint/no-explicit-any",
+      "message": "Unexpected any. Specify a different type."
+    },
+    {
+      "line": 216,
+      "ruleId": "@typescript-eslint/no-explicit-any",
+      "message": "Unexpected any. Specify a different type."
+    },
+    {
+      "line": 220,
+      "ruleId": "@typescript-eslint/no-explicit-any",
+      "message": "Unexpected any. Specify a different type."
+    },
+    {
+      "line": 327,
+      "ruleId": "@typescript-eslint/no-explicit-any",
+      "message": "Unexpected any. Specify a different type."
+    }
+  ],
+  "/home/abouzerd/Desktop/Free Projects/Kimi_Agent_Forum to Super-App Navbar/app/src/components/Header.tsx": [
+    {
+      "line": 22,
+      "ruleId": "react-hooks/set-state-in-effect",
+      "message": "Error: Calling setState synchronously within an effect can trigger cascading renders\n\nEffects are intended to synchronize state between React and external systems such as manually updating the DOM, state management libraries, or other platform APIs. In general, the body of an effect should do one or both of the following:\n* Update external systems with the latest state from React.\n* Subscribe for updates from some external system, calling setState in a callback function when external state changes.\n\nCalling setState synchronously within an effect body causes cascading renders that can hurt performance, and is not recommended. (https://react.dev/learn/you-might-not-need-an-effect).\n\n/home/abouzerd/Desktop/Free Projects/Kimi_Agent_Forum to Super-App Navbar/app/src/components/Header.tsx:22:7\n  20 |   useEffect(() => {\n  21 |     if (\"Notification\" in window) {\n> 22 |       setPushPermission(Notification.permission);\n     |       ^^^^^^^^^^^^^^^^^ Avoid calling setState() directly within an effect\n  23 |     }\n  24 |   }, []);\n  25 |"
+    },
+    {
+      "line": 235,
+      "ruleId": "@typescript-eslint/no-explicit-any",
+      "message": "Unexpected any. Specify a different type."
+    }
+  ],
+  "/home/abouzerd/Desktop/Free Projects/Kimi_Agent_Forum to Super-App Navbar/app/src/components/InteractiveBackground.tsx": [
+    {
+      "line": 18,
+      "ruleId": "react-hooks/set-state-in-effect",
+      "message": "Error: Calling setState synchronously within an effect can trigger cascading renders\n\nEffects are intended to synchronize state between React and external systems such as manually updating the DOM, state management libraries, or other platform APIs. In general, the body of an effect should do one or both of the following:\n* Update external systems with the latest state from React.\n* Subscribe for updates from some external system, calling setState in a callback function when external state changes.\n\nCalling setState synchronously within an effect body causes cascading renders that can hurt performance, and is not recommended. (https://react.dev/learn/you-might-not-need-an-effect).\n\n/home/abouzerd/Desktop/Free Projects/Kimi_Agent_Forum to Super-App Navbar/app/src/components/InteractiveBackground.tsx:18:5\n  16 |\n  17 |   useEffect(() => {\n> 18 |     setMounted(true);\n     |     ^^^^^^^^^^ Avoid calling setState() directly within an effect\n  19 |     // Center initially before mouse moves\n  20 |     mouseX.set(window.innerWidth / 2);\n  21 |     mouseY.set(window.innerHeight / 2);"
+    }
+  ],
+  "/home/abouzerd/Desktop/Free Projects/Kimi_Agent_Forum to Super-App Navbar/app/src/components/ShaderBackground.tsx": [
+    {
+      "line": 150,
+      "ruleId": "@typescript-eslint/no-explicit-any",
+      "message": "Unexpected any. Specify a different type."
+    }
+  ],
+  "/home/abouzerd/Desktop/Free Projects/Kimi_Agent_Forum to Super-App Navbar/app/src/components/Skeleton.tsx": [
+    {
+      "line": 4,
+      "ruleId": "@typescript-eslint/no-empty-object-type",
+      "message": "An interface declaring no members is equivalent to its supertype."
+    }
+  ],
+  "/home/abouzerd/Desktop/Free Projects/Kimi_Agent_Forum to Super-App Navbar/app/src/components/SkillRadar.tsx": [
+    {
+      "line": 20,
+      "ruleId": "@typescript-eslint/no-explicit-any",
+      "message": "Unexpected any. Specify a different type."
+    }
+  ],
+  "/home/abouzerd/Desktop/Free Projects/Kimi_Agent_Forum to Super-App Navbar/app/src/components/ThemeProvider.tsx": [
+    {
+      "line": 66,
+      "ruleId": "react-refresh/only-export-components",
+      "message": "Fast refresh only works when a file only exports components. Use a new file to share constants or functions between components."
+    }
+  ],
+  "/home/abouzerd/Desktop/Free Projects/Kimi_Agent_Forum to Super-App Navbar/app/src/components/WeatherWidget.tsx": [
+    {
+      "line": 49,
+      "ruleId": "@typescript-eslint/no-unused-vars",
+      "message": "'err' is defined but never used."
+    }
+  ],
+  "/home/abouzerd/Desktop/Free Projects/Kimi_Agent_Forum to Super-App Navbar/app/src/components/ui/badge.tsx": [
+    {
+      "line": 46,
+      "ruleId": "react-refresh/only-export-components",
+      "message": "Fast refresh only works when a file only exports components. Use a new file to share constants or functions between components."
+    }
+  ],
+  "/home/abouzerd/Desktop/Free Projects/Kimi_Agent_Forum to Super-App Navbar/app/src/components/ui/button-group.tsx": [
+    {
+      "line": 82,
+      "ruleId": "react-refresh/only-export-components",
+      "message": "Fast refresh only works when a file only exports components. Use a new file to share constants or functions between components."
+    }
+  ],
+  "/home/abouzerd/Desktop/Free Projects/Kimi_Agent_Forum to Super-App Navbar/app/src/components/ui/button.tsx": [
+    {
+      "line": 62,
+      "ruleId": "react-refresh/only-export-components",
+      "message": "Fast refresh only works when a file only exports components. Use a new file to share constants or functions between components."
+    }
+  ],
+  "/home/abouzerd/Desktop/Free Projects/Kimi_Agent_Forum to Super-App Navbar/app/src/components/ui/carousel.tsx": [
+    {
+      "line": 96,
+      "ruleId": "react-hooks/set-state-in-effect",
+      "message": "Error: Calling setState synchronously within an effect can trigger cascading renders\n\nEffects are intended to synchronize state between React and external systems such as manually updating the DOM, state management libraries, or other platform APIs. In general, the body of an effect should do one or both of the following:\n* Update external systems with the latest state from React.\n* Subscribe for updates from some external system, calling setState in a callback function when external state changes.\n\nCalling setState synchronously within an effect body causes cascading renders that can hurt performance, and is not recommended. (https://react.dev/learn/you-might-not-need-an-effect).\n\n/home/abouzerd/Desktop/Free Projects/Kimi_Agent_Forum to Super-App Navbar/app/src/components/ui/carousel.tsx:96:5\n  94 |   React.useEffect(() => {\n  95 |     if (!api) return\n> 96 |     onSelect(api)\n     |     ^^^^^^^^ Avoid calling setState() directly within an effect\n  97 |     api.on(\"reInit\", onSelect)\n  98 |     api.on(\"select\", onSelect)\n  99 |"
+    }
+  ],
+  "/home/abouzerd/Desktop/Free Projects/Kimi_Agent_Forum to Super-App Navbar/app/src/components/ui/form.tsx": [
+    {
+      "line": 159,
+      "ruleId": "react-refresh/only-export-components",
+      "message": "Fast refresh only works when a file only exports components. Use a new file to share constants or functions between components."
+    }
+  ],
+  "/home/abouzerd/Desktop/Free Projects/Kimi_Agent_Forum to Super-App Navbar/app/src/components/ui/navigation-menu.tsx": [
+    {
+      "line": 167,
+      "ruleId": "react-refresh/only-export-components",
+      "message": "Fast refresh only works when a file only exports components. Use a new file to share constants or functions between components."
+    }
+  ],
+  "/home/abouzerd/Desktop/Free Projects/Kimi_Agent_Forum to Super-App Navbar/app/src/components/ui/sidebar.tsx": [
+    {
+      "line": 611,
+      "ruleId": "react-hooks/purity",
+      "message": "Error: Cannot call impure function during render\n\n`Math.random` is an impure function. Calling an impure function can produce unstable results that update unpredictably when the component happens to re-render. (https://react.dev/reference/rules/components-and-hooks-must-be-pure#components-and-hooks-must-be-idempotent).\n\n/home/abouzerd/Desktop/Free Projects/Kimi_Agent_Forum to Super-App Navbar/app/src/components/ui/sidebar.tsx:611:26\n  609 |   // Random width between 50 to 90%.\n  610 |   const width = React.useMemo(() => {\n> 611 |     return `${Math.floor(Math.random() * 40) + 50}%`\n      |                          ^^^^^^^^^^^^^ Cannot call impure function\n  612 |   }, [])\n  613 |\n  614 |   return ("
+    },
+    {
+      "line": 725,
+      "ruleId": "react-refresh/only-export-components",
+      "message": "Fast refresh only works when a file only exports components. Use a new file to share constants or functions between components."
+    }
+  ],
+  "/home/abouzerd/Desktop/Free Projects/Kimi_Agent_Forum to Super-App Navbar/app/src/components/ui/toggle.tsx": [
+    {
+      "line": 45,
+      "ruleId": "react-refresh/only-export-components",
+      "message": "Fast refresh only works when a file only exports components. Use a new file to share constants or functions between components."
+    }
+  ],
+  "/home/abouzerd/Desktop/Free Projects/Kimi_Agent_Forum to Super-App Navbar/app/src/hooks/use-mobile.ts": [
+    {
+      "line": 14,
+      "ruleId": "react-hooks/set-state-in-effect",
+      "message": "Error: Calling setState synchronously within an effect can trigger cascading renders\n\nEffects are intended to synchronize state between React and external systems such as manually updating the DOM, state management libraries, or other platform APIs. In general, the body of an effect should do one or both of the following:\n* Update external systems with the latest state from React.\n* Subscribe for updates from some external system, calling setState in a callback function when external state changes.\n\nCalling setState synchronously within an effect body causes cascading renders that can hurt performance, and is not recommended. (https://react.dev/learn/you-might-not-need-an-effect).\n\n/home/abouzerd/Desktop/Free Projects/Kimi_Agent_Forum to Super-App Navbar/app/src/hooks/use-mobile.ts:14:5\n  12 |     }\n  13 |     mql.addEventListener(\"change\", onChange)\n> 14 |     setIsMobile(window.innerWidth < MOBILE_BREAKPOINT)\n     |     ^^^^^^^^^^^ Avoid calling setState() directly within an effect\n  15 |     return () => mql.removeEventListener(\"change\", onChange)\n  16 |   }, [])\n  17 |"
+    }
+  ],
+  "/home/abouzerd/Desktop/Free Projects/Kimi_Agent_Forum to Super-App Navbar/app/src/hooks/useAuth.ts": [
+    {
+      "line": 33,
+      "ruleId": "react-hooks/exhaustive-deps",
+      "message": "The 'user' conditional could make the dependencies of useEffect Hook (at line 69) change on every render. To fix this, wrap the initialization of 'user' in its own useMemo() Hook."
+    },
+    {
+      "line": 33,
+      "ruleId": "react-hooks/exhaustive-deps",
+      "message": "The 'user' conditional could make the dependencies of useMemo Hook (at line 80) change on every render. To fix this, wrap the initialization of 'user' in its own useMemo() Hook."
+    },
+    {
+      "line": 33,
+      "ruleId": "@typescript-eslint/no-explicit-any",
+      "message": "Unexpected any. Specify a different type."
+    }
+  ],
+  "/home/abouzerd/Desktop/Free Projects/Kimi_Agent_Forum to Super-App Navbar/app/src/lib/api-client.ts": [
+    {
+      "line": 64,
+      "ruleId": "@typescript-eslint/no-explicit-any",
+      "message": "Unexpected any. Specify a different type."
+    },
+    {
+      "line": 79,
+      "ruleId": "@typescript-eslint/no-explicit-any",
+      "message": "Unexpected any. Specify a different type."
+    }
+  ],
+  "/home/abouzerd/Desktop/Free Projects/Kimi_Agent_Forum to Super-App Navbar/app/src/pages/Eats.tsx": [
+    {
+      "line": 32,
+      "ruleId": "@typescript-eslint/no-explicit-any",
+      "message": "Unexpected any. Specify a different type."
+    },
+    {
+      "line": 185,
+      "ruleId": "@typescript-eslint/no-explicit-any",
+      "message": "Unexpected any. Specify a different type."
+    },
+    {
+      "line": 185,
+      "ruleId": "@typescript-eslint/no-explicit-any",
+      "message": "Unexpected any. Specify a different type."
+    },
+    {
+      "line": 244,
+      "ruleId": "@typescript-eslint/no-explicit-any",
+      "message": "Unexpected any. Specify a different type."
+    },
+    {
+      "line": 312,
+      "ruleId": "@typescript-eslint/no-explicit-any",
+      "message": "Unexpected any. Specify a different type."
+    },
+    {
+      "line": 415,
+      "ruleId": "@typescript-eslint/no-explicit-any",
+      "message": "Unexpected any. Specify a different type."
+    },
+    {
+      "line": 417,
+      "ruleId": "@typescript-eslint/no-explicit-any",
+      "message": "Unexpected any. Specify a different type."
+    },
+    {
+      "line": 420,
+      "ruleId": "@typescript-eslint/no-explicit-any",
+      "message": "Unexpected any. Specify a different type."
+    },
+    {
+      "line": 441,
+      "ruleId": "@typescript-eslint/no-explicit-any",
+      "message": "Unexpected any. Specify a different type."
+    }
+  ],
+  "/home/abouzerd/Desktop/Free Projects/Kimi_Agent_Forum to Super-App Navbar/app/src/pages/Habitat.tsx": [
+    {
+      "line": 34,
+      "ruleId": "@typescript-eslint/no-explicit-any",
+      "message": "Unexpected any. Specify a different type."
+    },
+    {
+      "line": 35,
+      "ruleId": "@typescript-eslint/no-explicit-any",
+      "message": "Unexpected any. Specify a different type."
+    },
+    {
+      "line": 279,
+      "ruleId": "@typescript-eslint/no-explicit-any",
+      "message": "Unexpected any. Specify a different type."
+    },
+    {
+      "line": 310,
+      "ruleId": "@typescript-eslint/no-explicit-any",
+      "message": "Unexpected any. Specify a different type."
+    },
+    {
+      "line": 680,
+      "ruleId": "@typescript-eslint/no-explicit-any",
+      "message": "Unexpected any. Specify a different type."
+    },
+    {
+      "line": 682,
+      "ruleId": "@typescript-eslint/no-explicit-any",
+      "message": "Unexpected any. Specify a different type."
+    },
+    {
+      "line": 697,
+      "ruleId": "@typescript-eslint/no-explicit-any",
+      "message": "Unexpected any. Specify a different type."
+    },
+    {
+      "line": 778,
+      "ruleId": "@typescript-eslint/no-explicit-any",
+      "message": "Unexpected any. Specify a different type."
+    },
+    {
+      "line": 795,
+      "ruleId": "@typescript-eslint/no-explicit-any",
+      "message": "Unexpected any. Specify a different type."
+    },
+    {
+      "line": 796,
+      "ruleId": "@typescript-eslint/no-explicit-any",
+      "message": "Unexpected any. Specify a different type."
+    }
+  ],
+  "/home/abouzerd/Desktop/Free Projects/Kimi_Agent_Forum to Super-App Navbar/app/src/pages/Hub.tsx": [
+    {
+      "line": 245,
+      "ruleId": "@typescript-eslint/no-explicit-any",
+      "message": "Unexpected any. Specify a different type."
+    },
+    {
+      "line": 280,
+      "ruleId": "@typescript-eslint/no-explicit-any",
+      "message": "Unexpected any. Specify a different type."
+    },
+    {
+      "line": 304,
+      "ruleId": "@typescript-eslint/no-explicit-any",
+      "message": "Unexpected any. Specify a different type."
+    }
+  ],
+  "/home/abouzerd/Desktop/Free Projects/Kimi_Agent_Forum to Super-App Navbar/app/src/pages/SpiritArena.tsx": [
+    {
+      "line": 28,
+      "ruleId": "@typescript-eslint/no-explicit-any",
+      "message": "Unexpected any. Specify a different type."
+    },
+    {
+      "line": 29,
+      "ruleId": "@typescript-eslint/no-explicit-any",
+      "message": "Unexpected any. Specify a different type."
+    },
+    {
+      "line": 30,
+      "ruleId": "@typescript-eslint/no-explicit-any",
+      "message": "Unexpected any. Specify a different type."
+    },
+    {
+      "line": 208,
+      "ruleId": "@typescript-eslint/no-explicit-any",
+      "message": "Unexpected any. Specify a different type."
+    },
+    {
+      "line": 209,
+      "ruleId": "@typescript-eslint/no-explicit-any",
+      "message": "Unexpected any. Specify a different type."
+    },
+    {
+      "line": 210,
+      "ruleId": "@typescript-eslint/no-explicit-any",
+      "message": "Unexpected any. Specify a different type."
+    },
+    {
+      "line": 567,
+      "ruleId": "@typescript-eslint/no-explicit-any",
+      "message": "Unexpected any. Specify a different type."
+    },
+    {
+      "line": 597,
+      "ruleId": "@typescript-eslint/no-explicit-any",
+      "message": "Unexpected any. Specify a different type."
+    },
+    {
+      "line": 597,
+      "ruleId": "@typescript-eslint/no-explicit-any",
+      "message": "Unexpected any. Specify a different type."
+    },
+    {
+      "line": 616,
+      "ruleId": "@typescript-eslint/no-explicit-any",
+      "message": "Unexpected any. Specify a different type."
+    },
+    {
+      "line": 626,
+      "ruleId": "@typescript-eslint/no-explicit-any",
+      "message": "Unexpected any. Specify a different type."
+    },
+    {
+      "line": 626,
+      "ruleId": "@typescript-eslint/no-explicit-any",
+      "message": "Unexpected any. Specify a different type."
+    },
+    {
+      "line": 645,
+      "ruleId": "@typescript-eslint/no-explicit-any",
+      "message": "Unexpected any. Specify a different type."
+    },
+    {
+      "line": 663,
+      "ruleId": "@typescript-eslint/no-explicit-any",
+      "message": "Unexpected any. Specify a different type."
+    },
+    {
+      "line": 809,
+      "ruleId": "@typescript-eslint/no-explicit-any",
+      "message": "Unexpected any. Specify a different type."
+    },
+    {
+      "line": 816,
+      "ruleId": "@typescript-eslint/no-explicit-any",
+      "message": "Unexpected any. Specify a different type."
+    },
+    {
+      "line": 817,
+      "ruleId": "@typescript-eslint/no-explicit-any",
+      "message": "Unexpected any. Specify a different type."
+    }
+  ],
+  "/home/abouzerd/Desktop/Free Projects/Kimi_Agent_Forum to Super-App Navbar/app/src/pages/Squads.tsx": [
+    {
+      "line": 57,
+      "ruleId": "react-hooks/set-state-in-effect",
+      "message": "Error: Calling setState synchronously within an effect can trigger cascading renders\n\nEffects are intended to synchronize state between React and external systems such as manually updating the DOM, state management libraries, or other platform APIs. In general, the body of an effect should do one or both of the following:\n* Update external systems with the latest state from React.\n* Subscribe for updates from some external system, calling setState in a callback function when external state changes.\n\nCalling setState synchronously within an effect body causes cascading renders that can hurt performance, and is not recommended. (https://react.dev/learn/you-might-not-need-an-effect).\n\n/home/abouzerd/Desktop/Free Projects/Kimi_Agent_Forum to Super-App Navbar/app/src/pages/Squads.tsx:57:9\n  55 |       const post = boardPosts.find(p => p.id === parseInt(editId));\n  56 |       if (post && post.authorId === user?.id) {\n> 57 |         setEditingPostId(post.id);\n     |         ^^^^^^^^^^^^^^^^ Avoid calling setState() directly within an effect\n  58 |         setSelectedProjectId(post.projectId);\n  59 |         setSquadDescription(post.description || \"\");\n  60 |         setMaxMembers(post.maxMembers);"
+    },
+    {
+      "line": 103,
+      "ruleId": "@typescript-eslint/no-explicit-any",
+      "message": "Unexpected any. Specify a different type."
+    },
+    {
+      "line": 123,
+      "ruleId": "@typescript-eslint/no-explicit-any",
+      "message": "Unexpected any. Specify a different type."
+    },
+    {
+      "line": 212,
+      "ruleId": "@typescript-eslint/no-explicit-any",
+      "message": "Unexpected any. Specify a different type."
+    },
+    {
+      "line": 376,
+      "ruleId": "@typescript-eslint/no-explicit-any",
+      "message": "Unexpected any. Specify a different type."
+    }
+  ],
+  "/home/abouzerd/Desktop/Free Projects/Kimi_Agent_Forum to Super-App Navbar/app/src/pages/Talents.tsx": [
+    {
+      "line": 46,
+      "ruleId": "@typescript-eslint/no-explicit-any",
+      "message": "Unexpected any. Specify a different type."
+    },
+    {
+      "line": 47,
+      "ruleId": "@typescript-eslint/no-explicit-any",
+      "message": "Unexpected any. Specify a different type."
+    },
+    {
+      "line": 60,
+      "ruleId": "@typescript-eslint/no-explicit-any",
+      "message": "Unexpected any. Specify a different type."
+    },
+    {
+      "line": 140,
+      "ruleId": "react-hooks/purity",
+      "message": "Error: Cannot call impure function during render\n\n`Math.random` is an impure function. Calling an impure function can produce unstable results that update unpredictably when the component happens to re-render. (https://react.dev/reference/rules/components-and-hooks-must-be-pure#components-and-hooks-must-be-idempotent).\n\n/home/abouzerd/Desktop/Free Projects/Kimi_Agent_Forum to Super-App Navbar/app/src/pages/Talents.tsx:140:45\n  138 |         >\n  139 |           {(filtered || []).map((profile) => (\n> 140 |             <TalentCard key={profile?.id || Math.random()} profile={profile} />\n      |                                             ^^^^^^^^^^^^^ Cannot call impure function\n  141 |           ))}\n  142 |         </motion.div>\n  143 |       ) : ("
+    },
+    {
+      "line": 154,
+      "ruleId": "@typescript-eslint/no-explicit-any",
+      "message": "Unexpected any. Specify a different type."
+    }
+  ],
+  "/home/abouzerd/Desktop/Free Projects/Kimi_Agent_Forum to Super-App Navbar/app/src/pages/Transit.tsx": [
+    {
+      "line": 27,
+      "ruleId": "@typescript-eslint/no-explicit-any",
+      "message": "Unexpected any. Specify a different type."
+    },
+    {
+      "line": 28,
+      "ruleId": "@typescript-eslint/no-explicit-any",
+      "message": "Unexpected any. Specify a different type."
+    },
+    {
+      "line": 69,
+      "ruleId": "@typescript-eslint/no-explicit-any",
+      "message": "Unexpected any. Specify a different type."
+    },
+    {
+      "line": 334,
+      "ruleId": "@typescript-eslint/no-explicit-any",
+      "message": "Unexpected any. Specify a different type."
+    },
+    {
+      "line": 434,
+      "ruleId": "@typescript-eslint/no-explicit-any",
+      "message": "Unexpected any. Specify a different type."
+    },
+    {
+      "line": 436,
+      "ruleId": "@typescript-eslint/no-explicit-any",
+      "message": "Unexpected any. Specify a different type."
+    },
+    {
+      "line": 439,
+      "ruleId": "@typescript-eslint/no-explicit-any",
+      "message": "Unexpected any. Specify a different type."
+    },
+    {
+      "line": 462,
+      "ruleId": "@typescript-eslint/no-explicit-any",
+      "message": "Unexpected any. Specify a different type."
+    },
+    {
+      "line": 467,
+      "ruleId": "no-empty",
+      "message": "Empty block statement."
+    },
+    {
+      "line": 570,
+      "ruleId": "@typescript-eslint/no-explicit-any",
+      "message": "Unexpected any. Specify a different type."
+    }
+  ],
+  "/home/abouzerd/Desktop/Free Projects/Kimi_Agent_Forum to Super-App Navbar/app/src/pages/TransitRideDetail.tsx": [
+    {
+      "line": 175,
+      "ruleId": "@typescript-eslint/no-explicit-any",
+      "message": "Unexpected any. Specify a different type."
+    }
+  ],
+  "/home/abouzerd/Desktop/Free Projects/Kimi_Agent_Forum to Super-App Navbar/app/src/pages/Zone01Profile.tsx": [
+    {
+      "line": 128,
+      "ruleId": "react-hooks/set-state-in-effect",
+      "message": "Error: Calling setState synchronously within an effect can trigger cascading renders\n\nEffects are intended to synchronize state between React and external systems such as manually updating the DOM, state management libraries, or other platform APIs. In general, the body of an effect should do one or both of the following:\n* Update external systems with the latest state from React.\n* Subscribe for updates from some external system, calling setState in a callback function when external state changes.\n\nCalling setState synchronously within an effect body causes cascading renders that can hurt performance, and is not recommended. (https://react.dev/learn/you-might-not-need-an-effect).\n\n/home/abouzerd/Desktop/Free Projects/Kimi_Agent_Forum to Super-App Navbar/app/src/pages/Zone01Profile.tsx:128:7\n  126 |   useEffect(() => {\n  127 |     if (profileData) {\n> 128 |       setEditBio(profileData.bio || \"\");\n      |       ^^^^^^^^^^ Avoid calling setState() directly within an effect\n  129 |       setEditGithubUrl(profileData.githubUrl || \"\");\n  130 |       setEditLinkedinUrl(profileData.linkedinUrl || \"\");\n  131 |       setEditDiscordUsername(profileData.discordUsername || \"\");"
+    },
+    {
+      "line": 154,
+      "ruleId": "@typescript-eslint/no-explicit-any",
+      "message": "Unexpected any. Specify a different type."
+    },
+    {
+      "line": 161,
+      "ruleId": "@typescript-eslint/no-explicit-any",
+      "message": "Unexpected any. Specify a different type."
+    },
+    {
+      "line": 161,
+      "ruleId": "@typescript-eslint/no-explicit-any",
+      "message": "Unexpected any. Specify a different type."
+    },
+    {
+      "line": 162,
+      "ruleId": "@typescript-eslint/no-explicit-any",
+      "message": "Unexpected any. Specify a different type."
+    },
+    {
+      "line": 217,
+      "ruleId": "@typescript-eslint/no-explicit-any",
+      "message": "Unexpected any. Specify a different type."
+    },
+    {
+      "line": 360,
+      "ruleId": "@typescript-eslint/no-explicit-any",
+      "message": "Unexpected any. Specify a different type."
+    },
+    {
+      "line": 446,
+      "ruleId": "@typescript-eslint/no-explicit-any",
+      "message": "Unexpected any. Specify a different type."
+    },
+    {
+      "line": 870,
+      "ruleId": "@typescript-eslint/no-explicit-any",
+      "message": "Unexpected any. Specify a different type."
+    },
+    {
+      "line": 915,
+      "ruleId": "@typescript-eslint/no-explicit-any",
+      "message": "Unexpected any. Specify a different type."
+    },
+    {
+      "line": 915,
+      "ruleId": "@typescript-eslint/no-explicit-any",
+      "message": "Unexpected any. Specify a different type."
+    },
+    {
+      "line": 916,
+      "ruleId": "@typescript-eslint/no-explicit-any",
+      "message": "Unexpected any. Specify a different type."
+    },
+    {
+      "line": 916,
+      "ruleId": "@typescript-eslint/no-explicit-any",
+      "message": "Unexpected any. Specify a different type."
+    }
+  ],
+  "/home/abouzerd/Desktop/Free Projects/Kimi_Agent_Forum to Super-App Navbar/app/src/providers/trpc.tsx": [
+    {
+      "line": 8,
+      "ruleId": "react-refresh/only-export-components",
+      "message": "Fast refresh only works when a file only exports components. Use a new file to share constants or functions between components."
+    }
+  ]
+}

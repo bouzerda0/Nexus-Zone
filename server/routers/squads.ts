@@ -103,7 +103,7 @@ export const squadsRouter = createRouter({
           // Filter by active track path
           const trackKeyword = lastPiscine === "Go" ? "/go" : "/js";
           
-          let filteredEvents = gqlData.data.event.filter((ev: any) => {
+          const filteredEvents = gqlData.data.event.filter((ev: any) => {
             const evPath = ev.path?.toLowerCase() || "";
             // Keep if path includes the track keyword, and ensure it's not a piscine exercise
             return evPath.includes(trackKeyword) && !evPath.includes("piscine");
@@ -125,7 +125,7 @@ export const squadsRouter = createRouter({
             }
           });
 
-          let fetchedProjects = Array.from(uniqueProjectsMap.values());
+          const fetchedProjects = Array.from(uniqueProjectsMap.values());
 
           // Sort alphabetically
           fetchedProjects.sort((a: any, b: any) => a.name.localeCompare(b.name));

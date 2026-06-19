@@ -123,15 +123,7 @@ export default function Zone01Profile() {
     { enabled: !!profileData?.id }
   );
 
-  useEffect(() => {
-    if (profileData) {
-      setEditBio(profileData.bio || "");
-      setEditGithubUrl(profileData.githubUrl || "");
-      setEditLinkedinUrl(profileData.linkedinUrl || "");
-      setEditDiscordUsername(profileData.discordUsername || "");
-      setEditPortfolioUrl(profileData.portfolioUrl || "");
-    }
-  }, [profileData]);
+  // removed derived state sync
 
   const updateMutation = trpc.zone01.updateProfile.useMutation({
     onSuccess: () => {

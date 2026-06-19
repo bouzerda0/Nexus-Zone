@@ -1,0 +1,133 @@
+
+> my-app@0.0.0 lint
+> eslint .
+
+
+/home/abouzerd/Desktop/Free Projects/Kimi_Agent_Forum to Super-App Navbar/app/db/seed.ts
+  4:19  error  'sql' is defined but never used  @typescript-eslint/no-unused-vars
+
+/home/abouzerd/Desktop/Free Projects/Kimi_Agent_Forum to Super-App Navbar/app/scratch.tsx
+   1:8   error    'React' is defined but never used                                                                                                                        @typescript-eslint/no-unused-vars
+   3:28  error    'query' is defined but never used                                                                                                                        @typescript-eslint/no-unused-vars
+   3:43  error    'variables' is defined but never used                                                                                                                    @typescript-eslint/no-unused-vars
+  50:33  warning  React Hook useEffect has a spread element in its dependency array. This means we can't statically verify whether you've passed the correct dependencies  react-hooks/exhaustive-deps
+
+/home/abouzerd/Desktop/Free Projects/Kimi_Agent_Forum to Super-App Navbar/app/scratch2.tsx
+  1:8   error  'React' is defined but never used        @typescript-eslint/no-unused-vars
+  1:17  error  'useState' is defined but never used     @typescript-eslint/no-unused-vars
+  1:27  error  'useEffect' is defined but never used    @typescript-eslint/no-unused-vars
+  1:38  error  'useCallback' is defined but never used  @typescript-eslint/no-unused-vars
+  1:51  error  'useMemo' is defined but never used      @typescript-eslint/no-unused-vars
+  3:10  error  'test' is defined but never used         @typescript-eslint/no-unused-vars
+
+/home/abouzerd/Desktop/Free Projects/Kimi_Agent_Forum to Super-App Navbar/app/server/queries/users.ts
+  5:10  error  'env' is defined but never used  @typescript-eslint/no-unused-vars
+
+/home/abouzerd/Desktop/Free Projects/Kimi_Agent_Forum to Super-App Navbar/app/src/components/Header.tsx
+  20:51  error  Error: Calling setState synchronously within an effect can trigger cascading renders
+
+Effects are intended to synchronize state between React and external systems such as manually updating the DOM, state management libraries, or other platform APIs. In general, the body of an effect should do one or both of the following:
+* Update external systems with the latest state from React.
+* Subscribe for updates from some external system, calling setState in a callback function when external state changes.
+
+Calling setState synchronously within an effect body causes cascading renders that can hurt performance, and is not recommended. (https://react.dev/learn/you-might-not-need-an-effect).
+
+/home/abouzerd/Desktop/Free Projects/Kimi_Agent_Forum to Super-App Navbar/app/src/components/Header.tsx:20:51
+  18 |   const [isNotificationsOpen, setIsNotificationsOpen] = useState(false);
+  19 |   const [pushPermission, setPushPermission] = useState<NotificationPermission>("default");
+> 20 |   useEffect(() => { if ("Notification" in window) setPushPermission(Notification.permission); }, []);
+     |                                                   ^^^^^^^^^^^^^^^^^ Avoid calling setState() directly within an effect
+  21 |
+  22 |   // handled in state init
+  23 |  react-hooks/set-state-in-effect
+
+/home/abouzerd/Desktop/Free Projects/Kimi_Agent_Forum to Super-App Navbar/app/src/components/InteractiveBackground.tsx
+  8:19  error  'setMounted' is assigned a value but never used  @typescript-eslint/no-unused-vars
+
+/home/abouzerd/Desktop/Free Projects/Kimi_Agent_Forum to Super-App Navbar/app/src/components/Skeleton.tsx
+  5:11  error  An interface declaring no members is equivalent to its supertype  @typescript-eslint/no-empty-object-type
+
+/home/abouzerd/Desktop/Free Projects/Kimi_Agent_Forum to Super-App Navbar/app/src/components/WeatherWidget.tsx
+  50:16  error  'err' is defined but never used  @typescript-eslint/no-unused-vars
+
+/home/abouzerd/Desktop/Free Projects/Kimi_Agent_Forum to Super-App Navbar/app/src/components/ui/carousel.tsx
+  97:5  error  Error: Calling setState synchronously within an effect can trigger cascading renders
+
+Effects are intended to synchronize state between React and external systems such as manually updating the DOM, state management libraries, or other platform APIs. In general, the body of an effect should do one or both of the following:
+* Update external systems with the latest state from React.
+* Subscribe for updates from some external system, calling setState in a callback function when external state changes.
+
+Calling setState synchronously within an effect body causes cascading renders that can hurt performance, and is not recommended. (https://react.dev/learn/you-might-not-need-an-effect).
+
+/home/abouzerd/Desktop/Free Projects/Kimi_Agent_Forum to Super-App Navbar/app/src/components/ui/carousel.tsx:97:5
+   95 |   React.useEffect(() => {
+   96 |     if (!api) return
+>  97 |     onSelect(api)
+      |     ^^^^^^^^ Avoid calling setState() directly within an effect
+   98 |     api.on("reInit", onSelect)
+   99 |     api.on("select", onSelect)
+  100 |  react-hooks/set-state-in-effect
+
+/home/abouzerd/Desktop/Free Projects/Kimi_Agent_Forum to Super-App Navbar/app/src/components/ui/sidebar.tsx
+  613:5  error  Error: Calling setState synchronously within an effect can trigger cascading renders
+
+Effects are intended to synchronize state between React and external systems such as manually updating the DOM, state management libraries, or other platform APIs. In general, the body of an effect should do one or both of the following:
+* Update external systems with the latest state from React.
+* Subscribe for updates from some external system, calling setState in a callback function when external state changes.
+
+Calling setState synchronously within an effect body causes cascading renders that can hurt performance, and is not recommended. (https://react.dev/learn/you-might-not-need-an-effect).
+
+/home/abouzerd/Desktop/Free Projects/Kimi_Agent_Forum to Super-App Navbar/app/src/components/ui/sidebar.tsx:613:5
+  611 |   const [width, setWidth] = React.useState("50%");
+  612 |   React.useEffect(() => {
+> 613 |     setWidth(`${Math.floor(Math.random() * 40) + 50}%`);
+      |     ^^^^^^^^ Avoid calling setState() directly within an effect
+  614 |   }, []);
+  615 |
+  616 |   return (  react-hooks/set-state-in-effect
+
+/home/abouzerd/Desktop/Free Projects/Kimi_Agent_Forum to Super-App Navbar/app/src/hooks/use-mobile.ts
+  14:5  error  Error: Calling setState synchronously within an effect can trigger cascading renders
+
+Effects are intended to synchronize state between React and external systems such as manually updating the DOM, state management libraries, or other platform APIs. In general, the body of an effect should do one or both of the following:
+* Update external systems with the latest state from React.
+* Subscribe for updates from some external system, calling setState in a callback function when external state changes.
+
+Calling setState synchronously within an effect body causes cascading renders that can hurt performance, and is not recommended. (https://react.dev/learn/you-might-not-need-an-effect).
+
+/home/abouzerd/Desktop/Free Projects/Kimi_Agent_Forum to Super-App Navbar/app/src/hooks/use-mobile.ts:14:5
+  12 |     }
+  13 |     mql.addEventListener("change", onChange)
+> 14 |     setIsMobile(window.innerWidth < MOBILE_BREAKPOINT)
+     |     ^^^^^^^^^^^ Avoid calling setState() directly within an effect
+  15 |     return () => mql.removeEventListener("change", onChange)
+  16 |   }, [])
+  17 |  react-hooks/set-state-in-effect
+
+/home/abouzerd/Desktop/Free Projects/Kimi_Agent_Forum to Super-App Navbar/app/src/hooks/useAuth.ts
+  33:9  warning  The 'user' conditional could make the dependencies of useEffect Hook (at line 69) change on every render. To fix this, wrap the initialization of 'user' in its own useMemo() Hook  react-hooks/exhaustive-deps
+  33:9  warning  The 'user' conditional could make the dependencies of useMemo Hook (at line 80) change on every render. To fix this, wrap the initialization of 'user' in its own useMemo() Hook    react-hooks/exhaustive-deps
+
+/home/abouzerd/Desktop/Free Projects/Kimi_Agent_Forum to Super-App Navbar/app/src/pages/Admin.tsx
+  766:25  error  'T' is defined but never used  @typescript-eslint/no-unused-vars
+
+/home/abouzerd/Desktop/Free Projects/Kimi_Agent_Forum to Super-App Navbar/app/src/pages/Squads.tsx
+  57:9  error  Error: Calling setState synchronously within an effect can trigger cascading renders
+
+Effects are intended to synchronize state between React and external systems such as manually updating the DOM, state management libraries, or other platform APIs. In general, the body of an effect should do one or both of the following:
+* Update external systems with the latest state from React.
+* Subscribe for updates from some external system, calling setState in a callback function when external state changes.
+
+Calling setState synchronously within an effect body causes cascading renders that can hurt performance, and is not recommended. (https://react.dev/learn/you-might-not-need-an-effect).
+
+/home/abouzerd/Desktop/Free Projects/Kimi_Agent_Forum to Super-App Navbar/app/src/pages/Squads.tsx:57:9
+  55 |       const post = boardPosts.find(p => p.id === parseInt(editId));
+  56 |       if (post && post.authorId === user?.id) {
+> 57 |         setEditingPostId(post.id);
+     |         ^^^^^^^^^^^^^^^^ Avoid calling setState() directly within an effect
+  58 |         setSelectedProjectId(post.projectId);
+  59 |         setSquadDescription(post.description || "");
+  60 |         setMaxMembers(post.maxMembers);  react-hooks/set-state-in-effect
+
+✖ 23 problems (20 errors, 3 warnings)
+
