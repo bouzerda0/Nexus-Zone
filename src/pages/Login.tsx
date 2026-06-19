@@ -1,13 +1,13 @@
 import { useState } from "react";
 
-import { motion } from "framer-motion";
+import { motion, AnimatePresence } from "framer-motion";
 import { trpc } from "@/providers/trpc";
 import { Card, CardContent, CardHeader, CardTitle, CardDescription } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { toast } from "sonner";
-import { Loader2, Fingerprint } from "lucide-react";
+import { Loader2, Fingerprint, AlertCircle } from "lucide-react";
 import InteractiveBackground from "@/components/InteractiveBackground";
 import { useAuth } from "@/hooks/useAuth";
 import { Navigate } from "react-router";
@@ -16,6 +16,7 @@ export default function Login() {
   const { isAuthenticated, isLoading } = useAuth();
   const [identifier, setIdentifier] = useState("");
   const [password, setPassword] = useState("");
+  const [errorMsg, setErrorMsg] = useState("");
 
   const loginMutation = trpc.auth.login.useMutation({
     onSuccess: (data) => {
@@ -28,6 +29,7 @@ export default function Login() {
     },
     onError: (error) => {
       console.error('Login Error:', error);
+      setErrorMsg(error.message || "Invalid credentials");
       toast.error(error.message || "Invalid credentials");
     },
   });
@@ -51,9 +53,10 @@ export default function Login() {
     console.log('Submitting...', { identifier, password: '***' });
 
     if (!identifier || !password) {
-      toast.error("Please fill in both fields");
+      setErrorMsg("Please fill in both fields");
       return;
     }
+    setErrorMsg("");
 
     loginMutation.mutate(data);
   };
@@ -97,7 +100,10 @@ export default function Login() {
                   type="text"
                   placeholder="email or username"
                   value={identifier}
-                  onChange={(e) => setIdentifier(e.target.value)}
+                  onChange={(e) => {
+                    setIdentifier(e.target.value);
+                    if (errorMsg) setErrorMsg("");
+                  }}
                   disabled={loginMutation.isPending}
                   autoComplete="off"
                   className="rounded-xl h-11 bg-foreground/5 backdrop-blur-sm border-foreground/10 text-foreground placeholder:text-muted-foreground/50 focus-visible:ring-1 focus-visible:ring-primary/50 focus-visible:border-primary/50 transition-all"
@@ -112,7 +118,10 @@ export default function Login() {
                   type="password"
                   placeholder="••••••••"
                   value={password}
-                  onChange={(e) => setPassword(e.target.value)}
+                  onChange={(e) => {
+                    setPassword(e.target.value);
+                    if (errorMsg) setErrorMsg("");
+                  }}
                   disabled={loginMutation.isPending}
                   autoComplete="new-password"
                   className="rounded-xl h-11 bg-foreground/5 backdrop-blur-sm border-foreground/10 text-foreground placeholder:text-muted-foreground/50 focus-visible:ring-1 focus-visible:ring-primary/50 focus-visible:border-primary/50 transition-all"
@@ -121,6 +130,25 @@ export default function Login() {
               </div>
 
               <div className="pt-2 space-y-3">
+                <AnimatePresence>
+                  {errorMsg && (
+                    <motion.div
+                      initial={{ opacity: 0, y: -10, height: 0 }}
+                      animate={{ opacity: 1, y: 0, height: "auto" }}
+                      exit={{ opacity: 0, y: -10, height: 0 }}
+                      transition={{ duration: 0.2 }}
+                      className="overflow-hidden"
+                    >
+                      <div className="flex items-center gap-2 px-3 py-2.5 rounded-xl bg-red-500/10 border border-red-500/20 text-red-500">
+                        <AlertCircle className="w-4 h-4 shrink-0" />
+                        <p className="text-xs font-medium leading-tight">
+                          {errorMsg}
+                        </p>
+                      </div>
+                    </motion.div>
+                  )}
+                </AnimatePresence>
+
                 <Button
                   type="submit"
                   className="w-full h-11 rounded-xl bg-primary hover:bg-primary/90 text-primary-foreground shadow-lg transition-all font-medium text-base"
