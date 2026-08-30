@@ -1,82 +1,130 @@
-import { trpc } from "@/providers/trpc";
-import { useCallback, useEffect, useMemo } from "react";
-import { useNavigate } from "react-router";
-import { LOGIN_PATH } from "@/const";
+import { useCallback, useMemo, useState, useEffect } from "react";
 import { useQueryClient } from "@tanstack/react-query";
+import { LOGIN_PATH } from "@/const";
 
 type UseAuthOptions = {
   redirectOnUnauthenticated?: boolean;
   redirectPath?: string;
 };
 
-export function useAuth(options?: UseAuthOptions) {
-  const { redirectOnUnauthenticated = false, redirectPath = LOGIN_PATH } =
-    options ?? {};
+const USER_PROFILE_QUERY = `{
+  user {
+    login
+    avatarUrl
+    attrs
+  }
+}`;
 
-  const navigate = useNavigate();
+export function useAuth(options?: UseAuthOptions) {
+  const { redirectPath = LOGIN_PATH } = options ?? {};
   const queryClient = useQueryClient();
 
+  const token = localStorage.getItem("jwt");
+  const isAuthenticated = !!token;
 
-  const isDemo = localStorage.getItem("is_demo_mode") === "true";
+  // Decode a minimal user from the JWT payload (no network call needed)
+  const jwtUser = useMemo(() => {
+    if (!token) return null;
+    try {
+      const payload = JSON.parse(atob(token.split(".")[1]));
+      return {
+        id: payload.sub || payload.userId || -1,
+        login: payload.login || payload.sub || "user",
+      };
+    } catch {
+      return null;
+    }
+  }, [token]);
 
-  const {
-    data: fetchedUser,
-    isLoading: isFetchingUser,
-    error,
-    refetch,
-  } = trpc.auth.me.useQuery(undefined, {
-    staleTime: 1000 * 60 * 5,
-    retry: false,
-    enabled: !isDemo,
+  // Load cached profile from localStorage for instant display
+  const [profile, setProfile] = useState<{
+    avatarUrl: string | null;
+    firstName: string;
+    lastName: string;
+  } | null>(() => {
+    try {
+      const cached = localStorage.getItem("user_profile_cache");
+      return cached ? JSON.parse(cached) : null;
+    } catch {
+      return null;
+    }
   });
 
-  const user = isDemo ? ({ id: -1, login: "demo_guest", avatarUrl: null } as any) : fetchedUser;
-  const isLoading = isDemo ? false : isFetchingUser;
-
-  const logoutMutation = trpc.auth.logout.useMutation();
-
-  const logout = useCallback(async () => {
-    // 1. Check demo mode before clearing
-    const isDemo = localStorage.getItem("is_demo_mode") === "true";
-    
-    // 2. Clear Demo State and all frontend storage immediately
-    localStorage.clear();
-    sessionStorage.clear();
-    
-    if (!isDemo) {
-      // 3. Execute Logout on backend
-      try {
-        await logoutMutation.mutateAsync();
-      } catch (error) {
-        console.error("Backend logout error:", error);
-      }
-    }
-
-    // 4. Clear React Query Cache explicitly
-    queryClient.clear();
-
-    // 5. Hard Redirect (wipes memory cache implicitly)
-    window.location.replace(redirectPath);
-  }, [logoutMutation, redirectPath, queryClient]);
-
+  // Fetch avatar and name from Zone01 GraphQL on mount
   useEffect(() => {
-    if (redirectOnUnauthenticated && !isLoading && !user) {
-      const currentPath = window.location.pathname;
-      if (currentPath !== redirectPath) {
-        navigate(redirectPath, { replace: true });
+    if (!token || !jwtUser) return;
+
+    const fetchUserProfile = async () => {
+      try {
+        const res = await fetch(
+          "https://learn.zone01oujda.ma/api/graphql-engine/v1/graphql",
+          {
+            method: "POST",
+            headers: {
+              "Content-Type": "application/json",
+              Authorization: "Bearer " + token,
+            },
+            body: JSON.stringify({ query: USER_PROFILE_QUERY }),
+          }
+        );
+        const json = await res.json();
+        if (json.errors || !json.data?.user?.[0]) return;
+
+        const u = json.data.user[0];
+        const firstName = u.attrs?.firstName || "";
+        const lastName = u.attrs?.lastName || "";
+        
+        const rawAvatar = u.avatarUrl || u.attrs?.avatarUrl || u.attrs?.image;
+        let avatarUrl: string;
+        if (!rawAvatar) {
+          avatarUrl = `https://ui-avatars.com/api/?name=${encodeURIComponent(firstName || u.login || "User")}&background=6C5CE7&color=fff`;
+        } else if (typeof rawAvatar === "string" && (rawAvatar.startsWith("http://") || rawAvatar.startsWith("https://"))) {
+          avatarUrl = rawAvatar;
+        } else if (typeof rawAvatar === "string" && rawAvatar.startsWith("/")) {
+          avatarUrl = `https://learn.zone01oujda.ma${rawAvatar}`;
+        } else {
+          avatarUrl = `https://learn.zone01oujda.ma/git/avatars/${rawAvatar}`;
+        }
+
+        const profileData = { avatarUrl, firstName, lastName };
+        setProfile(profileData);
+        localStorage.setItem("user_profile_cache", JSON.stringify(profileData));
+      } catch {
+        // Silently fail — fallback initials will show
       }
-    }
-  }, [redirectOnUnauthenticated, isLoading, user, navigate, redirectPath]);
+    };
+
+    fetchUserProfile();
+  }, [token, jwtUser]);
+
+  const user = useMemo(() => {
+    if (!jwtUser) return null;
+    return {
+      ...jwtUser,
+      avatarUrl: profile?.avatarUrl || null,
+      firstName: profile?.firstName || "",
+      lastName: profile?.lastName || "",
+    } as any;
+  }, [jwtUser, profile]);
+
+  const logout = useCallback(() => {
+    localStorage.removeItem("jwt");
+    localStorage.removeItem("is_demo_mode");
+    localStorage.removeItem("auth_token");
+    localStorage.removeItem("user_profile_cache");
+    queryClient.clear();
+    window.location.replace(redirectPath);
+  }, [redirectPath, queryClient]);
 
   return useMemo(
     () => ({
-      user: user ?? null,
-      isAuthenticated: !!user,
-      isLoading: isLoading || logoutMutation.isPending,
-      error,
+      user,
+      isAuthenticated,
+      isLoading: false,
+      error: null,
       logout,
-      refresh: refetch,
+      refresh: () => {},
     }),
-    [user, isLoading, logoutMutation.isPending, error, logout, refetch],
+    [user, isAuthenticated, logout],
   );
 }

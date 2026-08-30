@@ -3,8 +3,67 @@ import { TRPCError } from "@trpc/server";
 import { createRouter, authedQuery, rateLimitedAuthedMutation } from "../middleware.js";
 import { getDb } from "../queries/connection.js";
 import { squadPosts, squadRequests, users, notifications } from "../../db/schema.js";
-import { eq, and, desc, sql } from "drizzle-orm";
+import { eq, and, desc, sql, inArray } from "drizzle-orm";
 import { env } from "../lib/env.js";
+
+// ─── Language Detection Constants ────────────────────────────────────
+
+const GO_PROJECT_NAMES = new Set([
+  "net-cat", "lem-in", "ascii-art", "ascii-art-web", "ascii-art-output",
+  "ascii-art-color", "ascii-art-reverse", "ascii-art-fs", "math-skills",
+  "go-reloaded", "groupie-tracker", "forum", "bomberman-dom", "smart-road",
+  "road-intersection", "push-swap", "lem-in", "net-cat", "bomberman",
+  "group-ie", "forum-advanced-features", "forum-authentication",
+  "forum-image-upload", "forum-moderation", "forum-security",
+  "ascii-art-justify", "my-ls", "tetris-optimizer", "guess-it-1",
+  "guess-it-2", "linear-stats", "ascii-art-web-dockerize",
+  "ascii-art-web-stylize", "ascii-art-web-export-file",
+]);
+
+const JS_PROJECT_NAMES = new Set([
+  "graphql", "make-your-game", "mini-framework", "social-network",
+  "real-time-forum", "real-time-forum-typing-in-progress",
+  "mini-framework", "make-your-game-score-handling",
+  "make-your-game-different-maps", "make-your-game-history",
+  "graphql-project",
+]);
+
+const RUST_PROJECT_NAMES = new Set([
+  "my-ls-1", "ownership", "copy", "borrow", "lifetimes",
+  "loan", "shopping-mall", "rust-piscine",
+]);
+
+const JAVA_PROJECT_NAMES = new Set([
+  "java-piscine", "java-checkpoint",
+]);
+
+type SquadLanguage = "Golang" | "JavaScript" | "Rust" | "Java" | "Other";
+
+function detectLanguage(path: string, name: string): SquadLanguage {
+  const lowerPath = (path || "").toLowerCase();
+  const lowerName = (name || "").toLowerCase().replace(/\s+/g, "-");
+
+  // Path-based detection (most reliable)
+  if (lowerPath.includes("/golang/") || lowerPath.includes("/go/") || lowerPath.includes("/piscine-go/")) return "Golang";
+  if (lowerPath.includes("/javascript/") || lowerPath.includes("/js/") || lowerPath.includes("/piscine-js/")) return "JavaScript";
+  if (lowerPath.includes("/rust/") || lowerPath.includes("/piscine-rust/")) return "Rust";
+  if (lowerPath.includes("/java/") || lowerPath.includes("/piscine-java/")) return "Java";
+
+  // Name-based detection (fallback)
+  if (GO_PROJECT_NAMES.has(lowerName)) return "Golang";
+  if (JS_PROJECT_NAMES.has(lowerName)) return "JavaScript";
+  if (RUST_PROJECT_NAMES.has(lowerName)) return "Rust";
+  if (JAVA_PROJECT_NAMES.has(lowerName)) return "Java";
+
+  // Keyword heuristics
+  if (lowerName.includes("go-") || lowerName.startsWith("go ")) return "Golang";
+  if (lowerName.includes("js-") || lowerName.includes("javascript")) return "JavaScript";
+  if (lowerName.includes("rust")) return "Rust";
+  if (lowerName.includes("java")) return "Java";
+
+  return "Other";
+}
+
 const JS_TRACK_PROJECTS = [
   { id: "make-your-game", name: "Make Your Game", maxMembers: 2 },
   { id: "mini-framework", name: "Mini Framework", maxMembers: 3 },
@@ -25,6 +84,136 @@ const MOCK_GUEST_POSTS: any[] = [];
 const MOCK_GUEST_REQUESTS: any[] = [];
 
 export const squadsRouter = createRouter({
+  // 0. Fetch all project squads from Zone01 API (Project Squads Hub)
+  getAllSquads: authedQuery.query(async ({ ctx }) => {
+    if (!ctx.intraToken) {
+      throw new TRPCError({
+        code: "UNAUTHORIZED",
+        message: "Missing Intra token. Cannot fetch squad data.",
+      });
+    }
+
+    const SQUADS_GQL_QUERY = `
+      query GetProjectSquads {
+        group(
+          where: { object: { type: { _eq: "project" } } }
+          limit: 100
+          order_by: { createdAt: desc }
+        ) {
+          id
+          status
+          createdAt
+          path
+          object { name }
+          members { userLogin }
+        }
+      }
+    `;
+
+    try {
+      const gqlRes = await fetch(`${env.intraDomain}/api/graphql-engine/v1/graphql`, {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+          Authorization: `Bearer ${ctx.intraToken}`,
+        },
+        body: JSON.stringify({ query: SQUADS_GQL_QUERY }),
+      });
+
+      if (!gqlRes.ok) {
+        throw new Error(`Zone01 API returned status ${gqlRes.status}`);
+      }
+
+      const gqlData = (await gqlRes.json()) as any;
+
+      if (gqlData.errors) {
+        console.error("[getAllSquads] GraphQL errors:", gqlData.errors);
+        throw new Error("GraphQL query returned errors");
+      }
+
+      const groups = gqlData?.data?.group;
+      if (!Array.isArray(groups) || groups.length === 0) {
+        return [];
+      }
+
+      // Collect all unique userLogins across all groups
+      const allLogins = new Set<string>();
+      for (const group of groups) {
+        if (Array.isArray(group.members)) {
+          for (const member of group.members) {
+            if (member.userLogin) allLogins.add(member.userLogin);
+          }
+        }
+      }
+
+      // Batch-query local users table for avatar URLs
+      const avatarMap = new Map<string, string | null>();
+      if (allLogins.size > 0) {
+        try {
+          const db = getDb();
+          const loginArray = Array.from(allLogins);
+          const dbUsers = await db
+            .select({ login: users.login, avatarUrl: users.avatarUrl })
+            .from(users)
+            .where(inArray(users.login, loginArray));
+
+          for (const u of dbUsers) {
+            avatarMap.set(u.login, u.avatarUrl);
+          }
+        } catch (dbErr) {
+          console.error("[getAllSquads] Failed to fetch user avatars from DB:", dbErr);
+        }
+      }
+
+      // Map groups into categorized squad objects
+      const squads = groups.map((group: any) => {
+        const projectName = group.object?.name || "Unknown Project";
+        const path = group.path || "";
+        const language = detectLanguage(path, projectName);
+
+        const members = (group.members || []).map((m: any) => ({
+          userLogin: m.userLogin,
+          avatarUrl: avatarMap.get(m.userLogin) || null,
+        }));
+
+        // Determine status label
+        let statusLabel: "active" | "finished" | "working" = "active";
+        const rawStatus = (group.status || "").toLowerCase();
+        if (rawStatus === "finished" || rawStatus === "complete" || rawStatus === "done") {
+          statusLabel = "finished";
+        } else if (rawStatus === "working" || rawStatus === "in progress") {
+          statusLabel = "working";
+        }
+
+        return {
+          id: group.id,
+          projectName,
+          path,
+          language,
+          status: statusLabel,
+          createdAt: group.createdAt,
+          members,
+        };
+      });
+
+      return squads as Array<{
+        id: number;
+        projectName: string;
+        path: string;
+        language: SquadLanguage;
+        status: "active" | "finished" | "working";
+        createdAt: string;
+        members: Array<{ userLogin: string; avatarUrl: string | null }>;
+      }>;
+    } catch (err) {
+      console.error("[getAllSquads] Error fetching project squads:", err);
+      throw new TRPCError({
+        code: "INTERNAL_SERVER_ERROR",
+        message: "Failed to fetch project squads from Zone01 API",
+      });
+    }
+  }),
+
   // 1. Fetch available active projects based on user's database track
   getAvailableProjects: authedQuery.query(async ({ ctx }) => {
   // 🛑 GUEST BYPASS: Return a mock list of all projects for demo purposes

@@ -1,7 +1,6 @@
 import { useState } from "react";
 
 import { motion, AnimatePresence } from "framer-motion";
-import { trpc } from "@/providers/trpc";
 import { Card, CardContent, CardHeader, CardTitle, CardDescription } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -9,56 +8,71 @@ import { Label } from "@/components/ui/label";
 import { toast } from "sonner";
 import { Loader2, Fingerprint, AlertCircle } from "lucide-react";
 import InteractiveBackground from "@/components/InteractiveBackground";
-import { useAuth } from "@/hooks/useAuth";
 import { Navigate } from "react-router";
 
 export default function Login() {
-  const { isAuthenticated, isLoading } = useAuth();
   const [identifier, setIdentifier] = useState("");
   const [password, setPassword] = useState("");
   const [errorMsg, setErrorMsg] = useState("");
+  const [isPending, setIsPending] = useState(false);
 
-  const loginMutation = trpc.auth.login.useMutation({
-    onSuccess: (data) => {
-      console.log('Response:', data);
-      toast.success("Login successful!");
-      // Using both for maximum reliability: navigate for SPA transition, 
-      // but window.location effectively clears unknown stale auth state if needed.
-      // navigate("/"); 
-      window.location.replace("/hub");
-    },
-    onError: (error) => {
-      console.error('Login Error:', error);
-      setErrorMsg(error.message || "Invalid credentials");
-      toast.error(error.message || "Invalid credentials");
-    },
-  });
-
-  if (isLoading) {
-    return (
-      <div className="min-h-screen flex items-center justify-center bg-background">
-        <div className="w-10 h-10 rounded-full border-2 border-transparent animate-spin"
-          style={{ borderTopColor: "#6C5CE7", borderRightColor: "#A29BFE" }} />
-      </div>
-    );
-  }
-
-  if (isAuthenticated) {
+  // If JWT already exists, redirect to hub
+  const hasToken = !!localStorage.getItem("jwt");
+  if (hasToken) {
     return <Navigate to="/hub" replace />;
   }
 
-  const handleSubmit = (e: React.FormEvent) => {
+  const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
-    const data = { identifier, password };
-    console.log('Submitting...', { identifier, password: '***' });
 
     if (!identifier || !password) {
       setErrorMsg("Please fill in both fields");
       return;
     }
     setErrorMsg("");
+    setIsPending(true);
 
-    loginMutation.mutate(data);
+    try {
+      const response = await fetch(
+        "https://learn.zone01oujda.ma/api/auth/signin",
+        {
+          method: "POST",
+          headers: {
+            Authorization: "Basic " + btoa(identifier + ":" + password),
+            "Content-Type": "application/json",
+          },
+          body: JSON.stringify({}),
+        }
+      );
+
+      if (!response.ok) {
+        throw new Error("Invalid credentials");
+      }
+
+      // Zone 01 returns the JWT as a raw quoted string or JSON
+      const text = await response.text();
+      let token = "";
+      try {
+        const parsed = JSON.parse(text);
+        token = typeof parsed === "string" ? parsed : parsed.jwt || parsed.token || "";
+      } catch {
+        token = text.replace(/"/g, "");
+      }
+
+      if (!token) {
+        throw new Error("No token received from server");
+      }
+
+      localStorage.setItem("jwt", token);
+      toast.success("Login successful!");
+      window.location.replace("/hub");
+    } catch (err: any) {
+      const msg = err?.message || "Invalid credentials";
+      setErrorMsg(msg);
+      toast.error(msg);
+    } finally {
+      setIsPending(false);
+    }
   };
 
   return (
@@ -104,7 +118,7 @@ export default function Login() {
                     setIdentifier(e.target.value);
                     if (errorMsg) setErrorMsg("");
                   }}
-                  disabled={loginMutation.isPending}
+                  disabled={isPending}
                   autoComplete="off"
                   className="rounded-xl h-11 bg-foreground/5 backdrop-blur-sm border-foreground/10 text-foreground placeholder:text-muted-foreground/50 focus-visible:ring-1 focus-visible:ring-primary/50 focus-visible:border-primary/50 transition-all"
                   required
@@ -122,7 +136,7 @@ export default function Login() {
                     setPassword(e.target.value);
                     if (errorMsg) setErrorMsg("");
                   }}
-                  disabled={loginMutation.isPending}
+                  disabled={isPending}
                   autoComplete="new-password"
                   className="rounded-xl h-11 bg-foreground/5 backdrop-blur-sm border-foreground/10 text-foreground placeholder:text-muted-foreground/50 focus-visible:ring-1 focus-visible:ring-primary/50 focus-visible:border-primary/50 transition-all"
                   required
@@ -152,9 +166,9 @@ export default function Login() {
                 <Button
                   type="submit"
                   className="w-full h-11 rounded-xl bg-primary hover:bg-primary/90 text-primary-foreground shadow-lg transition-all font-medium text-base"
-                  disabled={loginMutation.isPending}
+                  disabled={isPending}
                 >
-                  {loginMutation.isPending ? (
+                  {isPending ? (
                     <>
                       <Loader2 className="mr-2 h-5 w-5 animate-spin" />
                       Authenticating...
@@ -162,28 +176,6 @@ export default function Login() {
                   ) : (
                     "Sign In"
                   )}
-                </Button>
-                
-                <div className="relative">
-                  <div className="absolute inset-0 flex items-center">
-                    <span className="w-full border-t border-foreground/10" />
-                  </div>
-                  <div className="relative flex justify-center text-xs uppercase">
-                    <span className="bg-transparent px-2 text-muted-foreground">Or</span>
-                  </div>
-                </div>
-
-                <Button
-                  type="button"
-                  variant="outline"
-                  onClick={() => {
-                    localStorage.setItem("is_demo_mode", "true");
-                    localStorage.setItem("auth_token", "demo-fake-token");
-                    window.location.replace("/hub");
-                  }}
-                  className="w-full h-11 rounded-xl bg-white/5 border-white/10 hover:bg-white/10 text-foreground shadow-sm transition-all font-medium text-base"
-                >
-                  Explore Demo
                 </Button>
               </div>
             </form>

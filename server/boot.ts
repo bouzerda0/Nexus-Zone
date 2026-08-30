@@ -1,4 +1,8 @@
 import { Hono } from "hono";
+import { SignJWT } from "jose";
+import { eq } from "drizzle-orm";
+import { getDb } from "./queries/connection.js";
+import { users } from "../db/schema.js";
 import { secureHeaders } from "hono/secure-headers";
 import { cors } from "hono/cors";
 import { bodyLimit } from "hono/body-limit";
@@ -7,7 +11,85 @@ import { fetchRequestHandler } from "@trpc/server/adapters/fetch";
 import { appRouter } from "./router.js";
 import { createContext } from "./context.js";
 import { env } from "./lib/env.js";
+
 const app = new Hono<{ Bindings: HttpBindings }>();
+
+app.get("/api/auth/callback", async (c) => {
+  try {
+    const code = c.req.query("code");
+    
+    if (!code) {
+      return c.redirect(`${env.domain}/login?error=no_code`);
+    }
+
+    const tokenRes = await fetch(`${env.intraDomain}/oauth/token`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        grant_type: 'authorization_code',
+        client_id: env.appId,
+        client_secret: env.appSecret,
+        code,
+        redirect_uri: `${env.domain}/api/auth/callback`,
+      }),
+    });
+    const tokenData = await tokenRes.json() as any;
+
+    if (!tokenData.access_token) throw new Error("Failed to retrieve access token");
+
+    const gqlRes = await fetch(`${env.intraDomain}/api/graphql-engine/v1/graphql`, {
+      method: "POST",
+      headers: {
+        "Authorization": `Bearer ${tokenData.access_token}`,
+        "Content-Type": "application/json",
+      },
+      body: JSON.stringify({
+        query: `query { user { id login email attrs } }`
+      })
+    });
+    
+    const gqlData = await gqlRes.json() as any;
+    const intraUser = gqlData?.data?.user?.[0];
+
+    if (!intraUser) throw new Error("Invalid intra user");
+
+    let parsedAttrs = intraUser.attrs;
+    if (typeof parsedAttrs === "string") {
+      try { parsedAttrs = JSON.parse(parsedAttrs); } catch { parsedAttrs = {}; }
+    }
+    const rawAvatar = parsedAttrs?.avatarUrl || parsedAttrs?.avatar || parsedAttrs?.picture || null;
+    const avatarHash = rawAvatar ? (rawAvatar.includes("avatars/") ? rawAvatar.split("avatars/").pop() : rawAvatar.replace(/^\/(git\/avatars\/)?/, "")) : null;
+    const avatarUrl = avatarHash ? `https://learn.zone01oujda.ma/git/avatars/${avatarHash}` : null;
+
+    const db = getDb();
+    let [localUser] = await db.select().from(users).where(eq(users.intraId, intraUser.id));
+
+    if (localUser) {
+      await db.update(users)
+        .set({ login: intraUser.login, email: intraUser.email || localUser.email, avatarUrl, lastSignInAt: new Date() })
+        .where(eq(users.id, localUser.id));
+    } else {
+      [localUser] = await db.insert(users).values({
+        intraId: intraUser.id,
+        login: intraUser.login,
+        email: intraUser.email || "no-email@local",
+        avatarUrl,
+      }).returning();
+    }
+
+    const token = await new SignJWT({ userId: localUser.id, login: localUser.login })
+      .setProtectedHeader({ alg: "HS256" })
+      .setIssuedAt()
+      .setExpirationTime("7d")
+      .sign(new TextEncoder().encode(env.jwtSecret));
+
+    return c.redirect(`${env.domain}/auth/callback?token=${token}`);
+    
+  } catch (err) {
+    console.error("OAuth Callback Error:", err);
+    return c.redirect(`${env.domain}/login?error=auth_failed`);
+  }
+});
 
 // ─── Security Enhancements ─────────────────────────────────────────
 // 1. Apply strict security headers (HSTS, X-Frame-Options, XSS Protection, etc.)

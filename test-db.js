@@ -1,3 +1,14 @@
-const postgres = require('postgres');
-const sql = postgres('postgres://avnadmin:AVNS_ghH6ebXRPNlB7Q5J43C@mysql-2abddc3-abouzerd.i.aivencloud.com:16374/defaultdb?sslmode=require', { max: 1 });
-sql`SELECT 1`.then(console.log).catch(console.error).finally(() => process.exit(0));
+import { getDb } from "./server/queries/connection.js";
+import { users } from "./db/schema.js";
+import { eq } from "drizzle-orm";
+async function run() {
+  try {
+    const db = getDb();
+    const res = await db.select().from(users).where(eq(users.login, "abouzerd"));
+    console.log("Success:", res);
+  } catch (e) {
+    console.error("DB Error:", e);
+  }
+  process.exit(0);
+}
+run();

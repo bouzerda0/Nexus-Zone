@@ -1,659 +1,506 @@
-import { useState, useEffect } from "react";
-import { useSearchParams } from "react-router";
+import { useState, useMemo } from "react";
 import { trpc } from "@/providers/trpc";
-import { useAuth } from "@/hooks/useAuth";
 import { motion, AnimatePresence } from "framer-motion";
+import type { Variants } from "framer-motion";
 import {
-  UserPlus, Users, Check, X, Plus, Search,
-  CheckCircle2, ShieldAlert, Loader2, Sparkles, ChevronDown
+  Users, Search, Loader2, Code2, Layers,
+  Hexagon, Braces, Coffee, Globe, FolderCode
 } from "lucide-react";
-import { toast } from "sonner";
 import { Avatar, AvatarFallback, AvatarImage } from "@/components/ui/avatar";
-import SquadCard from "@/components/SquadCard";
+
+// ─── Types ────────────────────────────────────────────────────────────
+
+type SquadLanguage = "Golang" | "JavaScript" | "Rust" | "Java" | "Other";
+
+interface SquadMember {
+  userLogin: string;
+  avatarUrl: string | null;
+}
+
+interface ProjectSquad {
+  id: number;
+  projectName: string;
+  path: string;
+  language: SquadLanguage;
+  status: "active" | "finished" | "working";
+  createdAt: string;
+  members: SquadMember[];
+}
+
+type TabFilter = "All" | SquadLanguage;
+
+// ─── Language Config ──────────────────────────────────────────────────
+
+const LANGUAGE_CONFIG: Record<SquadLanguage, {
+  icon: typeof Code2;
+  gradient: string;
+  badgeBg: string;
+  badgeText: string;
+  badgeBorder: string;
+  glowColor: string;
+  accentHex: string;
+}> = {
+  Golang: {
+    icon: Hexagon,
+    gradient: "from-cyan-500 to-teal-500",
+    badgeBg: "bg-cyan-500/10",
+    badgeText: "text-cyan-400",
+    badgeBorder: "border-cyan-500/20",
+    glowColor: "rgba(6,182,212,0.15)",
+    accentHex: "#06B6D4",
+  },
+  JavaScript: {
+    icon: Braces,
+    gradient: "from-amber-400 to-yellow-500",
+    badgeBg: "bg-amber-500/10",
+    badgeText: "text-amber-400",
+    badgeBorder: "border-amber-500/20",
+    glowColor: "rgba(245,158,11,0.15)",
+    accentHex: "#F59E0B",
+  },
+  Rust: {
+    icon: Coffee,
+    gradient: "from-orange-500 to-red-500",
+    badgeBg: "bg-orange-500/10",
+    badgeText: "text-orange-400",
+    badgeBorder: "border-orange-500/20",
+    glowColor: "rgba(249,115,22,0.15)",
+    accentHex: "#F97316",
+  },
+  Java: {
+    icon: Coffee,
+    gradient: "from-red-500 to-rose-600",
+    badgeBg: "bg-red-500/10",
+    badgeText: "text-red-400",
+    badgeBorder: "border-red-500/20",
+    glowColor: "rgba(239,68,68,0.15)",
+    accentHex: "#EF4444",
+  },
+  Other: {
+    icon: Globe,
+    gradient: "from-violet-500 to-purple-500",
+    badgeBg: "bg-violet-500/10",
+    badgeText: "text-violet-400",
+    badgeBorder: "border-violet-500/20",
+    glowColor: "rgba(139,92,246,0.15)",
+    accentHex: "#8B5CF6",
+  },
+};
+
+const STATUS_CONFIG: Record<string, {
+  label: string;
+  dotColor: string;
+  bg: string;
+  text: string;
+  border: string;
+}> = {
+  active: {
+    label: "Active",
+    dotColor: "bg-emerald-500",
+    bg: "bg-emerald-500/10",
+    text: "text-emerald-400",
+    border: "border-emerald-500/20",
+  },
+  working: {
+    label: "In Progress",
+    dotColor: "bg-amber-500",
+    bg: "bg-amber-500/10",
+    text: "text-amber-400",
+    border: "border-amber-500/20",
+  },
+  finished: {
+    label: "Finished",
+    dotColor: "bg-slate-400",
+    bg: "bg-slate-500/10",
+    text: "text-slate-400",
+    border: "border-slate-500/20",
+  },
+};
+
+const TAB_LIST: TabFilter[] = ["All", "Golang", "JavaScript", "Rust", "Java"];
+
+// ─── Animations ───────────────────────────────────────────────────────
+
+const containerVariants: Variants = {
+  hidden: { opacity: 0 },
+  show: {
+    opacity: 1,
+    transition: { staggerChildren: 0.06, delayChildren: 0.1 },
+  },
+};
+
+const cardVariants: Variants = {
+  hidden: { opacity: 0, y: 24, scale: 0.96 },
+  show: {
+    opacity: 1,
+    y: 0,
+    scale: 1,
+    transition: { type: "spring", stiffness: 300, damping: 24 },
+  },
+  exit: {
+    opacity: 0,
+    scale: 0.92,
+    transition: { duration: 0.2 },
+  },
+};
+
+// ─── Sub-components ───────────────────────────────────────────────────
+
+function MemberAvatarStack({ members }: { members: SquadMember[] }) {
+  const displayed = members.slice(0, 5);
+  const overflow = members.length - 5;
+
+  return (
+    <div className="flex items-center -space-x-2.5">
+      {displayed.map((member, idx) => {
+        const initials = member.userLogin.toUpperCase().slice(0, 2);
+        const avatarSrc = member.avatarUrl
+          ? (member.avatarUrl.startsWith("http")
+            ? member.avatarUrl
+            : `https://learn.zone01oujda.ma/git/avatars/${member.avatarUrl}`)
+          : undefined;
+
+        return (
+          <motion.div
+            key={member.userLogin}
+            initial={{ opacity: 0, x: -8 }}
+            animate={{ opacity: 1, x: 0 }}
+            transition={{ delay: idx * 0.05 }}
+            className="relative group/avatar"
+          >
+            <Avatar className="w-8 h-8 rounded-full border-2 border-white dark:border-[#131521] shadow-md ring-1 ring-white/10 transition-transform duration-200 group-hover/avatar:scale-110 group-hover/avatar:z-10">
+              <AvatarImage src={avatarSrc} alt={member.userLogin} className="object-cover" />
+              <AvatarFallback className="bg-gradient-to-br from-slate-600 to-slate-700 text-[10px] text-white font-bold">
+                {initials}
+              </AvatarFallback>
+            </Avatar>
+
+            {/* Tooltip */}
+            <div className="absolute -top-9 left-1/2 -translate-x-1/2 px-2 py-1 bg-slate-900 dark:bg-white text-white dark:text-slate-900 text-[10px] font-semibold rounded-md opacity-0 group-hover/avatar:opacity-100 transition-opacity duration-200 pointer-events-none whitespace-nowrap z-50 shadow-xl">
+              {member.userLogin}
+              <div className="absolute top-full left-1/2 -translate-x-1/2 w-0 h-0 border-l-4 border-r-4 border-t-4 border-transparent border-t-slate-900 dark:border-t-white" />
+            </div>
+          </motion.div>
+        );
+      })}
+
+      {overflow > 0 && (
+        <div className="relative w-8 h-8 rounded-full bg-slate-200/80 dark:bg-white/10 border-2 border-white dark:border-[#131521] flex items-center justify-center shadow-md">
+          <span className="text-[10px] font-bold text-slate-600 dark:text-slate-300">
+            +{overflow}
+          </span>
+        </div>
+      )}
+    </div>
+  );
+}
+
+function SquadHubCard({ squad }: { squad: ProjectSquad }) {
+  const langConfig = LANGUAGE_CONFIG[squad.language];
+  const statusConf = STATUS_CONFIG[squad.status] || STATUS_CONFIG.active;
+  const LangIcon = langConfig.icon;
+
+  const dateStr = new Date(squad.createdAt).toLocaleDateString(undefined, {
+    month: "short",
+    day: "numeric",
+    year: "numeric",
+  });
+
+  return (
+    <motion.div
+      variants={cardVariants}
+      layout
+      whileHover={{ y: -4, transition: { duration: 0.2 } }}
+      className="group relative flex flex-col p-5 rounded-2xl backdrop-blur-xl border bg-white/80 dark:bg-slate-900/30 border-slate-200/50 dark:border-white/[0.06] hover:border-opacity-60 shadow-lg hover:shadow-2xl transition-all duration-300 h-full cursor-default overflow-hidden"
+      style={{
+        // @ts-expect-error css custom property
+        "--squad-glow": langConfig.glowColor,
+      }}
+    >
+      {/* Top accent line */}
+      <div
+        className={`absolute top-0 left-0 right-0 h-[2px] bg-gradient-to-r ${langConfig.gradient} opacity-60 group-hover:opacity-100 transition-opacity duration-300`}
+      />
+
+      {/* Hover glow effect */}
+      <div
+        className="absolute inset-0 opacity-0 group-hover:opacity-100 transition-opacity duration-500 pointer-events-none rounded-2xl"
+        style={{
+          background: `radial-gradient(ellipse at 50% 0%, ${langConfig.glowColor} 0%, transparent 70%)`,
+        }}
+      />
+
+      {/* Header Row */}
+      <div className="relative flex items-start justify-between gap-3 mb-4">
+        {/* Language Icon */}
+        <div className={`flex-shrink-0 p-2.5 rounded-xl ${langConfig.badgeBg} border ${langConfig.badgeBorder} transition-transform duration-300 group-hover:scale-110`}>
+          <LangIcon className={`w-5 h-5 ${langConfig.badgeText}`} />
+        </div>
+
+        {/* Status Badge */}
+        <span className={`flex items-center gap-1.5 px-2.5 py-1 rounded-full text-[11px] font-bold ${statusConf.bg} border ${statusConf.border} ${statusConf.text}`}>
+          <span className={`w-1.5 h-1.5 rounded-full ${statusConf.dotColor} ${squad.status === "active" ? "animate-pulse" : ""}`} />
+          {statusConf.label}
+        </span>
+      </div>
+
+      {/* Project Name */}
+      <h3 className="relative text-lg font-extrabold text-slate-800 dark:text-white mb-1 leading-tight tracking-tight line-clamp-2">
+        {squad.projectName}
+      </h3>
+
+      {/* Language Pill */}
+      <div className="flex items-center gap-2 mb-4">
+        <span className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-md text-[10px] font-bold uppercase tracking-wider ${langConfig.badgeBg} ${langConfig.badgeText} border ${langConfig.badgeBorder}`}>
+          {squad.language}
+        </span>
+        <span className="text-[11px] text-slate-400 dark:text-slate-500">
+          {dateStr}
+        </span>
+      </div>
+
+      {/* Members Section */}
+      <div className="relative mt-auto pt-4 border-t border-slate-100 dark:border-white/[0.04]">
+        <div className="flex items-center justify-between">
+          <MemberAvatarStack members={squad.members} />
+          <span className="text-xs font-semibold text-slate-500 dark:text-slate-400 tabular-nums">
+            {squad.members.length} {squad.members.length === 1 ? "member" : "members"}
+          </span>
+        </div>
+      </div>
+    </motion.div>
+  );
+}
+
+function EmptyTabState({ language }: { language: TabFilter }) {
+  return (
+    <motion.div
+      initial={{ opacity: 0, scale: 0.95 }}
+      animate={{ opacity: 1, scale: 1 }}
+      transition={{ duration: 0.4 }}
+      className="col-span-full flex flex-col items-center justify-center py-20 px-8"
+    >
+      <div className="relative mb-6">
+        <div className="absolute inset-0 bg-gradient-to-br from-slate-300/20 to-transparent dark:from-white/5 rounded-full blur-2xl scale-150" />
+        <div className="relative p-6 rounded-2xl bg-white/60 dark:bg-slate-900/30 border border-slate-200/50 dark:border-white/5 backdrop-blur-xl">
+          <FolderCode className="w-12 h-12 text-slate-300 dark:text-slate-600" />
+        </div>
+      </div>
+      <h3 className="text-lg font-bold text-slate-700 dark:text-white mb-2">
+        No {language === "All" ? "" : `${language} `}Squads Found
+      </h3>
+      <p className="text-sm text-slate-500 dark:text-slate-400 max-w-sm text-center leading-relaxed">
+        {language === "All"
+          ? "There are no project squads available at the moment. Squads will appear here once teams start forming on the platform."
+          : `No squads have been formed for ${language} projects yet. Check back later or explore other language categories.`
+        }
+      </p>
+    </motion.div>
+  );
+}
+
+// ─── Main Page Component ──────────────────────────────────────────────
 
 export default function Squads() {
-  const { user } = useAuth();
-  const utils = trpc.useUtils();
-  const [searchParams, setSearchParams] = useSearchParams();
-  // State
-  const [activeTab, setActiveTab] = useState<"all" | "mine" | "applied">("all");
+  const [activeTab, setActiveTab] = useState<TabFilter>("All");
   const [searchQuery, setSearchQuery] = useState("");
-  const [isCreateOpen, setIsCreateOpen] = useState(false);
-  const [managePostId, setManagePostId] = useState<number | null>(null);
 
-  // Form State
-  const [selectedProjectId, setSelectedProjectId] = useState("");
-  const [squadDescription, setSquadDescription] = useState("");
-  const [maxMembers, setMaxMembers] = useState(3);
-  const [isDropdownOpen, setIsDropdownOpen] = useState(false);
-  const [editingPostId, setEditingPostId] = useState<number | null>(null);
-
-  // Manual project fallback
-  const [isManualProject, setIsManualProject] = useState(false);
-  const [manualProjectName, setManualProjectName] = useState("");
-
-  const resetFormState = () => {
-    setSelectedProjectId("");
-    setSquadDescription("");
-    setMaxMembers(3);
-    setIsDropdownOpen(false);
-    setEditingPostId(null);
-    setIsManualProject(false);
-    setManualProjectName("");
-  };
-
-  // Queries
-  const { data: boardPosts, isLoading: boardLoading } = trpc.squads.getBoard.useQuery();
-  const { data: availableProjects, isLoading: projectsLoading } = trpc.squads.getAvailableProjects.useQuery();
-
-  // Handle URL Parameters
-  useEffect(() => {
-    const editId = searchParams.get("edit");
-    const manageId = searchParams.get("manage");
-
-    if (editId && boardPosts) {
-      const post = boardPosts.find(p => p.id === parseInt(editId));
-      if (post && post.authorId === user?.id) {
-        setEditingPostId(post.id);
-        setSelectedProjectId(post.projectId);
-        setSquadDescription(post.description || "");
-        setMaxMembers(post.maxMembers);
-        setIsCreateOpen(true);
-      }
-      // Clean up param
-      searchParams.delete("edit");
-      setSearchParams(searchParams);
-    } else if (manageId && boardPosts) {
-      const post = boardPosts.find(p => p.id === parseInt(manageId));
-      if (post && post.authorId === user?.id) {
-        setManagePostId(post.id);
-      }
-      // Clean up param
-      searchParams.delete("manage");
-      setSearchParams(searchParams);
-    }
-  }, [searchParams, boardPosts, user?.id, setSearchParams]);
-
-  // Mutations
-  const createPostMutation = trpc.squads.createPost.useMutation({
-    onSuccess: () => {
-      toast.success("Squad post created successfully!");
-      setIsCreateOpen(false);
-      resetFormState();
-      utils.squads.getBoard.invalidate();
-    },
-    onError: (err) => {
-      toast.error(err.message || "Failed to Create Squad.");
-    }
+  const { data: squads, isLoading, error } = trpc.squads.getAllSquads.useQuery(undefined, {
+    staleTime: 2 * 60_000,
+    retry: 2,
   });
 
-  const updatePostMutation = trpc.squads.updatePost.useMutation({
-    onSuccess: () => {
-      toast.success("Squad post updated successfully!");
-      setIsCreateOpen(false);
-      resetFormState();
-      utils.squads.getBoard.invalidate();
-    },
-    onError: (err) => {
-      toast.error(err.message || "Failed to update squad post.");
-    }
-  });
+  // Filtered + searched squads
+  const filteredSquads = useMemo(() => {
+    if (!squads) return [];
 
-  // Find selected project details
-  const selectedProject = availableProjects?.find((p: any) => p.id === selectedProjectId);
+    let result = [...squads] as ProjectSquad[];
 
-  // Filter posts
-  const filteredPosts = boardPosts?.filter((post) => {
-    // Tab filtering
-    if (activeTab === "mine" && post.authorId !== user?.id) return false;
-    if (activeTab === "applied" && !post.currentUserRequestStatus) return false;
-
-    // Search query filtering
-    if (searchQuery.trim() !== "") {
-      const query = searchQuery.toLowerCase();
-      const matchProject = post.projectName.toLowerCase().includes(query);
-      const matchAuthor = post.authorLogin.toLowerCase().includes(query);
-      const matchDesc = post.description?.toLowerCase().includes(query) || false;
-      return matchProject || matchAuthor || matchDesc;
+    // Filter by language tab
+    if (activeTab !== "All") {
+      result = result.filter((s) => s.language === activeTab);
     }
 
-    return true;
-  }) || [];
-
-  const handleEditClick = (post: any) => {
-    setEditingPostId(post.id);
-    setSelectedProjectId(post.projectId);
-    setSquadDescription(post.description || "");
-    setMaxMembers(post.maxMembers);
-    setIsCreateOpen(true);
-  };
-  const handleCreateSubmit = (e: React.FormEvent) => {
-    e.preventDefault();
-    if (editingPostId) {
-      updatePostMutation.mutate({
-        postId: editingPostId,
-        description: squadDescription,
-        maxMembers,
-      });
-      return;
+    // Filter by search query
+    if (searchQuery.trim()) {
+      const q = searchQuery.toLowerCase();
+      result = result.filter((s) =>
+        s.projectName.toLowerCase().includes(q) ||
+        s.members.some((m) => m.userLogin.toLowerCase().includes(q))
+      );
     }
 
-    if (isManualProject) {
-      if (!manualProjectName.trim()) {
-        toast.error("Please enter a project name.");
-        return;
-      }
-      createPostMutation.mutate({
-        projectId: manualProjectName.trim().toLowerCase().replace(/\s+/g, '-'),
-        projectName: manualProjectName.trim(),
-        description: squadDescription,
-        maxMembers,
-      });
-      return;
+    return result;
+  }, [squads, activeTab, searchQuery]);
+
+  // Tab counts
+  const tabCounts = useMemo(() => {
+    if (!squads) return {} as Record<TabFilter, number>;
+    const counts: Record<string, number> = { All: squads.length };
+    for (const s of squads as ProjectSquad[]) {
+      counts[s.language] = (counts[s.language] || 0) + 1;
     }
-
-    if (!selectedProjectId || !selectedProject) {
-      toast.error("Please select a project.");
-      return;
-    }
-
-    createPostMutation.mutate({
-      projectId: selectedProject.id,
-      projectName: selectedProject.name,
-      description: squadDescription,
-      maxMembers,
-    });
-  };
-
-  const editingPost = editingPostId ? boardPosts?.find(p => p.id === editingPostId) : null;
-  const minAllowedMembers = editingPost ? Math.max(2, editingPost.currentMembers) : 2;
+    return counts as Record<TabFilter, number>;
+  }, [squads]);
 
   return (
     <div className="min-h-screen py-10 px-4 md:px-8 text-foreground bg-transparent">
-      {/* HEADER SECTION */}
-      <div className="max-w-7xl mx-auto mb-8 flex flex-col md:flex-row md:items-center md:justify-between gap-4">
-        <div>
-          <div className="flex items-center gap-2 mb-2">
-            <span className="flex items-center px-2.5 py-0.5 rounded-full text-[10px] sm:text-xs font-semibold tracking-wider bg-red-500/10 border border-red-500/20 text-red-400 shadow-[0_0_10px_-3px_rgba(239,68,68,0.3)]">
-              TEAM MATCHMAKING
-            </span>
-          </div>
-          <h1 className="text-3xl font-extrabold tracking-tight text-slate-800 dark:text-white flex items-center gap-2">
-            <UserPlus className="w-8 h-8 text-red-500" />
-            Nexus Squads
-          </h1>
-          <p className="text-sm text-slate-600 dark:text-slate-400 mt-1">
-            Form groups, find matching team members, and complete curriculum projects together.
-          </p>
+      {/* ─── HEADER ──────────────────────────────────────────────── */}
+      <motion.div
+        initial={{ opacity: 0, y: -20 }}
+        animate={{ opacity: 1, y: 0 }}
+        transition={{ duration: 0.5 }}
+        className="max-w-7xl mx-auto mb-8"
+      >
+        <div className="flex items-center gap-2 mb-3">
+          <span className="flex items-center px-3 py-1 rounded-full text-[10px] sm:text-xs font-semibold tracking-wider bg-violet-500/10 border border-violet-500/20 text-violet-400 shadow-[0_0_12px_-3px_rgba(139,92,246,0.3)]">
+            <Layers className="w-3 h-3 mr-1.5" />
+            CAMPUS SQUADS
+          </span>
         </div>
+        <h1 className="text-3xl md:text-4xl font-extrabold tracking-tight text-slate-800 dark:text-white flex items-center gap-3">
+          <Code2 className="w-9 h-9 text-violet-500" />
+          Project Squads Hub
+        </h1>
+        <p className="text-sm md:text-base text-slate-600 dark:text-slate-400 mt-2 max-w-2xl">
+          Browse all active and completed project squads across the campus, organized by programming language.
+        </p>
+      </motion.div>
 
-        <button
-          onClick={() => {
-            resetFormState();
-            setIsCreateOpen(true);
-          }}
-          className="flex items-center gap-2 px-5 py-2.5 rounded-xl text-sm font-semibold transition-all duration-300 bg-gradient-to-r from-red-600 to-red-500 hover:from-red-500 hover:to-red-400 text-white shadow-[0_0_20px_rgba(220,38,38,0.3)] hover:shadow-[0_0_30px_rgba(239,68,68,0.5)] hover:-translate-y-0.5"
-        >
-          <Plus className="w-4 h-4" />
-          Create Squad        </button>
-      </div>
-
-      {/* FILTER & SEARCH CONTROLS */}
-      <div className="max-w-7xl mx-auto mb-8 flex flex-col md:flex-row gap-4 items-center justify-between bg-white/80 dark:bg-slate-900/40 backdrop-blur-md p-4 rounded-2xl border border-slate-200/50 dark:border-white/5 shadow-xl">
+      {/* ─── FILTER BAR ──────────────────────────────────────────── */}
+      <motion.div
+        initial={{ opacity: 0, y: 10 }}
+        animate={{ opacity: 1, y: 0 }}
+        transition={{ duration: 0.5, delay: 0.1 }}
+        className="max-w-7xl mx-auto mb-8 flex flex-col md:flex-row gap-4 items-center justify-between bg-white/80 dark:bg-slate-900/40 backdrop-blur-md p-3 md:p-4 rounded-2xl border border-slate-200/50 dark:border-white/5 shadow-xl"
+      >
         {/* Tabs */}
-        <div className="flex bg-slate-100/50 dark:bg-slate-950/50 p-1.5 rounded-xl border border-slate-200/50 dark:border-white/5 w-full md:w-auto">
-          {[
-            { id: "all", name: "All Squads", count: boardPosts?.length || 0 },
-            { id: "mine", name: "My Squads", count: boardPosts?.filter(p => p.authorId === user?.id).length || 0 },
-            { id: "applied", name: "Applied", count: boardPosts?.filter(p => p.currentUserRequestStatus).length || 0 },
-          ].map((tab) => (
-            <button
-              key={tab.id}
-              onClick={() => setActiveTab(tab.id as any)}
-              className={`flex-1 md:flex-initial flex items-center justify-center gap-1.5 px-4 py-2 text-xs font-semibold rounded-lg transition-all duration-300 ${activeTab === tab.id
-                ? "bg-red-500/10 border border-red-500/20 text-red-400"
-                : "text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white"
+        <div className="flex bg-slate-100/60 dark:bg-slate-950/50 p-1 rounded-xl border border-slate-200/50 dark:border-white/5 w-full md:w-auto overflow-x-auto gap-0.5 no-scrollbar">
+          {TAB_LIST.map((tab) => {
+            const isActive = activeTab === tab;
+            const count = tabCounts[tab] || 0;
+            const config = tab === "All" ? null : LANGUAGE_CONFIG[tab as SquadLanguage];
+
+            return (
+              <button
+                key={tab}
+                id={`tab-${tab.toLowerCase()}`}
+                onClick={() => setActiveTab(tab)}
+                className={`relative flex-shrink-0 flex items-center gap-1.5 px-3.5 py-2 text-xs font-semibold rounded-lg transition-all duration-300 ${
+                  isActive
+                    ? config
+                      ? `${config.badgeBg} border ${config.badgeBorder} ${config.badgeText}`
+                      : "bg-violet-500/10 border border-violet-500/20 text-violet-400"
+                    : "text-slate-500 dark:text-slate-400 hover:text-slate-800 dark:hover:text-white border border-transparent"
                 }`}
-            >
-              {tab.name}
-              <span className={`px-1.5 py-0.5 rounded-full text-[10px] ${activeTab === tab.id ? 'bg-red-500/20 text-red-300' : 'bg-slate-200/50 dark:bg-white/5 text-slate-500 dark:text-slate-400'}`}>
-                {tab.count}
-              </span>
-            </button>
-          ))}
+              >
+                {tab}
+                {count > 0 && (
+                  <span className={`px-1.5 py-0.5 rounded-full text-[10px] tabular-nums ${
+                    isActive
+                      ? config
+                        ? `${config.badgeBg} ${config.badgeText}`
+                        : "bg-violet-500/20 text-violet-300"
+                      : "bg-slate-200/60 dark:bg-white/5 text-slate-500 dark:text-slate-400"
+                  }`}>
+                    {count}
+                  </span>
+                )}
+              </button>
+            );
+          })}
         </div>
 
-        {/* Search Input */}
+        {/* Search */}
         <div className="relative w-full md:w-72">
           <Search className="absolute left-3.5 top-1/2 -translate-y-1/2 text-slate-400 w-4 h-4" />
           <input
+            id="squad-search"
             type="text"
-            placeholder="Search project or author..."
+            placeholder="Search project or member..."
             value={searchQuery}
             onChange={(e) => setSearchQuery(e.target.value)}
-            className="w-full pl-10 pr-4 py-2.5 text-sm bg-white/50 dark:bg-slate-950/40 rounded-xl border border-slate-200 dark:border-white/10 focus:border-red-500 focus:ring-1 focus:ring-red-500 focus:outline-none text-slate-800 dark:text-white placeholder-slate-400 dark:placeholder-slate-500 transition-all duration-300"
+            className="w-full pl-10 pr-4 py-2.5 text-sm bg-white/50 dark:bg-slate-950/40 rounded-xl border border-slate-200 dark:border-white/10 focus:border-violet-500 focus:ring-1 focus:ring-violet-500 focus:outline-none text-slate-800 dark:text-white placeholder-slate-400 dark:placeholder-slate-500 transition-all duration-300"
           />
         </div>
-      </div>
+      </motion.div>
 
-      {/* SQUAD BOARD GRID */}
+      {/* ─── GRID ────────────────────────────────────────────────── */}
       <div className="max-w-7xl mx-auto">
-        {boardLoading ? (
-          <div className="flex flex-col items-center justify-center py-20 gap-4">
-            <Loader2 className="w-10 h-10 animate-spin text-red-500" />
-            <p className="text-sm text-slate-400 font-medium">Scanning Nexus boards...</p>
-          </div>
-        ) : filteredPosts.length === 0 ? (
-          <div className="text-center py-20 bg-white/60 dark:bg-slate-900/25 backdrop-blur-md rounded-3xl border border-slate-200/50 dark:border-white/5 p-8">
-            <Users className="w-12 h-12 mx-auto text-slate-600 mb-4 opacity-40" />
-            <h3 className="text-lg font-bold text-slate-800 dark:text-white mb-1">No Squads Found</h3>
+        {isLoading ? (
+          <motion.div
+            initial={{ opacity: 0 }}
+            animate={{ opacity: 1 }}
+            className="flex flex-col items-center justify-center py-24 gap-4"
+          >
+            <div className="relative">
+              <div className="absolute inset-0 bg-violet-500/20 rounded-full blur-xl animate-pulse" />
+              <Loader2 className="relative w-10 h-10 animate-spin text-violet-500" />
+            </div>
+            <p className="text-sm text-slate-400 font-medium">Loading project squads...</p>
+          </motion.div>
+        ) : error ? (
+          <motion.div
+            initial={{ opacity: 0, scale: 0.95 }}
+            animate={{ opacity: 1, scale: 1 }}
+            className="text-center py-20 bg-white/60 dark:bg-slate-900/25 backdrop-blur-md rounded-3xl border border-rose-200/50 dark:border-rose-500/10 p-8"
+          >
+            <div className="mx-auto w-16 h-16 rounded-2xl bg-rose-500/10 border border-rose-500/20 flex items-center justify-center mb-4">
+              <Users className="w-8 h-8 text-rose-400" />
+            </div>
+            <h3 className="text-lg font-bold text-slate-800 dark:text-white mb-2">Failed to Load Squads</h3>
             <p className="text-sm text-slate-500 dark:text-slate-400 max-w-md mx-auto">
-              No team match posts fit this filter. Try creating a new squad or adjust your search filter!
+              Could not fetch project squads from the Zone01 API. Please ensure you are logged in with valid credentials and try again.
             </p>
-          </div>
+          </motion.div>
+        ) : filteredSquads.length === 0 ? (
+          <EmptyTabState language={activeTab} />
         ) : (
           <motion.div
-            layout
-            className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-6"
+            key={activeTab}
+            variants={containerVariants}
+            initial="hidden"
+            animate="show"
+            className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4 gap-5"
           >
             <AnimatePresence mode="popLayout">
-              {filteredPosts.map((post) => (
-                <motion.div
-                  key={post.id}
-                  layout
-                  initial={{ opacity: 0, scale: 0.95 }}
-                  animate={{ opacity: 1, scale: 1 }}
-                  exit={{ opacity: 0, scale: 0.95 }}
-                  transition={{ duration: 0.3 }}
-                  className="h-full"
-                >
-                  <SquadCard
-                    post={post}
-                    currentUserId={user?.id}
-                    onEdit={handleEditClick}
-                    onManageRequests={setManagePostId}
-                  />
-                </motion.div>
+              {filteredSquads.map((squad) => (
+                <SquadHubCard key={squad.id} squad={squad} />
               ))}
             </AnimatePresence>
           </motion.div>
         )}
       </div>
 
-      {/* CREATE SQUAD MODAL */}
-      <AnimatePresence>
-        {isCreateOpen && (
-          <div className="fixed inset-0 z-50 flex items-center justify-center px-4">
-            {/* Backdrop */}
-            <motion.div
-              initial={{ opacity: 0 }}
-              animate={{ opacity: 1 }}
-              exit={{ opacity: 0 }}
-              onClick={() => {
-                setIsCreateOpen(false);
-                resetFormState();
-              }}
-              className="absolute inset-0 bg-white/80 dark:bg-slate-950/80 backdrop-blur-sm"
-            />
-
-            {/* Modal Body */}
-            <motion.div
-              initial={{ opacity: 0, scale: 0.95, y: 20 }}
-              animate={{ opacity: 1, scale: 1, y: 0 }}
-              exit={{ opacity: 0, scale: 0.95, y: 20 }}
-              className="relative w-full max-w-lg bg-white/90 dark:bg-[#0B0D17]/85 backdrop-blur-2xl border border-slate-200 dark:border-white/10 rounded-2xl shadow-2xl p-6 text-slate-800 dark:text-white"
-            >
-              <button
-                onClick={() => {
-                  setIsCreateOpen(false);
-                  resetFormState();
-                }}
-                className="absolute top-4 right-4 p-1.5 rounded-full hover:bg-slate-100 dark:hover:bg-white/10 text-slate-500 dark:text-slate-400 hover:text-slate-800 dark:hover:text-white transition-colors"
-              >
-                <X className="w-5 h-5" />
-              </button>
-
-              <div className="flex items-center gap-3 mb-6">
-                <div className="p-3 rounded-xl bg-red-500/10 border border-red-500/20 text-red-400">
-                  <Sparkles className="w-5 h-5" />
-                </div>
-                <div>
-                  <h2 className="text-xl font-extrabold">
-                    {editingPostId ? "Edit Squad Post" : "Create Squad"}
-                  </h2>
-                  <p className="text-xs text-slate-400">
-                    {editingPostId ? "Update your squad matchmaking details." : "List a project to assemble your teammates."}
-                  </p>
-                </div>
-              </div>
-
-              <form onSubmit={handleCreateSubmit} className="space-y-5">
-                {/* Project Select */}
-                <div className={`relative ${isDropdownOpen && !isManualProject ? "z-30" : "z-10"}`}>
-                  <label className="text-xs font-bold tracking-widest text-gray-400 uppercase mb-2 block">
-                    Active Projects
-                  </label>
-                  {editingPostId ? (
-                    <div className="w-full bg-slate-50 dark:bg-white/[0.02] border border-slate-200 dark:border-white/5 rounded-xl px-4 py-3 text-slate-500 dark:text-slate-400 text-sm font-medium cursor-not-allowed select-none">
-                      {boardPosts?.find(p => p.id === editingPostId)?.projectName || "Selected Project"}
-                    </div>
-                  ) : isManualProject ? (
-                    <input
-                      type="text"
-                      value={manualProjectName}
-                      onChange={(e) => setManualProjectName(e.target.value)}
-                      placeholder="e.g., ft_transcendence"
-                      className="w-full bg-white/50 dark:bg-white/5 border border-slate-200 dark:border-white/10 rounded-xl px-4 py-3 text-slate-800 dark:text-white placeholder-slate-400 dark:placeholder-gray-500 focus:outline-none focus:border-emerald-500 focus:ring-1 focus:ring-emerald-500 transition-all duration-200"
-                    />
-                  ) : projectsLoading ? (
-                    <div className="flex items-center gap-2 p-3 bg-slate-50 dark:bg-white/5 border border-slate-200 dark:border-white/10 rounded-xl text-slate-500 text-xs">
-                      <Loader2 className="w-4 h-4 animate-spin text-red-500" />
-                      Loading active projects...
-                    </div>
-                  ) : availableProjects && availableProjects.length > 0 ? (
-                    <>
-                      {/* Trigger Button */}
-                      <div
-                        onClick={() => setIsDropdownOpen(!isDropdownOpen)}
-                        className="w-full bg-white/50 dark:bg-white/5 border border-slate-200 dark:border-white/10 rounded-xl px-4 py-3 flex items-center justify-between text-slate-800 dark:text-white text-sm transition-all focus:border-red-500 hover:border-red-500/50 cursor-pointer select-none"
-                      >
-                        <span className={selectedProject ? "text-slate-800 dark:text-white font-medium" : "text-gray-500"}>
-                          {selectedProject ? selectedProject.name : "Select a project..."}
-                        </span>
-                        <ChevronDown className={`w-4 h-4 text-gray-400 transition-transform duration-300 ${isDropdownOpen ? "rotate-180" : ""}`} />
-                      </div>
-
-                      {/* Dropdown Options List */}
-                      <AnimatePresence>
-                        {isDropdownOpen && (
-                          <motion.div
-                            initial={{ opacity: 0, y: -10 }}
-                            animate={{ opacity: 1, y: 0 }}
-                            exit={{ opacity: 0, y: -10 }}
-                            transition={{ duration: 0.15 }}
-                            className="absolute top-full left-0 w-full mt-2 z-[100] bg-white dark:bg-[#0d1117] border border-slate-200 dark:border-white/10 rounded-xl shadow-[0_8px_30px_rgb(0,0,0,0.8)] overflow-hidden max-h-60 overflow-y-auto custom-scrollbar p-1.5 space-y-0.5"
-                          >
-                            {availableProjects.map((p: any) => (
-                              <div
-                                key={p.id}
-                                onClick={() => {
-                                  setSelectedProjectId(p.id);
-                                  setMaxMembers(p.maxMembers || 3);
-                                  setIsDropdownOpen(false);
-                                }}
-                                className={`px-4 py-3 hover:bg-slate-50 dark:hover:bg-white/5 cursor-pointer text-slate-700 dark:text-white flex justify-between items-center transition-all ${selectedProjectId === p.id
-                                  ? "bg-red-500/10 text-red-400 font-semibold border border-red-500/20 rounded-lg"
-                                  : "rounded-lg"
-                                  }`}
-                              >
-                                <span>{p.name}</span>
-                                <span className="text-[10px] uppercase font-bold text-slate-500 bg-slate-100 dark:bg-white/5 border border-slate-200 dark:border-white/5 px-2.5 py-0.5 rounded-md">
-                                  Default: {p.maxMembers}
-                                </span>
-                              </div>
-                            ))}
-                          </motion.div>
-                        )}
-                      </AnimatePresence>
-                    </>
-                  ) : (
-                    <div className="flex items-center gap-2 p-3 bg-white/5 border border-rose-500/20 text-rose-400 rounded-xl text-xs">
-                      <ShieldAlert className="w-4 h-4" />
-                      No active projects found.
-                    </div>
-                  )}
-
-                  {!editingPostId && (
-                    <div className="flex justify-end mt-3">
-                      <button
-                        type="button"
-                        onClick={() => {
-                          setIsManualProject(!isManualProject);
-                          setIsDropdownOpen(false);
-                        }}
-                        className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-semibold tracking-wide transition-all duration-300 border bg-emerald-500/10 text-emerald-400 border-emerald-500/20 hover:bg-emerald-500/20 hover:border-emerald-500/40 hover:-translate-y-0.5 shadow-[0_0_10px_-3px_rgba(16,185,129,0.2)]"
-                      >
-                        {isManualProject ? (
-                          <>
-                            <span className="opacity-80">↩</span> Select from list
-                          </>
-                        ) : (
-                          <>
-                            <Plus className="w-3.5 h-3.5 opacity-80" /> Add project manually
-                          </>
-                        )}
-                      </button>
-                    </div>
-                  )}
-                </div>
-
-                {/* Team Size Limit (Custom Switcher Buttons) */}
-                <div>
-                  <label className="text-xs font-bold tracking-widest text-gray-400 uppercase mb-2 block">
-                    Max Team Size
-                  </label>
-                  <div className="flex items-center gap-3">
-                    <button
-                      type="button"
-                      onClick={() => setMaxMembers(Math.max(minAllowedMembers, maxMembers - 1))}
-                      className="w-12 h-12 flex items-center justify-center bg-white/50 dark:bg-white/5 border border-slate-200 dark:border-white/10 rounded-xl hover:border-red-500 hover:bg-red-500/10 text-slate-800 dark:text-white font-bold text-lg transition-all select-none active:scale-95 cursor-pointer"
-                    >
-                      -
-                    </button>
-                    <div className="flex-1 h-12 flex items-center justify-center bg-white/50 dark:bg-white/5 border border-slate-200 dark:border-white/10 rounded-xl font-bold text-sm text-slate-800 dark:text-white select-none">
-                      {maxMembers} {maxMembers === 1 ? "Member" : "Members"}
-                    </div>
-                    <button
-                      type="button"
-                      onClick={() => setMaxMembers(Math.min(10, maxMembers + 1))}
-                      className="w-12 h-12 flex items-center justify-center bg-white/50 dark:bg-white/5 border border-slate-200 dark:border-white/10 rounded-xl hover:border-red-500 hover:bg-red-500/10 text-slate-800 dark:text-white font-bold text-lg transition-all select-none active:scale-95 cursor-pointer"
-                    >
-                      +
-                    </button>
-                  </div>
-                </div>
-
-                {/* Description */}
-                <div>
-                  <label className="text-xs font-bold tracking-widest text-gray-400 uppercase mb-2 block">
-                    Squad Description (Optional)
-                  </label>
-                  <textarea
-                    rows={4}
-                    placeholder="Tell other talents about your goals, working hours, and what skills you are looking for..."
-                    value={squadDescription}
-                    onChange={(e) => setSquadDescription(e.target.value)}
-                    className="w-full bg-white/50 dark:bg-white/5 border border-slate-200 dark:border-white/10 rounded-xl px-4 py-3 text-slate-800 dark:text-white placeholder-slate-400 dark:placeholder-gray-500 focus:outline-none focus:border-red-500 focus:ring-1 focus:ring-red-500 transition-all duration-200 resize-y"
-                  />
-                </div>
-
-                {/* Submit */}
-                <div className="pt-2">
-                  <button
-                    type="submit"
-                    disabled={
-                      editingPostId
-                        ? updatePostMutation.isPending
-                        : (createPostMutation.isPending || !selectedProjectId)
-                    }
-                    className="w-full bg-gradient-to-r from-red-600 to-red-500 hover:from-red-500 hover:to-red-400 text-white font-semibold py-3.5 rounded-xl shadow-[0_0_20px_rgba(220,38,38,0.3)] hover:shadow-[0_0_30px_rgba(239,68,68,0.5)] transition-all duration-300 disabled:opacity-50 disabled:cursor-not-allowed disabled:shadow-none"
-                  >
-                    {editingPostId
-                      ? (updatePostMutation.isPending ? "Saving..." : "Save Changes")
-                      : (createPostMutation.isPending ? "Assembling..." : "Publish Squad Post")}
-                  </button>
-                </div>
-              </form>
-            </motion.div>
-          </div>
-        )}
-      </AnimatePresence>
-
-      {/* MANAGE REQUESTS MODAL */}
-      <AnimatePresence>
-        {managePostId !== null && (
-          <ManageRequestsModal
-            postId={managePostId}
-            onClose={() => {
-              setManagePostId(null);
-              utils.squads.getBoard.invalidate();
-            }}
-          />
-        )}
-      </AnimatePresence>
-    </div>
-  );
-}
-
-/* SUBCOMPONENT: MANAGE REQUESTS MODAL */
-function ManageRequestsModal({ postId, onClose }: { postId: number; onClose: () => void }) {
-  const utils = trpc.useUtils();
-
-  // Queries
-  const { data: requests, isLoading } = trpc.squads.getRequests.useQuery({ postId });
-
-  // Mutations
-  const manageMutation = trpc.squads.manageRequest.useMutation({
-    onSuccess: (data) => {
-      if (data.action === "accepted") {
-        toast.success("Applicant accepted into squad!");
-      } else {
-        toast.success("Application declined.");
-      }
-      utils.squads.getRequests.invalidate({ postId });
-    },
-    onError: (err) => {
-      toast.error(err.message || "Failed to process request.");
-    }
-  });
-
-  return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center px-4">
-      {/* Backdrop */}
-      <motion.div
-        initial={{ opacity: 0 }}
-        animate={{ opacity: 1 }}
-        exit={{ opacity: 0 }}
-        onClick={onClose}
-        className="absolute inset-0 bg-white/80 dark:bg-slate-950/80 backdrop-blur-sm"
-      />
-
-      {/* Modal Body */}
-      <motion.div
-        initial={{ opacity: 0, scale: 0.95, y: 20 }}
-        animate={{ opacity: 1, scale: 1, y: 0 }}
-        exit={{ opacity: 0, scale: 0.95, y: 20 }}
-        className="relative w-full max-w-xl bg-white/90 dark:bg-slate-900/60 backdrop-blur-2xl border border-slate-200 dark:border-white/10 rounded-2xl overflow-hidden shadow-2xl p-6 text-slate-800 dark:text-white"
-      >
-        <button
-          onClick={onClose}
-          className="absolute top-4 right-4 p-1.5 rounded-full hover:bg-white/10 text-slate-400 hover:text-white transition-colors"
+      {/* ─── FOOTER STATS ────────────────────────────────────────── */}
+      {!isLoading && !error && squads && squads.length > 0 && (
+        <motion.div
+          initial={{ opacity: 0, y: 20 }}
+          animate={{ opacity: 1, y: 0 }}
+          transition={{ duration: 0.5, delay: 0.3 }}
+          className="max-w-7xl mx-auto mt-12 flex flex-wrap items-center justify-center gap-6 text-xs text-slate-400 dark:text-slate-500"
         >
-          <X className="w-5 h-5" />
-        </button>
-
-        <div className="flex items-center gap-3 mb-6 border-b border-slate-200 dark:border-white/5 pb-4">
-          <div className="p-3 rounded-xl bg-red-500/10 border border-red-500/20 text-red-400">
-            <Users className="w-5 h-5" />
+          {TAB_LIST.filter(t => t !== "All").map((lang) => {
+            const count = tabCounts[lang] || 0;
+            if (count === 0) return null;
+            const config = LANGUAGE_CONFIG[lang as SquadLanguage];
+            return (
+              <div key={lang} className="flex items-center gap-2">
+                <div className={`w-2 h-2 rounded-full bg-gradient-to-r ${config.gradient}`} />
+                <span className="font-medium">
+                  {count} {lang}
+                </span>
+              </div>
+            );
+          })}
+          <div className="flex items-center gap-2">
+            <div className="w-2 h-2 rounded-full bg-gradient-to-r from-violet-500 to-purple-500" />
+            <span className="font-medium">
+              {squads.length} Total Squads
+            </span>
           </div>
-          <div>
-            <h2 className="text-xl font-extrabold">Manage Applications</h2>
-            <p className="text-xs text-slate-400">Accept or decline applicants looking to join your squad.</p>
-          </div>
-        </div>
-
-        {/* Request List */}
-        <div className="max-h-[350px] overflow-y-auto pr-1 space-y-3 custom-scrollbar">
-          {isLoading ? (
-            <div className="flex flex-col items-center justify-center py-12 gap-2">
-              <Loader2 className="w-8 h-8 animate-spin text-red-500" />
-              <p className="text-xs text-slate-400">Fetching applicants...</p>
-            </div>
-          ) : !requests || requests.length === 0 ? (
-            <div className="text-center py-12">
-              <Users className="w-10 h-10 mx-auto text-slate-600 mb-2 opacity-30" />
-              <p className="text-sm text-slate-400">No applicants yet.</p>
-            </div>
-          ) : (
-            requests.map((req) => {
-              const initials = req.applicantLogin.toUpperCase().slice(0, 2);
-              const avatarSrc = req.applicantAvatarUrl
-                ? (req.applicantAvatarUrl.startsWith("http") ? req.applicantAvatarUrl : `https://learn.zone01oujda.ma/git/avatars/${req.applicantAvatarUrl}`)
-                : undefined;
-              const dateStr = new Date(req.createdAt).toLocaleDateString(undefined, {
-                month: "short",
-                day: "numeric",
-                hour: "2-digit",
-                minute: "2-digit"
-              });
-
-              return (
-                <div
-                  key={req.id}
-                  className="flex items-center justify-between p-4 rounded-xl bg-slate-50 dark:bg-slate-950/40 border border-slate-200 dark:border-white/5 hover:border-slate-300 dark:hover:border-white/10 transition-all"
-                >
-                  {/* Left info */}
-                  <div className="flex items-center gap-3">
-                    <Avatar className="w-9 h-9 border border-slate-200 dark:border-white/10">
-                      <AvatarImage src={avatarSrc} alt={req.applicantLogin} className="object-cover" />
-                      <AvatarFallback className="bg-red-600 text-xs text-white font-bold">{initials}</AvatarFallback>
-                    </Avatar>
-                    <div className="flex flex-col">
-                      <span className="text-sm font-bold text-slate-800 dark:text-white">{req.applicantLogin}</span>
-                      <span className="text-[10px] text-slate-500">Applied {dateStr}</span>
-                    </div>
-                  </div>
-
-                  {/* Actions / Status */}
-                  <div className="flex items-center gap-2">
-                    {req.status === "pending" ? (
-                      <>
-                        <button
-                          onClick={() => manageMutation.mutate({ requestId: req.id, action: "reject" })}
-                          disabled={manageMutation.isPending}
-                          className="p-1.5 rounded-lg border border-rose-500/20 bg-rose-500/10 hover:bg-rose-500/20 text-rose-400 transition-colors active:scale-95"
-                          title="Decline"
-                        >
-                          <X className="w-4 h-4" />
-                        </button>
-                        <button
-                          onClick={() => manageMutation.mutate({ requestId: req.id, action: "accept" })}
-                          disabled={manageMutation.isPending}
-                          className="p-1.5 rounded-lg border border-emerald-500/20 bg-emerald-500/10 hover:bg-emerald-500/20 text-emerald-400 transition-colors active:scale-95"
-                          title="Accept"
-                        >
-                          <Check className="w-4 h-4" />
-                        </button>
-                      </>
-                    ) : req.status === "accepted" ? (
-                      <span className="flex items-center gap-1 px-3 py-1.5 text-xs font-semibold rounded-xl bg-emerald-500/10 border border-emerald-500/20 text-emerald-400">
-                        <CheckCircle2 className="w-3.5 h-3.5" />
-                        Accepted
-                      </span>
-                    ) : (
-                      <span className="flex items-center gap-1 px-3 py-1.5 text-xs font-semibold rounded-xl bg-rose-500/10 border border-rose-500/20 text-rose-400">
-                        <ShieldAlert className="w-3.5 h-3.5" />
-                        Declined
-                      </span>
-                    )}
-                  </div>
-                </div>
-              );
-            })
-          )}
-        </div>
-
-        {/* Footer info */}
-        <div className="mt-6 border-t border-slate-200 dark:border-white/5 pt-4 flex items-center justify-between text-xs text-slate-400">
-          <span>Close this panel to sync modifications with the board.</span>
-          <button
-            onClick={onClose}
-            className="px-4 py-2 bg-slate-200 hover:bg-slate-300 dark:bg-white/10 dark:hover:bg-white/15 text-slate-700 dark:text-white font-bold rounded-lg transition-colors"
-          >
-            Close
-          </button>
-        </div>
-      </motion.div>
+        </motion.div>
+      )}
     </div>
   );
 }

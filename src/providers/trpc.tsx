@@ -23,11 +23,29 @@ const trpcClient = trpc.createClient({
     httpBatchLink({
       url: "/api/trpc",
       transformer: superjson,
-      fetch(input, init) {
-        return globalThis.fetch(input, {
+      fetch: async (input, init) => {
+        const token = localStorage.getItem("jwt");
+        const headers = new Headers(init?.headers);
+        
+        if (token) {
+          headers.set("Authorization", `Bearer ${token}`);
+        }
+
+        const response = await globalThis.fetch(input, {
           ...(init ?? {}),
-          credentials: "include",
+          headers,
         });
+
+        // The Guard: Catch Unauthorized errors globally
+        if (response.status === 401 || response.status === 403) {
+          localStorage.removeItem("jwt");
+          const path = window.location.pathname;
+          if (path !== "/login" && path !== "/auth/callback") {
+            window.location.href = "/login";
+          }
+        }
+
+        return response;
       },
     }),
   ],

@@ -1,6 +1,6 @@
 import { useState, useEffect, useRef } from "react";
 import { motion, useSpring, useTransform, AnimatePresence } from "framer-motion";
-import { trpc } from "@/providers/trpc";
+
 import {
   TrendingUp,
   EyeOff,
@@ -11,16 +11,72 @@ import {
   Github,
   Linkedin,
   Globe,
-  Edit,
-  X,
   ChevronsUp,
 } from "lucide-react";
-import { Link, useParams, useNavigate } from "react-router";
-import { useAuth } from "@/hooks/useAuth";
+import { Link, useNavigate } from "react-router";
 import { lazy, Suspense } from "react";
-import { formatDistanceToNow } from "date-fns";
-import SquadCard from "@/components/SquadCard";
+
 const SkillRadar = lazy(() => import("@/components/SkillRadar"));
+
+const PROFILE_QUERY = `
+{
+  user {
+    id
+    login
+    auditRatio
+    totalUp
+    totalDown
+    attrs
+    cohort: events(where: {cohorts: {labelName: {_is_null: false}}}) {
+      cohorts {
+        labelName
+      }
+    }
+    success: audits_aggregate(where: {closureType: {_eq: succeeded}}) {
+      aggregate { count }
+    }
+    failed: audits_aggregate(where: {closureType: {_eq: failed}}) {
+      aggregate { count }
+    }
+  }
+  totalXP: transaction_aggregate(
+    where: {
+      type: { _eq: "xp" }
+      event: { object: { name: { _eq: "Module" } } }
+    }
+  ) {
+    aggregate { sum { amount } }
+  }
+  level: transaction_aggregate(
+    where: {
+      type: { _eq: "level" }
+      event: { object: { name: { _eq: "Module" } } }
+    }
+  ) {
+    aggregate { max { amount } }
+  }
+  skills: transaction(
+    where: { type: { _ilike: "%skill%" } }
+    order_by: { amount: desc }
+  ) {
+    type
+    amount
+  }
+  projects: transaction(
+    where: {
+      type: { _eq: "xp" }
+      eventId: { _eq: 41 }
+      object: { type: { _eq: "project" } }
+    }
+    order_by: { createdAt: desc }
+  ) {
+    amount
+    createdAt
+    path
+    object { id name type }
+  }
+}
+`;
 
 // ── XP level calculation ─────────────────────────────────────────────
 // ── GraphQL Skills Mapping Helper ────────────────────────────────────
@@ -59,16 +115,7 @@ function formatXp(xp: number): string {
 
 
 
-const getCohortLabel = (admissionDate: string | null | undefined) => {
-  if (!admissionDate) return "Unknown Cohort";
-  const date = new Date(admissionDate);
-  if (date < new Date('2024-05-01')) return "Cohort 1";
-  if (date < new Date('2024-07-01')) return "Cohort 2";
-  if (date < new Date('2024-11-01')) return "Cohort 3";
-  if (date < new Date('2025-04-01')) return "Cohort 4";
-  if (date < new Date('2025-09-01')) return "Cohort 5";
-  return "Cohort 6";
-};
+
 
 // ── Animated XP Counter ──────────────────────────────────────────────
 function AnimatedXpCounter({ value }: { value: number }) {
@@ -95,63 +142,80 @@ function AnimatedXpCounter({ value }: { value: number }) {
 
 // ── Main Page Component ──────────────────────────────────────────────
 export default function Zone01Profile() {
-  const { login } = useParams<{ login: string }>();
   const navigate = useNavigate();
   const [imgError, setImgError] = useState(false);
-  const { user: currentUser } = useAuth();
-  
-  const [showEditModal, setShowEditModal] = useState(false);
+
   const [showAllSkills, setShowAllSkills] = useState(false);
   const [showProjectsModal, setShowProjectsModal] = useState(false);
-  const [editBio, setEditBio] = useState("");
-  const [editGithubUrl, setEditGithubUrl] = useState("");
-  const [editLinkedinUrl, setEditLinkedinUrl] = useState("");
-  const [editDiscordUsername, setEditDiscordUsername] = useState("");
-  const [editPortfolioUrl, setEditPortfolioUrl] = useState("");
-  const { data: profileData, isLoading, error, refetch } = trpc.zone01.getProfile.useQuery(
-    login ? { login } : {},
-    { retry: false }
-  );
 
-  const { data: userPosts, isLoading: isLoadingPosts } = trpc.forum.getUserPosts.useQuery(
-    { userId: profileData?.id || 0 },
-    { enabled: !!profileData?.id }
-  );
+  const [profileData, setProfileData] = useState<any>(null);
+  const [isLoading, setIsLoading] = useState(true);
+  const [error, setError] = useState<string | null>(null);
 
-  const { data: userSquadPosts, isLoading: isLoadingSquadPosts } = trpc.squads.getUserSquadPosts.useQuery(
-    { authorId: profileData?.id || 0 },
-    { enabled: !!profileData?.id }
-  );
+  const fetchProfile = async () => {
+    const token = localStorage.getItem('jwt');
+    if (!token) { navigate('/login'); return; }
+    setIsLoading(true);
+    setError(null);
+    try {
+      const res = await fetch('https://learn.zone01oujda.ma/api/graphql-engine/v1/graphql', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', 'Authorization': 'Bearer ' + token },
+        body: JSON.stringify({ query: PROFILE_QUERY }),
+      });
+      const json = await res.json();
+      if (json.errors) {
+        if (JSON.stringify(json.errors).includes('JWT')) {
+          localStorage.removeItem('jwt');
+          navigate('/login');
+          return;
+        }
+        throw new Error(json.errors[0]?.message || 'GraphQL error');
+      }
+      const d = json.data;
+      const u = d.user[0];
+      const firstName = u.attrs?.firstName || '';
+      const lastName = u.attrs?.lastName || '';
+      const rawAvatar = u.avatarUrl || u.attrs?.avatarUrl || u.attrs?.image;
+      let avatarUrl: string;
+      if (!rawAvatar) {
+        avatarUrl = `https://ui-avatars.com/api/?name=${encodeURIComponent(firstName || u.login || 'User')}`;
+      } else if (typeof rawAvatar === 'string' && (rawAvatar.startsWith('http://') || rawAvatar.startsWith('https://'))) {
+        avatarUrl = rawAvatar;
+      } else if (typeof rawAvatar === 'string' && rawAvatar.startsWith('/')) {
+        avatarUrl = `https://learn.zone01oujda.ma${rawAvatar}`;
+      } else {
+        avatarUrl = `https://learn.zone01oujda.ma/git/avatars/${rawAvatar}`;
+      }
 
-  // removed derived state sync
-
-  const updateMutation = trpc.zone01.updateProfile.useMutation({
-    onSuccess: () => {
-      refetch();
-      setShowEditModal(false);
-    },
-  });
-
-  const handleEditSubmit = (e: React.FormEvent) => {
-    e.preventDefault();
-    updateMutation.mutate({
-      bio: editBio,
-      githubUrl: editGithubUrl,
-      linkedinUrl: editLinkedinUrl,
-      discordUsername: editDiscordUsername,
-      portfolioUrl: editPortfolioUrl,
-    });
+      setProfileData({
+        id: u.id, login: u.login, firstName, lastName,
+        avatarUrl,
+        auditRatio: Math.round((u.auditRatio || 0) * 10) / 10,
+        totalUp: u.totalUp, totalDown: u.totalDown,
+        totalXp: d.totalXP?.aggregate?.sum?.amount || 0,
+        level: d.level?.aggregate?.max?.amount || 0,
+        skillsData: d.skills || [],
+        projects: (d.projects || []).map((p: any) => ({ ...p, name: p.object?.name || '', path: p.path })),
+        cohortLabel: u.cohort?.[0]?.cohorts?.[0]?.labelName || null,
+        successAudits: u.success?.aggregate?.count || 0,
+        failedAudits: u.failed?.aggregate?.count || 0,
+      });
+    } catch (err: any) {
+      setError(err.message || 'Failed to load profile');
+    } finally {
+      setIsLoading(false);
+    }
   };
 
-  const realLevelFull = (profileData as any)?.level ?? 0;
-  const displayLevel = Math.floor(realLevelFull);
-  const displayProgress = Math.round((realLevelFull % 1) * 100) || 0;
+  useEffect(() => { fetchProfile(); }, []);
+
+  const displayLevel = profileData?.level ?? 0;
+  const displayProgress = 0;
   const rawSkills = profileData?.skillsData
     ? Array.from(
         new Map(
-          [...profileData.skillsData]
-            .sort((a: any, b: any) => new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime())
-            .map((item: any) => [item.type || item.name || item, item])
+          [...profileData.skillsData].map((item: any) => [item.type || item.name || item, item])
         ).values()
       )
     : [];
@@ -187,7 +251,7 @@ export default function Zone01Profile() {
             Profile Not Found
           </h1>
           <p style={{ color: "hsl(var(--foreground) / 0.45)" }} className="text-sm max-w-sm mx-auto mb-6">
-            {error?.message || "Could not locate this user in the Nexus database."}
+            {error || "Could not locate this user in the Nexus database."}
           </p>
           <Link
             to="/hub"
@@ -206,8 +270,7 @@ export default function Zone01Profile() {
   const initials =
     (profileData.firstName?.[0] || "") + (profileData.lastName?.[0] || profileData.login?.[0] || "");
   
-  const admissionDateRaw = (profileData as any)?.admissionDate;
-  const cohortLabel = getCohortLabel(admissionDateRaw);
+  const cohortLabel = profileData?.cohortLabel || "Unknown Cohort";
 
   return (
     <div className="min-h-screen px-6 py-8 max-w-[1200px] mx-auto">
@@ -233,7 +296,7 @@ export default function Zone01Profile() {
           </div>
         </div>
         <button
-          onClick={() => refetch()}
+          onClick={() => fetchProfile()}
           className="text-xs px-4 py-2 rounded-xl transition-all duration-200"
           style={{
             background: "hsl(var(--foreground) / 0.06)",
@@ -455,29 +518,7 @@ export default function Zone01Profile() {
               </div>
             )}
 
-            {/* Edit Profile Button (Visible only to owner) */}
-            {currentUser && profileData && currentUser.login === profileData.login && (
-              <button
-                onClick={() => setShowEditModal(true)}
-                className="mt-4 flex items-center gap-1.5 text-xs px-4 py-2 rounded-xl transition-all duration-200"
-                style={{
-                  background: "hsl(var(--foreground) / 0.06)",
-                  border: "1px solid hsl(var(--foreground) / 0.08)",
-                  color: "hsl(var(--foreground) / 0.5)",
-                }}
-                onMouseEnter={(e) => {
-                  e.currentTarget.style.borderColor = "rgba(0,180,216,0.4)";
-                  e.currentTarget.style.color = "#00B4D8";
-                }}
-                onMouseLeave={(e) => {
-                  e.currentTarget.style.borderColor = "";
-                  e.currentTarget.style.color = "";
-                }}
-              >
-                <Edit size={12} />
-                Edit Profile
-              </button>
-            )}
+
           </div>
         </motion.div>
 
@@ -611,7 +652,7 @@ export default function Zone01Profile() {
         </motion.div>
       </div>
 
-      {/* ── Recent Activity / Latest Posts Section ────────────────── */}
+      {/* ── Audit Stats Section ────────────────── */}
       <motion.div
         initial={{ opacity: 0, y: 28 }}
         animate={{ opacity: 1, y: 0 }}
@@ -621,227 +662,28 @@ export default function Zone01Profile() {
         <div className="flex items-center justify-between mb-6">
           <div>
             <h2 className="text-xl font-bold text-slate-800 dark:text-slate-100">
-              Recent Activity
+              Audit Performance
             </h2>
             <p className="text-xs text-slate-500 dark:text-slate-400 mt-1">
-              Latest contributions and updates from this student across the platform.
+              Audit ratio and success metrics.
             </p>
           </div>
-          <span className="text-xs px-2.5 py-1 rounded-full bg-slate-200/50 dark:bg-slate-800/50 text-slate-600 dark:text-slate-400 font-medium">
-            {(userPosts?.length || 0) + (userSquadPosts?.length || 0)} posts
-          </span>
         </div>
-
-        {isLoadingPosts || isLoadingSquadPosts ? (
-          <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-6">
-            {[...Array(3)].map((_, i) => (
-              <div
-                key={i}
-                className="h-48 rounded-2xl border border-slate-200/50 dark:border-white/10 bg-white/40 dark:bg-slate-900/40 backdrop-blur-xl animate-pulse"
-              />
-            ))}
+        <div className="grid grid-cols-1 md:grid-cols-3 gap-6">
+          <div className="rounded-2xl p-6 bg-white/40 dark:bg-slate-900/40 backdrop-blur-xl border border-white/60 dark:border-slate-700/50">
+            <p className="text-xs font-medium mb-2" style={{ color: "hsl(var(--foreground) / 0.4)" }}>Audit Ratio</p>
+            <p className="text-3xl font-bold text-foreground">{profileData.auditRatio}</p>
           </div>
-        ) : (userPosts && userPosts.length > 0) || (userSquadPosts && userSquadPosts.length > 0) ? (
-          <div className="flex flex-col gap-8">
-            {userSquadPosts && userSquadPosts.length > 0 && (
-              <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-6">
-                {userSquadPosts.map((post) => (
-                  <SquadCard
-                    key={`squad-${post.id}`}
-                    post={post}
-                    currentUserId={currentUser?.id}
-                    onEdit={(post) => navigate(`/squads?edit=${post.id}`)}
-                    onManageRequests={(postId) => navigate(`/squads?manage=${postId}`)}
-                  />
-                ))}
-              </div>
-            )}
-            
-            {userPosts && userPosts.length > 0 && (
-              <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-6">
-                {userPosts.map((post) => {
-                  const isForum = post.module === "Forum";
-                  const targetUrl = isForum ? `/forum/${post.id}` : `/transit/${post.id}`;
-                  return (
-                    <Link
-                      key={`${post.module}-${post.id}`}
-                      to={targetUrl}
-                      className="no-underline text-inherit block cursor-pointer"
-                      style={{ textDecoration: 'none', color: 'inherit' }}
-                    >
-                      <div
-                        className="group relative flex flex-col justify-between overflow-hidden rounded-2xl p-6 bg-white/40 dark:bg-slate-900/40 backdrop-blur-xl border border-slate-200/50 dark:border-white/10 shadow-[0_8px_32px_rgba(0,0,0,0.02)] dark:shadow-xl transition-all duration-300 hover:scale-[1.02] hover:shadow-xl cursor-pointer"
-                      >
-                        <div>
-                          {/* Badge */}
-                          <div className="flex items-center justify-between mb-4">
-                            <span
-                              className={`text-[10px] font-black tracking-wider border rounded-md px-2 py-0.5 uppercase ${
-                                isForum
-                                  ? "text-purple-600 dark:text-purple-400 border-purple-200 dark:border-purple-500/20 bg-purple-500/10"
-                                  : "text-teal-600 dark:text-teal-400 border-teal-200 dark:border-teal-500/20 bg-teal-500/10"
-                              }`}
-                            >
-                              {post.module}
-                            </span>
-                          </div>
-
-                          {/* Title */}
-                          <h3 className="text-base font-bold text-slate-800 dark:text-slate-100 group-hover:text-teal-500 dark:group-hover:text-teal-400 transition-colors line-clamp-1">
-                            {post.title}
-                          </h3>
-
-                          {/* Content */}
-                          <p className="text-sm text-slate-500 dark:text-slate-400 line-clamp-3 mt-2 leading-relaxed">
-                            {post.content}
-                          </p>
-                        </div>
-
-                        {/* Relative Timestamp */}
-                        <span className="text-xs text-slate-400 dark:text-slate-500 mt-4 block">
-                          {formatDistanceToNow(new Date(post.createdAt), { addSuffix: true })}
-                        </span>
-                      </div>
-                    </Link>
-                  );
-                })}
-              </div>
-            )}
+          <div className="rounded-2xl p-6 bg-white/40 dark:bg-slate-900/40 backdrop-blur-xl border border-white/60 dark:border-slate-700/50">
+            <p className="text-xs font-medium mb-2" style={{ color: "hsl(var(--foreground) / 0.4)" }}>Successful Audits</p>
+            <p className="text-3xl font-bold text-emerald-500">{profileData.successAudits}</p>
           </div>
-        ) : (
-          <div className="flex flex-col items-center justify-center p-12 text-center rounded-2xl border border-slate-200/50 dark:border-white/10 bg-white/40 dark:bg-slate-900/40 backdrop-blur-xl">
-            <p className="text-sm text-slate-500 dark:text-slate-400">
-              No recent activity found for this student.
-            </p>
+          <div className="rounded-2xl p-6 bg-white/40 dark:bg-slate-900/40 backdrop-blur-xl border border-white/60 dark:border-slate-700/50">
+            <p className="text-xs font-medium mb-2" style={{ color: "hsl(var(--foreground) / 0.4)" }}>Failed Audits</p>
+            <p className="text-3xl font-bold text-red-400">{profileData.failedAudits}</p>
           </div>
-        )}
+        </div>
       </motion.div>
-
-      <AnimatePresence>
-        {showEditModal && (
-          <motion.div
-            initial={{ opacity: 0 }}
-            animate={{ opacity: 1 }}
-            exit={{ opacity: 0 }}
-            className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-900/40 backdrop-blur-sm"
-            onClick={() => setShowEditModal(false)}
-          >
-            <motion.div
-              initial={{ scale: 0.95, y: 15 }}
-              animate={{ scale: 1, y: 0 }}
-              exit={{ scale: 0.95, y: 15 }}
-              className="w-full max-w-md bg-white dark:bg-slate-900/90 dark:backdrop-blur-xl border border-slate-200 dark:border-slate-800 shadow-2xl rounded-2xl p-5 sm:p-6 max-h-[90vh] overflow-y-auto custom-scrollbar"
-              onClick={(e) => e.stopPropagation()}
-            >
-              <div className="flex items-center justify-between mb-4">
-                <h3 className="text-lg font-bold text-slate-800 dark:text-white">Edit Profile Details</h3>
-                <button
-                  type="button"
-                  onClick={() => setShowEditModal(false)}
-                  className="p-1 rounded-lg hover:bg-slate-100 dark:hover:bg-slate-800 text-slate-500 dark:text-slate-400 transition-colors"
-                >
-                  <X size={20} />
-                </button>
-              </div>
-
-              <form onSubmit={handleEditSubmit} className="flex flex-col gap-4">
-                <div>
-                  <label className="text-xs font-semibold text-slate-500 dark:text-slate-400 uppercase tracking-wider block mb-1">
-                    Bio
-                  </label>
-                  <textarea
-                    value={editBio}
-                    onChange={(e) => setEditBio(e.target.value)}
-                    placeholder="Tell us about yourself..."
-                    maxLength={150}
-                    rows={3}
-                    className="w-full text-sm rounded-xl px-3 py-2 bg-slate-100 dark:bg-slate-800/60 border border-slate-200 dark:border-slate-700/60 text-slate-800 dark:text-white outline-none focus:border-teal-500/50 resize-none transition-colors"
-                  />
-                  <div className="text-right text-[10px] text-slate-500 mt-0.5">
-                    {editBio.length}/150
-                  </div>
-                </div>
-
-                <div>
-                  <label className="text-xs font-semibold text-slate-500 dark:text-slate-400 uppercase tracking-wider block mb-1">
-                    GitHub URL
-                  </label>
-                  <input
-                    type="text"
-                    value={editGithubUrl}
-                    onChange={(e) => setEditGithubUrl(e.target.value)}
-                    placeholder="github.com/username"
-                    className="w-full text-sm rounded-xl px-3 py-2.5 bg-slate-100 dark:bg-slate-800/60 border border-slate-200 dark:border-slate-700/60 text-slate-800 dark:text-white outline-none focus:border-teal-500/50 transition-colors"
-                  />
-                </div>
-
-                <div>
-                  <label className="text-xs font-semibold text-slate-500 dark:text-slate-400 uppercase tracking-wider block mb-1">
-                    LinkedIn URL
-                  </label>
-                  <input
-                    type="text"
-                    value={editLinkedinUrl}
-                    onChange={(e) => setEditLinkedinUrl(e.target.value)}
-                    placeholder="linkedin.com/in/username"
-                    className="w-full text-sm rounded-xl px-3 py-2.5 bg-slate-100 dark:bg-slate-800/60 border border-slate-200 dark:border-slate-700/60 text-slate-800 dark:text-white outline-none focus:border-teal-500/50 transition-colors"
-                  />
-                </div>
-
-                <div>
-                  <label className="text-xs font-semibold text-slate-500 dark:text-slate-400 uppercase tracking-wider block mb-1">
-                    Discord Username
-                  </label>
-                  <input
-                    type="text"
-                    value={editDiscordUsername}
-                    onChange={(e) => setEditDiscordUsername(e.target.value)}
-                    placeholder="username#1234 or username"
-                    className="w-full text-sm rounded-xl px-3 py-2.5 bg-slate-100 dark:bg-slate-800/60 border border-slate-200 dark:border-slate-700/60 text-slate-800 dark:text-white outline-none focus:border-teal-500/50 transition-colors"
-                  />
-                </div>
-
-                <div>
-                  <label className="text-xs font-semibold text-slate-500 dark:text-slate-400 uppercase tracking-wider block mb-1">
-                    Portfolio URL
-                  </label>
-                  <input
-                    type="text"
-                    value={editPortfolioUrl}
-                    onChange={(e) => setEditPortfolioUrl(e.target.value)}
-                    placeholder="myportfolio.dev"
-                    className="w-full text-sm rounded-xl px-3 py-2.5 bg-slate-100 dark:bg-slate-800/60 border border-slate-200 dark:border-slate-700/60 text-slate-800 dark:text-white outline-none focus:border-teal-500/50 transition-colors"
-                  />
-                </div>
-
-                <div className="flex gap-3 mt-2">
-                  <button
-                    type="button"
-                    onClick={() => setShowEditModal(false)}
-                    className="flex-1 py-2.5 rounded-xl border border-slate-200 dark:border-slate-700 text-sm font-semibold text-slate-600 dark:text-slate-300 hover:bg-slate-50 dark:hover:bg-slate-800 transition-colors"
-                  >
-                    Cancel
-                  </button>
-                  <button
-                    type="submit"
-                    disabled={updateMutation.isPending}
-                    className="flex-1 py-2.5 rounded-xl bg-teal-500 hover:bg-teal-600 text-slate-900 text-sm font-bold shadow-lg shadow-teal-500/20 disabled:opacity-50 transition-all flex items-center justify-center gap-1.5"
-                  >
-                    {updateMutation.isPending ? (
-                      <>
-                        <Loader2 size={16} className="animate-spin" />
-                        <span>Saving...</span>
-                      </>
-                    ) : (
-                      <span>Save Changes</span>
-                    )}
-                  </button>
-                </div>
-              </form>
-            </motion.div>
-          </motion.div>
-        )}
-      </AnimatePresence>
 
       <AnimatePresence>
         {showAllSkills && (

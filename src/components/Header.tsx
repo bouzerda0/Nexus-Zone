@@ -1,71 +1,63 @@
- 
 import { useState, useEffect } from "react";
 import { Link, useLocation } from "react-router";
 import { useAuth } from "@/hooks/useAuth";
-import { LogOut, Home, Car, Utensils, Activity, Sun, Moon, MessageSquare, Fingerprint, Menu, X, Bell, BellRing, Users, UserPlus } from "lucide-react";
+import { LogOut, Home, Car, Utensils, Activity, Sun, Moon, MessageSquare, Fingerprint, Menu, X, Bell, Users, UserPlus } from "lucide-react";
 import { Avatar, AvatarImage, AvatarFallback } from "@/components/ui/avatar";
 import { motion, AnimatePresence } from "framer-motion";
 import { useTheme } from "@/components/ThemeProvider";
-import { trpc } from "@/providers/trpc";
-import { formatDistanceToNow } from "date-fns";
+
+const HEADER_QUERY = `
+{
+  user {
+    login
+    avatarUrl
+  }
+}
+`;
 
 export default function Header() {
-  const { user, logout } = useAuth();
+  const { logout } = useAuth();
   const { theme, setTheme } = useTheme();
   const location = useLocation();
   const [hoveredPath, setHoveredPath] = useState<string | null>(null);
   const [isMobileMenuOpen, setIsMobileMenuOpen] = useState(false);
   const [isNotificationsOpen, setIsNotificationsOpen] = useState(false);
-  const [pushPermission, setPushPermission] = useState<NotificationPermission>("default");
-  useEffect(() => { if ("Notification" in window) setPushPermission(Notification.permission); }, []);
 
-  // handled in state init
+  const [username, setUsername] = useState<string>("User");
+  const [avatarUrl, setAvatarUrl] = useState<string>("");
 
-  const utils = trpc.useUtils();
-  const { data: notifications } = trpc.notifications.getUnread.useQuery(undefined, { refetchInterval: 10000 });
-  const markAsRead = trpc.notifications.markAsRead.useMutation({
-    onSuccess: () => utils.notifications.getUnread.invalidate(),
-  });
-  const savePushSubscription = trpc.notifications.savePushSubscription.useMutation();
+  useEffect(() => {
+    const token = localStorage.getItem("jwt");
+    if (!token) return;
 
-  const subscribeToPush = async () => {
-    if (!('serviceWorker' in navigator) || !('PushManager' in window)) return;
-
-    try {
-      const permission = await Notification.requestPermission();
-      setPushPermission(permission);
-
-      if (permission === 'granted') {
-        const registration = await navigator.serviceWorker.ready;
-        const subscription = await registration.pushManager.subscribe({
-          userVisibleOnly: true,
-          applicationServerKey: import.meta.env.VITE_PUBLIC_VAPID_KEY
-        });
-
-        const subJson = subscription.toJSON();
-        if (subJson.endpoint && subJson.keys) {
-          savePushSubscription.mutate({
-            endpoint: subJson.endpoint,
-            keys: {
-              p256dh: subJson.keys.p256dh as string,
-              auth: subJson.keys.auth as string
-            }
-          });
+    fetch("https://learn.zone01oujda.ma/api/graphql-engine/v1/graphql", {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json",
+        Authorization: `Bearer ${token}`,
+      },
+      body: JSON.stringify({ query: HEADER_QUERY }),
+    })
+      .then((res) => res.json())
+      .then((response) => {
+        if (response?.data?.user?.[0]) {
+          const username = response.data.user[0].login;
+          const avatarUrl = response.data.user[0].avatarUrl;
+          setUsername(username || "User");
+          setAvatarUrl(avatarUrl || "");
         }
-      }
-    } catch (error) {
-      console.error('Failed to subscribe to push notifications:', error);
-    }
-  };
+      })
+      .catch((err) => {
+        console.error("Failed to fetch user data for header:", err);
+      });
+  }, []);
 
-  const initials = user?.login
-    ? user.login.toUpperCase().slice(0, 2)
+  // Notifications placeholder
+  const notifications: any[] = [];
+
+  const initials = username
+    ? username.toUpperCase().slice(0, 2)
     : "?";
-
-  const hash = user?.avatarUrl;
-  const avatarUrl = typeof hash === "string" && hash
-    ? (hash.startsWith("http") ? hash : `https://learn.zone01oujda.ma/git/avatars/${hash}`)
-    : undefined;
 
   const navItems = [
     { name: "Forum", path: "/forum", icon: MessageSquare, color: "#A29BFE" },
@@ -108,7 +100,7 @@ export default function Header() {
           </Link>
         </div>
 
-        {/* CENTER: Navigation Fix (Elevated with Framer Motion) */}
+        {/* CENTER: Navigation */}
         <nav
           className="hidden md:flex items-center justify-center p-1.5 rounded-full transition-all duration-300 shadow-sm"
           style={{
@@ -175,10 +167,8 @@ export default function Header() {
           </ul>
         </nav>
 
-        {/* RIGHT SIDE: User Avatar & Auth (Strictly Preserved + Theme Toggle) */}
+        {/* RIGHT SIDE: User Avatar & Auth (Aligned to top right with Tailwind) */}
         <div className="flex items-center gap-2 sm:gap-4 justify-self-end">
-
-
           <motion.button
             id="theme-toggle"
             whileHover={{ scale: 1.1 }}
@@ -218,91 +208,30 @@ export default function Header() {
                 >
                   <div className="p-4 border-b border-slate-200/60 dark:border-slate-700/50 flex items-center justify-between">
                     <h3 className="font-semibold text-slate-900 dark:text-white">Notifications</h3>
-                    {notifications && notifications.length > 0 && (
-                      <button
-                        onClick={() => { markAsRead.mutate({}); setIsNotificationsOpen(false); }}
-                        className="text-xs text-indigo-500 hover:text-indigo-600 dark:text-indigo-400 dark:hover:text-indigo-300 transition-colors"
-                      >
-                        Mark all as read
-                      </button>
-                    )}
                   </div>
                   <div className="max-h-[300px] overflow-y-auto custom-scrollbar">
-                    {notifications && notifications.length > 0 ? (
-                      notifications.map((notif: any) => {
-                        const senderInitials = notif.senderLogin
-                          ? notif.senderLogin.toUpperCase().slice(0, 2)
-                          : "?";
-                        const senderHash = notif.senderAvatarUrl;
-                        const senderAvatarUrl = typeof senderHash === "string" && senderHash
-                          ? (senderHash.startsWith("http") ? senderHash : `https://learn.zone01oujda.ma/git/avatars/${senderHash}`)
-                          : undefined;
-
-                        return (
-                          <div key={notif.id} className="p-3 border-b border-slate-200/40 dark:border-slate-700/30 hover:bg-slate-100/50 dark:hover:bg-slate-800/50 transition-colors flex items-center gap-3 group">
-                            <Avatar className="w-8 h-8 border flex-shrink-0">
-                              <AvatarImage
-                                src={senderAvatarUrl}
-                                alt={notif.senderLogin}
-                                className="object-cover"
-                              />
-                              <AvatarFallback
-                                className="text-[10px] font-semibold text-white"
-                                style={{ background: "linear-gradient(135deg, #6C5CE7, #A29BFE)" }}
-                              >
-                                {senderInitials}
-                              </AvatarFallback>
-                            </Avatar>
-                            <div className="flex-1 min-w-0">
-                              <p className="text-sm text-slate-700 dark:text-slate-300 leading-normal mb-0.5">
-                                <span className="font-semibold text-slate-900 dark:text-white">{notif.senderLogin}</span> applied to your <span className="font-semibold text-slate-900 dark:text-white">{notif.projectName}</span> squad.
-                              </p>
-                              <span className="text-[10px] text-slate-400 dark:text-slate-500 block">
-                                {formatDistanceToNow(new Date(notif.createdAt), { addSuffix: true })}
-                              </span>
-                            </div>
-                            <button
-                              onClick={() => markAsRead.mutate({ id: notif.id })}
-                              className="opacity-0 group-hover:opacity-100 p-1.5 h-fit rounded-md hover:bg-slate-200 dark:hover:bg-slate-700 transition-all text-slate-400 hover:text-slate-600 dark:hover:text-slate-300"
-                            >
-                              <X size={14} />
-                            </button>
-                          </div>
-                        );
-                      })
-                    ) : (
-                      <div className="p-8 text-center text-slate-500 dark:text-slate-400">
-                        <Bell size={24} className="mx-auto mb-2 opacity-20" />
-                        <p className="text-sm">You're all caught up!</p>
-                      </div>
-                    )}
-                  </div>
-                  {pushPermission !== 'granted' && 'Notification' in window && (
-                    <div className="p-3 border-t border-slate-200/60 dark:border-slate-700/50 bg-slate-50/50 dark:bg-slate-800/30 flex justify-center">
-                      <button
-                        onClick={subscribeToPush}
-                        className="flex items-center gap-2 text-xs font-medium px-4 py-2 rounded-xl transition-all"
-                        style={{ background: "hsl(var(--primary) / 0.1)", color: "hsl(var(--primary))" }}
-                      >
-                        <BellRing size={14} />
-                        Enable Desktop Alerts
-                      </button>
+                    <div className="p-8 text-center text-slate-500 dark:text-slate-400">
+                      <Bell size={24} className="mx-auto mb-2 opacity-20" />
+                      <p className="text-sm">You're all caught up!</p>
                     </div>
-                  )}
+                  </div>
                 </motion.div>
               )}
             </AnimatePresence>
           </div>
 
           <Link
-            to={`/profile/${user?.login}`}
+            to={`/profile/${username}`}
             className="flex items-center gap-1.5 md:gap-2 px-1 md:px-2 py-1 md:py-1.5 rounded-lg transition-all hover:bg-foreground/5 cursor-pointer no-underline"
           >
             <Avatar className="w-6 h-6 md:w-8 md:h-8 border">
               <AvatarImage
                 src={avatarUrl}
-                alt={user?.login || "User"}
+                alt={username}
                 className="object-cover"
+                onError={(e: any) => {
+                  e.target.src = `https://ui-avatars.com/api/?name=${username}&background=random`;
+                }}
               />
               <AvatarFallback
                 className="text-[10px] md:text-xs font-semibold text-white"
@@ -312,7 +241,7 @@ export default function Header() {
               </AvatarFallback>
             </Avatar>
             <span className="text-sm font-medium hidden sm:block transition-opacity hover:opacity-80" style={{ color: "hsl(var(--foreground) / 0.8)" }}>
-              {user?.login || "User"}
+              {username}
             </span>
           </Link>
 
@@ -338,7 +267,7 @@ export default function Header() {
         </div>
       </header>
 
-      {/* MOBILE MENU DROPDOWN (Strictly Mobile Only) */}
+      {/* MOBILE MENU DROPDOWN */}
       <AnimatePresence>
         {isMobileMenuOpen && (
           <motion.div
@@ -374,8 +303,6 @@ export default function Header() {
                   </Link>
                 );
               })}
-
-
 
               <div className="h-[1px] w-full my-2" style={{ background: "hsl(var(--border) / 0.5)" }} />
 

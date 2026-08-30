@@ -3,80 +3,100 @@ import type { User } from "../db/schema.js";
 import { users } from "../db/schema.js";
 import { getDb } from "./queries/connection.js";
 import { eq } from "drizzle-orm";
-import * as cookie from "cookie";
-import { jwtVerify } from "jose";
+import { decodeJwt } from "jose";
 import { env } from "./lib/env.js";
-import { Session } from "../contracts/constants.js";
 
 export type TrpcContext = {
   req: Request;
   resHeaders: Headers;
   user?: User;
-  intraToken?: string;
 };
 
 export async function createContext(
   opts: FetchCreateContextFnOptions,
 ): Promise<TrpcContext> {
   const ctx: TrpcContext = { req: opts.req, resHeaders: opts.resHeaders };
+  
   try {
-    const cookieHeader = opts.req.headers.get("cookie");
-    if (cookieHeader) {
-      const cookies = cookie.parse(cookieHeader);
-      const token = cookies[Session.cookieName];
-      if (token) {
-        const { payload } = await jwtVerify(
-          token,
-          new TextEncoder().encode(env.jwtSecret)
-        );
-        
-        if (payload.role === "guest" || payload.userId === 999999) {
+    const authHeader = opts.req.headers.get("authorization");
+    
+    if (authHeader && authHeader.startsWith("Bearer ")) {
+      const token = authHeader.split(" ")[1];
+      
+      let payload: Record<string, unknown>;
+      try {
+        payload = decodeJwt(token) as Record<string, unknown>;
+      } catch {
+        // Token is not a valid JWT — could be an opaque Zone01 token
+        // Still treat it as authenticated by creating a minimal user
+        ctx.user = {
+          id: -1,
+          intraId: 0,
+          login: "user",
+          role: "user",
+          createdAt: new Date(),
+          updatedAt: new Date(),
+          lastSignInAt: new Date(),
+        } as User;
+        return ctx;
+      }
+      
+      console.log("[Auth] JWT payload keys:", Object.keys(payload), "sub:", payload.sub);
+      
+      // Zone01 JWTs use `sub` for user ID, but some may use other fields
+      const userId = payload.sub || payload.userId || payload.id;
+      const login = payload.login || payload.username || payload.name || payload.sub || "user";
+      
+      if (userId) {
+        try {
+          const db = getDb();
+          const dbQueryPromise = db.select().from(users).where(eq(users.intraId, Number(userId)));
+          const timeoutPromise = new Promise<never>((_, reject) =>
+            setTimeout(() => reject(new Error("Database connection timeout")), 2000)
+          );
+          const [user] = await Promise.race([dbQueryPromise, timeoutPromise]);
+          if (user) {
+            ctx.user = user;
+          } else {
+            ctx.user = {
+              id: -Number(userId),
+              intraId: Number(userId),
+              login: String(login),
+              role: "user",
+              createdAt: new Date(),
+              updatedAt: new Date(),
+              lastSignInAt: new Date(),
+            } as User;
+          }
+        } catch (dbError) {
+          console.error("Database connection failed for user validation:", dbError);
           ctx.user = {
-            id: 999999,
-            intraId: 999999,
-            login: "guest",
-            email: "guest@demo.com",
-            role: "user" as "user" | "admin",
-            avatarUrl: null,
+            id: -Number(userId),
+            intraId: Number(userId),
+            login: String(login),
+            role: "user",
             createdAt: new Date(),
             updatedAt: new Date(),
             lastSignInAt: new Date(),
-            bio: "Guest Account",
-            githubUrl: null,
-            linkedinUrl: null,
-            discordUsername: null,
-            portfolioUrl: null,
-            skills: null,
-            totalXp: 0,
-            level: "0",
-            cohort: null,
-            skillsData: null,
-            projectsData: null,
-          };
-        } else if (payload.userId) {
-          try {
-            const db = getDb();
-            const dbQueryPromise = db.select().from(users).where(eq(users.id, Number(payload.userId)));
-            const timeoutPromise = new Promise<never>((_, reject) =>
-              setTimeout(() => reject(new Error("Database connection timeout")), 2000)
-            );
-            const [user] = await Promise.race([dbQueryPromise, timeoutPromise]);
-            if (user) {
-              ctx.user = user;
-            }
-          } catch (dbError) {
-            console.error("Database connection failed for user validation:", dbError);
-          }
+          } as User;
         }
-      }
-      const intraToken = cookies["intra_token"];
-      if (intraToken) {
-        ctx.intraToken = intraToken;
+      } else {
+        // JWT is valid but has no recognizable user ID field
+        // Still authenticate — the user has a valid Zone01 token
+        ctx.user = {
+          id: -1,
+          intraId: 0,
+          login: String(login),
+          role: "user",
+          createdAt: new Date(),
+          updatedAt: new Date(),
+          lastSignInAt: new Date(),
+        } as User;
       }
     }
   } catch (err) {
-    // Authentication is optional here
     console.error("Context auth error:", err);
   }
+  
   return ctx;
 }

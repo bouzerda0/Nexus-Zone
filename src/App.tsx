@@ -19,6 +19,7 @@ const Admin = lazy(() => import("@/pages/Admin"));
 const Talents = lazy(() => import("@/pages/Talents"));
 const TransitRideDetail = lazy(() => import("@/pages/TransitRideDetail"));
 const Squads = lazy(() => import("@/pages/Squads"));
+const AuthCallback = lazy(() => import("@/pages/AuthCallback"));
 
 function ProtectedRoute({ children }: { children: React.ReactNode }) {
   const { isAuthenticated, isLoading } = useAuth();
@@ -55,6 +56,14 @@ export default function App() {
   return (
     <Routes>
       <Route path="/login" element={<Login />} />
+      <Route
+        path="/auth/callback"
+        element={
+          <Suspense fallback={<div className="min-h-screen flex items-center justify-center"><div className="w-10 h-10 rounded-full border-2 border-transparent animate-spin" style={{ borderTopColor: "#6C5CE7" }} /></div>}>
+            <AuthCallback />
+          </Suspense>
+        }
+      />
       <Route
         path="/admin"
         element={
