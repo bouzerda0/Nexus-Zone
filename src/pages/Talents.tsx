@@ -9,7 +9,7 @@ import { ErrorBoundary } from "@/components/ErrorBoundary";
 const ACCENT = "#4c1d95";
 
 const TALENTS_QUERY = `
-query GetAcceptedTalentsStats {
+query GetTalentsData {
   event_user(
     where: { 
       event: { path: { _eq: "/oujda/module" } }
@@ -19,11 +19,14 @@ query GetAcceptedTalentsStats {
     limit: 1000
   ) {
     userLogin
+    userName
     level
     userAuditRatio
     createdAt
     publicUser {
       avatarUrl
+      firstName
+      lastName
     }
   }
 }
@@ -31,10 +34,14 @@ query GetAcceptedTalentsStats {
 
 type Talent = {
   login: string;
+  userName?: string;
+  firstName?: string;
+  lastName?: string;
   level: number;
   auditRatio: number;
   avatarUrl: string | null;
   createdAt: string;
+  displayRank?: number;
 };
 
 const getTalentCohort = (dateString: string) => {
@@ -59,7 +66,8 @@ function TalentsPage() {
   const [talents, setTalents] = useState<Talent[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
-  const [search, setSearch] = useState("");
+  const [searchQuery, setSearchQuery] = useState("");
+  const [selectedCohort, setSelectedCohort] = useState("All");
 
   useEffect(() => {
     const fetchTalents = async () => {
@@ -89,17 +97,23 @@ function TalentsPage() {
         const rawUsers = json.data?.event_user || [];
         
         // Deduplicate based on userLogin using reduce
-        const uniqueTalentsMap = rawUsers.reduce((acc: Record<string, Talent>, current: any) => {
+        const uniqueTalentsMap = rawUsers.reduce((acc: Record<string, any>, current: any) => {
           if (!current.userLogin) return acc;
           const login = current.userLogin;
           const level = current.level || 0;
           const auditRatio = current.userAuditRatio || 0;
           const avatarUrl = current.publicUser?.avatarUrl || null;
           const createdAt = current.createdAt || "";
+          const userName = current.userName || "";
+          const firstName = current.publicUser?.firstName || "";
+          const lastName = current.publicUser?.lastName || "";
           
           if (!acc[login] || level > acc[login].level) {
             acc[login] = {
               login,
+              userName,
+              firstName,
+              lastName,
               level,
               auditRatio,
               avatarUrl,
@@ -107,7 +121,7 @@ function TalentsPage() {
             };
           }
           return acc;
-        }, {} as Record<string, Talent>);
+        }, {} as Record<string, any>);
 
         const parsedTalents = Object.values(uniqueTalentsMap) as Talent[];
         
@@ -127,13 +141,29 @@ function TalentsPage() {
   }, []);
 
   const filteredTalents = useMemo(() => {
-    if (!search.trim()) return talents;
-    
-    const searchStr = search.toLowerCase();
-    return talents.filter(t => 
-      t.login.toLowerCase().includes(searchStr)
-    );
-  }, [talents, search]);
+    let result = talents;
+
+    if (selectedCohort !== "All") {
+      result = result.filter(t => getTalentCohort(t.createdAt) === selectedCohort);
+    }
+
+    result = result.map((t, index) => ({
+      ...t,
+      displayRank: index + 1
+    }));
+
+    if (searchQuery.trim()) {
+      const searchLower = searchQuery.toLowerCase();
+      result = result.filter(t => 
+        t.login.toLowerCase().includes(searchLower) ||
+        (t.userName && t.userName.toLowerCase().includes(searchLower)) ||
+        (t.firstName && t.firstName.toLowerCase().includes(searchLower)) ||
+        (t.lastName && t.lastName.toLowerCase().includes(searchLower))
+      );
+    }
+
+    return result;
+  }, [talents, searchQuery, selectedCohort]);
 
   return (
     <div className="min-h-screen px-4 md:px-6 py-8" style={{ maxWidth: 1200, margin: "0 auto" }}>
@@ -151,8 +181,26 @@ function TalentsPage() {
         </p>
       </div>
 
-      <div className="sticky top-[68px] z-30 mb-8">
-        <div className="relative">
+      <div className="sticky top-[68px] z-30 mb-8 flex flex-col gap-4">
+        <div className="w-full overflow-x-auto pb-2 custom-scrollbar hide-scrollbar" style={{ scrollbarWidth: 'none', msOverflowStyle: 'none' }}>
+          <div className="flex items-center gap-2 w-max">
+            {["All", "Cohort 1", "Cohort 2", "Cohort 3", "Cohort 4", "Cohort 5", "Cohort 6"].map(cohort => (
+              <button
+                key={cohort}
+                onClick={() => setSelectedCohort(cohort)}
+                className={`px-5 py-2.5 rounded-full text-sm font-semibold transition-all duration-300 ${
+                  selectedCohort === cohort
+                    ? "bg-[#4c1d95] text-white shadow-[0_0_15px_rgba(76,29,149,0.4)] border border-[#4c1d95]"
+                    : "bg-white/60 dark:bg-slate-800/60 backdrop-blur-xl border border-slate-300 dark:border-slate-700 text-slate-700 dark:text-slate-300 hover:bg-white dark:hover:bg-slate-700 hover:border-[#4c1d95]/50"
+                }`}
+              >
+                {cohort === "All" ? "All Cohorts" : cohort}
+              </button>
+            ))}
+          </div>
+        </div>
+
+        <div className="relative w-full">
           <Search
             size={18}
             className="absolute left-5 top-1/2 -translate-y-1/2"
@@ -160,12 +208,12 @@ function TalentsPage() {
           />
           <input
             type="text"
-            value={search}
-            onChange={(e) => setSearch(e.target.value)}
-            placeholder="Search by username..."
+            value={searchQuery}
+            onChange={(e) => setSearchQuery(e.target.value)}
+            placeholder="Search by username, first name or last name..."
             className="w-full bg-white/50 dark:bg-slate-900/50 backdrop-blur-xl border border-slate-300 dark:border-slate-700 rounded-full py-3.5 pl-12 pr-6 text-sm text-foreground outline-none transition-all duration-300 focus:border-purple-500/60 dark:focus:border-purple-500/60 focus:shadow-[0_0_20px_rgba(162,155,254,0.15)] placeholder:text-slate-400 dark:placeholder:text-slate-500"
           />
-          {search && (
+          {searchQuery && (
             <span className="absolute right-5 top-1/2 -translate-y-1/2 text-xs px-2 py-0.5 rounded-full bg-purple-500/10 text-purple-500 font-medium">
               {filteredTalents.length} result{filteredTalents.length !== 1 ? "s" : ""}
             </span>
@@ -195,7 +243,7 @@ function TalentsPage() {
       ) : (
         <EmptyState
           title="No talents found"
-          description={search ? `No talents match "${search}". Try a different search term.` : "No talents registered yet."}
+          description={searchQuery ? `No talents match "${searchQuery}". Try a different search term.` : "No talents registered yet."}
           icon={Users}
         />
       )}
@@ -208,6 +256,24 @@ function TalentCard({ talent }: { talent: Talent }) {
     ? new Date(talent.createdAt).toLocaleDateString('en-GB', { month: 'short', year: 'numeric' })
     : 'Unknown Date';
 
+  let extraCardStyle = "";
+  let badgeStyle = "text-gray-400";
+  let badgeContent = `#${talent.displayRank}`;
+
+  if (talent.displayRank === 1) {
+    extraCardStyle = "ring-2 ring-yellow-400/80 shadow-lg shadow-yellow-100";
+    badgeStyle = "bg-yellow-100 text-yellow-700 px-2 py-1";
+    badgeContent = "🥇 #1";
+  } else if (talent.displayRank === 2) {
+    extraCardStyle = "ring-2 ring-gray-300 shadow-lg shadow-gray-100";
+    badgeStyle = "bg-gray-100 text-gray-700 px-2 py-1";
+    badgeContent = "🥈 #2";
+  } else if (talent.displayRank === 3) {
+    extraCardStyle = "ring-2 ring-amber-600/50 shadow-lg shadow-orange-100";
+    badgeStyle = "bg-orange-100 text-amber-800 px-2 py-1";
+    badgeContent = "🥉 #3";
+  }
+
   return (
     <motion.div
       variants={{ hidden: { opacity: 0, y: 20 }, visible: { opacity: 1, y: 0 } }}
@@ -217,14 +283,21 @@ function TalentCard({ talent }: { talent: Talent }) {
         className="block no-underline"
       >
         <div
-          className="group relative flex flex-col items-center text-center p-4 bg-white/20 dark:bg-slate-800/20 backdrop-blur-xl border border-white/40 dark:border-slate-700/50 rounded-3xl hover:-translate-y-2 hover:shadow-2xl hover:bg-white/30 dark:hover:bg-slate-800/40 transition-all duration-300 h-full max-w-[260px] mx-auto w-full"
+          className={`group relative flex flex-col items-center text-center p-4 bg-white/20 dark:bg-slate-800/20 backdrop-blur-xl border border-white/40 dark:border-slate-700/50 rounded-3xl hover:-translate-y-2 hover:shadow-2xl hover:bg-white/30 dark:hover:bg-slate-800/40 transition-all duration-300 h-full max-w-[260px] mx-auto w-full ${extraCardStyle}`}
         >
+          {/* Rank Badge */}
+          {talent.displayRank && (
+            <div className={`absolute top-3 right-3 flex items-center justify-center rounded-full text-xs font-bold ${badgeStyle}`}>
+              {badgeContent}
+            </div>
+          )}
+
           <img
             src={talent.avatarUrl || `https://ui-avatars.com/api/?name=${talent.login}&background=random`}
             onError={(e: any) => {
               e.target.src = `https://ui-avatars.com/api/?name=${talent.login}&background=random`;
             }}
-            className="w-24 h-24 rounded-full object-cover mx-auto ring-2 ring-purple-500/30 group-hover:ring-purple-500 transition-all shadow-lg bg-white"
+            className="w-24 h-24 rounded-full object-cover mx-auto ring-2 ring-purple-500/30 group-hover:ring-purple-500 transition-all shadow-lg bg-white mt-4"
             alt={talent.login}
           />
 
