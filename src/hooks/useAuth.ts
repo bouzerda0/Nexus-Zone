@@ -41,6 +41,7 @@ export function useAuth(options?: UseAuthOptions) {
     avatarUrl: string | null;
     firstName: string;
     lastName: string;
+    login?: string;
   } | null>(() => {
     try {
       const cached = localStorage.getItem("user_profile_cache");
@@ -73,6 +74,7 @@ export function useAuth(options?: UseAuthOptions) {
         const u = json.data.user[0];
         const firstName = u.attrs?.firstName || "";
         const lastName = u.attrs?.lastName || "";
+        const login = u.login || "";
         
         const rawAvatar = u.avatarUrl || u.attrs?.avatarUrl || u.attrs?.image;
         let avatarUrl: string;
@@ -86,7 +88,7 @@ export function useAuth(options?: UseAuthOptions) {
           avatarUrl = `https://learn.zone01oujda.ma/git/avatars/${rawAvatar}`;
         }
 
-        const profileData = { avatarUrl, firstName, lastName };
+        const profileData = { avatarUrl, firstName, lastName, login };
         setProfile(profileData);
         localStorage.setItem("user_profile_cache", JSON.stringify(profileData));
       } catch {
@@ -101,6 +103,7 @@ export function useAuth(options?: UseAuthOptions) {
     if (!jwtUser) return null;
     return {
       ...jwtUser,
+      login: profile?.login || jwtUser.login,
       avatarUrl: profile?.avatarUrl || null,
       firstName: profile?.firstName || "",
       lastName: profile?.lastName || "",
