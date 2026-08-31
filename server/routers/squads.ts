@@ -396,75 +396,83 @@ export const squadsRouter = createRouter({
   getBoard: authedQuery.query(async ({ ctx }) => {
     const db = getDb();
 
-    // Fetch posts and authors details
-    const posts = await db
-      .select({
-        id: squadPosts.id,
-        authorId: squadPosts.authorId,
-        authorLogin: users.login,
-        authorAvatarUrl: users.avatarUrl,
-        projectId: squadPosts.projectId,
-        projectName: squadPosts.projectName,
-        description: squadPosts.description,
-        currentMembers: squadPosts.currentMembers,
-        maxMembers: squadPosts.maxMembers,
-        status: squadPosts.status,
-        createdAt: squadPosts.createdAt,
-      })
-      .from(squadPosts)
-      .innerJoin(users, eq(squadPosts.authorId, users.id))
-      .orderBy(desc(squadPosts.createdAt));
+    let result: any[] = [];
+    const requestMap = new Map<number, string>();
+    
+    try {
+      // Fetch posts and authors details
+      const posts = await db
+        .select({
+          id: squadPosts.id,
+          authorId: squadPosts.authorId,
+          authorLogin: users.login,
+          authorAvatarUrl: users.avatarUrl,
+          projectId: squadPosts.projectId,
+          projectName: squadPosts.projectName,
+          description: squadPosts.description,
+          currentMembers: squadPosts.currentMembers,
+          maxMembers: squadPosts.maxMembers,
+          status: squadPosts.status,
+          createdAt: squadPosts.createdAt,
+        })
+        .from(squadPosts)
+        .innerJoin(users, eq(squadPosts.authorId, users.id))
+        .orderBy(desc(squadPosts.createdAt));
 
-    // Also get the list of request statuses for the current user so they can see if they applied
-    const userRequests = await db
-      .select({
-        postId: squadRequests.postId,
-        status: squadRequests.status,
-      })
-      .from(squadRequests)
-      .where(eq(squadRequests.applicantId, ctx.user.id));
+      // Also get the list of request statuses for the current user so they can see if they applied
+      const userRequests = await db
+        .select({
+          postId: squadRequests.postId,
+          status: squadRequests.status,
+        })
+        .from(squadRequests)
+        .where(eq(squadRequests.applicantId, ctx.user.id));
 
-    const requestMap = new Map(userRequests.map((r) => [r.postId, r.status]));
+      userRequests.forEach((r) => requestMap.set(r.postId, r.status));
+
+      const acceptedRequests = await db
+        .select({
+          postId: squadRequests.postId,
+          login: users.login,
+          avatarUrl: users.avatarUrl,
+        })
+        .from(squadRequests)
+        .innerJoin(users, eq(squadRequests.applicantId, users.id))
+        .where(eq(squadRequests.status, "accepted"));
+
+      const acceptedMap = new Map<number, { login: string, avatarUrl: string | null }[]>();
+      for (const req of acceptedRequests) {
+        if (!acceptedMap.has(req.postId)) acceptedMap.set(req.postId, []);
+        acceptedMap.get(req.postId)!.push({ login: req.login, avatarUrl: req.avatarUrl });
+      }
+
+      const pendingRequests = await db
+        .select({
+          postId: squadRequests.postId,
+          count: sql<number>`cast(count(${squadRequests.id}) as int)`,
+        })
+        .from(squadRequests)
+        .where(eq(squadRequests.status, "pending"))
+        .groupBy(squadRequests.postId);
+
+      const pendingCountMap = new Map<number, number>();
+      for (const p of pendingRequests) {
+        pendingCountMap.set(p.postId, p.count);
+      }
+
+      result = posts.map((post) => ({
+        ...post,
+        currentUserRequestStatus: requestMap.get(post.id) || null,
+        acceptedMembers: acceptedMap.get(post.id) || [],
+        pendingRequestsCount: pendingCountMap.get(post.id) || 0,
+      }));
+    } catch (err) {
+      console.warn("[getBoard] Database query failed, falling back to mock data. Error:", err);
+    }
+
     MOCK_GUEST_REQUESTS.filter(r => r.applicantId === ctx.user.id).forEach(r => {
       requestMap.set(r.postId, r.status);
     });
-
-    const acceptedRequests = await db
-      .select({
-        postId: squadRequests.postId,
-        login: users.login,
-        avatarUrl: users.avatarUrl,
-      })
-      .from(squadRequests)
-      .innerJoin(users, eq(squadRequests.applicantId, users.id))
-      .where(eq(squadRequests.status, "accepted"));
-
-    const acceptedMap = new Map<number, { login: string, avatarUrl: string | null }[]>();
-    for (const req of acceptedRequests) {
-      if (!acceptedMap.has(req.postId)) acceptedMap.set(req.postId, []);
-      acceptedMap.get(req.postId)!.push({ login: req.login, avatarUrl: req.avatarUrl });
-    }
-
-    const pendingRequests = await db
-      .select({
-        postId: squadRequests.postId,
-        count: sql<number>`cast(count(${squadRequests.id}) as int)`,
-      })
-      .from(squadRequests)
-      .where(eq(squadRequests.status, "pending"))
-      .groupBy(squadRequests.postId);
-
-    const pendingCountMap = new Map<number, number>();
-    for (const p of pendingRequests) {
-      pendingCountMap.set(p.postId, p.count);
-    }
-
-    let result = posts.map((post) => ({
-      ...post,
-      currentUserRequestStatus: requestMap.get(post.id) || null,
-      acceptedMembers: acceptedMap.get(post.id) || [],
-      pendingRequestsCount: pendingCountMap.get(post.id) || 0,
-    }));
 
     const mockBoardPosts = MOCK_GUEST_POSTS.map(p => ({
       ...p,
