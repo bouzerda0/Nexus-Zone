@@ -3,7 +3,6 @@ import {
   Pencil, Trash2, Users, Check, X, Clock, Plus,
   Code2, Layers, Hexagon, Braces, Coffee, FolderCode, Lock, Crown, MessageCircle, ExternalLink
 } from "lucide-react";
-import { Avatar, AvatarFallback, AvatarImage } from "@/components/ui/avatar";
 import { trpc } from "@/providers/trpc";
 import { toast } from "sonner";
 
@@ -17,7 +16,7 @@ export interface SquadPost {
   description: string | null;
   currentMembers: number;
   maxMembers: number;
-  status: "open" | "closed";
+  status: "open" | "closed" | "In Progress" | "Succeeded" | "Failed";
   createdAt: string | Date;
   currentUserRequestStatus: "pending" | "accepted" | "rejected" | null;
   language?: string;
@@ -264,24 +263,7 @@ export default function SquadCard({ post, currentUserId, onEdit, onManageRequest
   const langConfig = LANGUAGE_CONFIG[matchedKey || "Unknown"] || LANGUAGE_CONFIG.Unknown;
   const LangIcon = langConfig.icon;
 
-  // Author avatar fallback
-  const initials = post.authorLogin.toUpperCase().slice(0, 2);
-  const avatarSrc = post.authorAvatarUrl 
-    ? (post.authorAvatarUrl.startsWith("http") ? post.authorAvatarUrl : `https://learn.zone01oujda.ma${post.authorAvatarUrl}`)
-    : undefined;
-
   // Mutations
-  const applyMutation = trpc.squads.toggleSquadApplication.useMutation({
-    onSuccess: () => {
-      toast.success("Application submitted successfully!");
-      utils.squads.getBoard.invalidate();
-      utils.squads.getUserSquadPosts.invalidate();
-    },
-    onError: (err: any) => {
-      toast.error(err.message || "Failed to submit application.");
-    }
-  });
-
   const deletePostMutation = trpc.squads.deletePost.useMutation({
     onSuccess: () => {
       toast.success("Squad post deleted successfully!");

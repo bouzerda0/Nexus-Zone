@@ -4,14 +4,12 @@ import { trpc } from "@/providers/trpc";
 import { useAuth } from "@/hooks/useAuth";
 import { motion, AnimatePresence } from "framer-motion";
 import {
-  UserPlus, Users, Check, X, Plus, Search,
-  CheckCircle2, ShieldAlert, Loader2, Sparkles, ChevronDown, Code2
+  UserPlus, Users, Check, X, Search,
+  CheckCircle2, ShieldAlert, Loader2, ChevronDown, Code2
 } from "lucide-react";
 import { toast } from "sonner";
 import { Avatar, AvatarFallback, AvatarImage } from "@/components/ui/avatar";
 import SquadCard, { type SquadPost } from "@/components/SquadCard";
-
-const filters = ["All", "Go", "JavaScript", "Rust", "Web", "Mobile", "AI", "Gaming", "DevOps"];
 
 
 
@@ -168,7 +166,7 @@ export default function Squads() {
           const firstMember = groupObj.members?.[0];
 
           const isMyGroup = groupObj.members?.some((m: any) => m.userLogin === currentUser);
-          let finalStatus = "In Progress";
+          let finalStatus: SquadPost["status"] = "In Progress";
           
           if (isMyGroup) {
             const projName = groupObj.object?.name;

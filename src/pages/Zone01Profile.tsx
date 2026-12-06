@@ -12,9 +12,12 @@ import {
   Linkedin,
   Globe,
   ChevronsUp,
+  LogOut,
+  BarChart3,
 } from "lucide-react";
 import { Link, useNavigate } from "react-router";
 import { lazy, Suspense } from "react";
+import { useAuth } from "@/hooks/useAuth";
 
 const SkillRadar = lazy(() => import("@/components/SkillRadar"));
 
@@ -65,7 +68,7 @@ const PROFILE_QUERY = `
   projects: transaction(
     where: {
       type: { _eq: "xp" }
-      eventId: { _eq: 41 }
+      event: { object: { name: { _eq: "Module" } } }
       object: { type: { _eq: "project" } }
     }
     order_by: { createdAt: desc }
@@ -74,6 +77,29 @@ const PROFILE_QUERY = `
     createdAt
     path
     object { id name type }
+  }
+  xpTimeline: transaction(
+    where: {
+      type: { _eq: "xp" }
+      event: { object: { name: { _eq: "Module" } } }
+    }
+    order_by: { createdAt: asc }
+  ) {
+    amount
+    createdAt
+    path
+    object { name type }
+  }
+  projectProgress: progress(
+    where: {
+      isDone: { _eq: true }
+      object: { type: { _eq: "project" } }
+    }
+    order_by: { updatedAt: desc }
+  ) {
+    grade
+    path
+    object { name }
   }
 }
 `;
@@ -140,9 +166,322 @@ function AnimatedXpCounter({ value }: { value: number }) {
 
 
 
+// ── SVG Statistic Graphs ─────────────────────────────────────────────
+function XpTimelineSvgGraph({
+  transactions,
+}: {
+  transactions: Array<{ amount: number; createdAt: string; path: string; object?: { name?: string } }>;
+}) {
+  const [hoveredIdx, setHoveredIdx] = useState<number | null>(null);
+
+  const sorted = [...transactions]
+    .filter((t) => t.amount > 0 && t.createdAt)
+    .sort((a, b) => new Date(a.createdAt).getTime() - new Date(b.createdAt).getTime());
+
+  const pointsData = sorted.reduce<
+    Array<{ label: string; amount: number; cumulative: number; date: Date }>
+  >((acc, t) => {
+    const prevTotal = acc.length > 0 ? acc[acc.length - 1].cumulative : 0;
+    const label = t.object?.name || t.path.split("/").filter(Boolean).pop() || "Project";
+    acc.push({
+      label,
+      amount: t.amount,
+      cumulative: prevTotal + t.amount,
+      date: new Date(t.createdAt),
+    });
+    return acc;
+  }, []);
+
+  if (pointsData.length === 0) {
+    return (
+      <div className="h-[220px] flex items-center justify-center text-xs text-slate-400 font-mono uppercase tracking-widest">
+        No XP timeline data available
+      </div>
+    );
+  }
+
+  const width = 600;
+  const height = 220;
+  const padL = 56;
+  const padR = 20;
+  const padT = 20;
+  const padB = 34;
+  const plotW = width - padL - padR;
+  const plotH = height - padT - padB;
+  const maxY = Math.max(...pointsData.map((p) => p.cumulative), 1);
+
+  const coords = pointsData.map((p, i) => {
+    const x =
+      pointsData.length === 1
+        ? padL + plotW / 2
+        : padL + (i / (pointsData.length - 1)) * plotW;
+    const y = padT + plotH - (p.cumulative / maxY) * plotH;
+    return { ...p, x, y };
+  });
+
+  const linePath = coords.map((c, i) => `${i === 0 ? "M" : "L"} ${c.x.toFixed(1)} ${c.y.toFixed(1)}`).join(" ");
+  const areaPath = `${linePath} L ${coords[coords.length - 1].x.toFixed(1)} ${(padT + plotH).toFixed(1)} L ${coords[0].x.toFixed(1)} ${(padT + plotH).toFixed(1)} Z`;
+
+  const activePoint = hoveredIdx !== null ? coords[hoveredIdx] : coords[coords.length - 1];
+
+  return (
+    <div className="flex flex-col gap-3">
+      <div className="flex items-center justify-between min-h-[24px]">
+        <span className="text-xs text-slate-500 dark:text-slate-400">
+          {activePoint.label} ({activePoint.date.toLocaleDateString(undefined, { month: "short", day: "numeric", year: "numeric" })})
+        </span>
+        <span className="text-xs font-bold text-cyan-500">
+          {formatXp(activePoint.cumulative)} total (+{formatXp(activePoint.amount)})
+        </span>
+      </div>
+
+      <svg viewBox={`0 0 ${width} ${height}`} className="w-full h-auto overflow-visible" role="img" aria-label="XP progress over time chart">
+        <defs>
+          <linearGradient id="xpAreaGrad" x1="0" y1="0" x2="0" y2="1">
+            <stop offset="0%" stopColor="#00B4D8" stopOpacity="0.4" />
+            <stop offset="100%" stopColor="#00B4D8" stopOpacity="0.02" />
+          </linearGradient>
+        </defs>
+
+        {[0, 0.25, 0.5, 0.75, 1].map((ratio) => {
+          const y = padT + plotH - ratio * plotH;
+          return (
+            <g key={ratio}>
+              <line
+                x1={padL}
+                y1={y}
+                x2={width - padR}
+                y2={y}
+                stroke="currentColor"
+                strokeOpacity={0.1}
+                strokeDasharray="3 4"
+              />
+              <text
+                x={padL - 8}
+                y={y + 4}
+                textAnchor="end"
+                fontSize="10"
+                fill="currentColor"
+                fillOpacity={0.45}
+              >
+                {formatXp(Math.round(maxY * ratio))}
+              </text>
+            </g>
+          );
+        })}
+
+        <path d={areaPath} fill="url(#xpAreaGrad)" />
+        <path d={linePath} fill="none" stroke="#00B4D8" strokeWidth="2.5" strokeLinecap="round" strokeLinejoin="round" />
+
+        {coords.map((c, idx) => {
+          const isActive = hoveredIdx === idx;
+          return (
+            <g key={idx}>
+              <circle
+                cx={c.x}
+                cy={c.y}
+                r={isActive ? 6 : 3.5}
+                fill={isActive ? "#55EFC4" : "#00B4D8"}
+                stroke="#0f172a"
+                strokeWidth="1.5"
+                className="cursor-pointer transition-all"
+                onMouseEnter={() => setHoveredIdx(idx)}
+                onMouseLeave={() => setHoveredIdx(null)}
+              />
+            </g>
+          );
+        })}
+
+        <text x={padL} y={height - 8} fontSize="10" fill="currentColor" fillOpacity={0.45}>
+          {coords[0].date.toLocaleDateString(undefined, { month: "short", year: "2-digit" })}
+        </text>
+        <text x={width - padR} y={height - 8} textAnchor="end" fontSize="10" fill="currentColor" fillOpacity={0.45}>
+          {coords[coords.length - 1].date.toLocaleDateString(undefined, { month: "short", year: "2-digit" })}
+        </text>
+      </svg>
+    </div>
+  );
+}
+
+function XpByProjectSvgGraph({
+  projects,
+}: {
+  projects: Array<{ name: string; amount: number }>;
+}) {
+  const [hoveredIdx, setHoveredIdx] = useState<number | null>(null);
+  const topProjects = [...projects]
+    .filter((p) => p.amount > 0)
+    .sort((a, b) => b.amount - a.amount)
+    .slice(0, 8);
+
+  if (topProjects.length === 0) {
+    return (
+      <div className="h-[220px] flex items-center justify-center text-xs text-slate-400 font-mono uppercase tracking-widest">
+        No project XP data available
+      </div>
+    );
+  }
+
+  const width = 600;
+  const height = 220;
+  const padL = 56;
+  const padR = 16;
+  const padT = 18;
+  const padB = 48;
+  const plotW = width - padL - padR;
+  const plotH = height - padT - padB;
+  const maxVal = Math.max(...topProjects.map((p) => p.amount), 1);
+  const step = plotW / topProjects.length;
+  const barW = Math.min(40, step * 0.6);
+
+  const active = hoveredIdx !== null ? topProjects[hoveredIdx] : topProjects[0];
+
+  return (
+    <div className="flex flex-col gap-3">
+      <div className="flex items-center justify-between min-h-[24px]">
+        <span className="text-xs text-slate-500 dark:text-slate-400 capitalize truncate max-w-[65%]">
+          {active.name.replace(/-/g, " ")}
+        </span>
+        <span className="text-xs font-bold text-purple-400">
+          +{formatXp(active.amount)}
+        </span>
+      </div>
+
+      <svg viewBox={`0 0 ${width} ${height}`} className="w-full h-auto overflow-visible" role="img" aria-label="XP earned by project bar chart">
+        <defs>
+          <linearGradient id="projBarGrad" x1="0" y1="0" x2="0" y2="1">
+            <stop offset="0%" stopColor="#A29BFE" />
+            <stop offset="100%" stopColor="#6C5CE7" stopOpacity="0.65" />
+          </linearGradient>
+        </defs>
+
+        {[0, 0.5, 1].map((ratio) => {
+          const y = padT + plotH - ratio * plotH;
+          return (
+            <g key={ratio}>
+              <line x1={padL} y1={y} x2={width - padR} y2={y} stroke="currentColor" strokeOpacity={0.1} strokeDasharray="3 4" />
+              <text x={padL - 8} y={y + 4} textAnchor="end" fontSize="10" fill="currentColor" fillOpacity={0.45}>
+                {formatXp(Math.round(maxVal * ratio))}
+              </text>
+            </g>
+          );
+        })}
+
+        {topProjects.map((proj, idx) => {
+          const barH = Math.max(4, (proj.amount / maxVal) * plotH);
+          const x = padL + idx * step + (step - barW) / 2;
+          const y = padT + plotH - barH;
+          const isActive = hoveredIdx === idx;
+          const shortName = proj.name.length > 9 ? `${proj.name.slice(0, 8)}…` : proj.name;
+
+          return (
+            <g
+              key={idx}
+              className="cursor-pointer"
+              onMouseEnter={() => setHoveredIdx(idx)}
+              onMouseLeave={() => setHoveredIdx(null)}
+            >
+              <rect
+                x={x}
+                y={y}
+                width={barW}
+                height={barH}
+                rx={6}
+                fill={isActive ? "#55EFC4" : "url(#projBarGrad)"}
+                opacity={hoveredIdx === null || isActive ? 1 : 0.55}
+              />
+              <text
+                x={x + barW / 2}
+                y={padT + plotH + 16}
+                textAnchor="middle"
+                fontSize="9.5"
+                fill="currentColor"
+                fillOpacity={isActive ? 0.95 : 0.55}
+              >
+                {shortName}
+              </text>
+            </g>
+          );
+        })}
+      </svg>
+    </div>
+  );
+}
+
+function PassFailDonutSvg({
+  passed,
+  failed,
+  label,
+}: {
+  passed: number;
+  failed: number;
+  label: string;
+}) {
+  const total = passed + failed;
+  const radius = 40;
+  const circumference = 2 * Math.PI * radius;
+  const passRatio = total > 0 ? passed / total : 0;
+  const passArc = passRatio * circumference;
+  const failArc = circumference - passArc;
+  const pct = total > 0 ? Math.round(passRatio * 100) : 0;
+
+  return (
+    <div className="flex items-center gap-6">
+      <svg width="110" height="110" viewBox="0 0 110 110" className="shrink-0" role="img" aria-label={`${label} pass and fail ratio`}>
+        <circle cx="55" cy="55" r={radius} fill="none" stroke="currentColor" strokeOpacity={0.1} strokeWidth="10" />
+        {total > 0 && (
+          <>
+            <circle
+              cx="55"
+              cy="55"
+              r={radius}
+              fill="none"
+              stroke="#EF4444"
+              strokeWidth="10"
+              strokeDasharray={`${failArc} ${circumference}`}
+              strokeDashoffset={-passArc}
+              transform="rotate(-90 55 55)"
+            />
+            <circle
+              cx="55"
+              cy="55"
+              r={radius}
+              fill="none"
+              stroke="#00E676"
+              strokeWidth="10"
+              strokeDasharray={`${passArc} ${circumference}`}
+              strokeLinecap="round"
+              transform="rotate(-90 55 55)"
+            />
+          </>
+        )}
+        <text x="55" y="53" textAnchor="middle" fontSize="16" fontWeight="700" fill="currentColor">
+          {pct}%
+        </text>
+        <text x="55" y="68" textAnchor="middle" fontSize="9" fill="currentColor" fillOpacity={0.55}>
+          PASS
+        </text>
+      </svg>
+
+      <div className="flex flex-col gap-2 text-xs">
+        <div className="font-semibold text-foreground">{label}</div>
+        <div className="flex items-center gap-2 text-emerald-500">
+          <span className="w-2.5 h-2.5 rounded-full bg-emerald-500 inline-block" />
+          PASS: {passed}
+        </div>
+        <div className="flex items-center gap-2 text-red-400">
+          <span className="w-2.5 h-2.5 rounded-full bg-red-400 inline-block" />
+          FAIL: {failed}
+        </div>
+      </div>
+    </div>
+  );
+}
+
 // ── Main Page Component ──────────────────────────────────────────────
 export default function Zone01Profile() {
   const navigate = useNavigate();
+  const { logout } = useAuth();
   const [imgError, setImgError] = useState(false);
 
   const [showAllSkills, setShowAllSkills] = useState(false);
@@ -188,15 +527,22 @@ export default function Zone01Profile() {
         avatarUrl = `https://learn.zone01oujda.ma/git/avatars/${rawAvatar}`;
       }
 
+      const projectProgress = d.projectProgress || [];
+      const projectsPassCount = projectProgress.filter((p: any) => Number(p.grade) >= 1).length;
+      const projectsFailCount = projectProgress.filter((p: any) => Number(p.grade) < 1).length;
+
       setProfileData({
         id: u.id, login: u.login, firstName, lastName,
         avatarUrl,
         auditRatio: Math.round((u.auditRatio || 0) * 10) / 10,
-        totalUp: u.totalUp, totalDown: u.totalDown,
+        totalUp: u.totalUp || 0, totalDown: u.totalDown || 0,
         totalXp: d.totalXP?.aggregate?.sum?.amount || 0,
         level: d.level?.aggregate?.max?.amount || 0,
         skillsData: d.skills || [],
-        projects: (d.projects || []).map((p: any) => ({ ...p, name: p.object?.name || '', path: p.path })),
+        projects: (d.projects || []).map((p: any) => ({ ...p, name: p.object?.name || p.path?.split('/').pop() || '', path: p.path })),
+        xpTimeline: d.xpTimeline || d.projects || [],
+        projectsPassCount,
+        projectsFailCount,
         cohortLabel: u.cohort?.[0]?.cohorts?.[0]?.labelName || null,
         successAudits: u.success?.aggregate?.count || 0,
         failedAudits: u.failed?.aggregate?.count || 0,
@@ -295,25 +641,35 @@ export default function Zone01Profile() {
             </p>
           </div>
         </div>
-        <button
-          onClick={() => fetchProfile()}
-          className="text-xs px-4 py-2 rounded-xl transition-all duration-200"
-          style={{
-            background: "hsl(var(--foreground) / 0.06)",
-            border: "1px solid hsl(var(--foreground) / 0.08)",
-            color: "hsl(var(--foreground) / 0.5)",
-          }}
-          onMouseEnter={(e) => {
-            e.currentTarget.style.borderColor = "rgba(0,180,216,0.4)";
-            e.currentTarget.style.color = "#00B4D8";
-          }}
-          onMouseLeave={(e) => {
-            e.currentTarget.style.borderColor = "";
-            e.currentTarget.style.color = "";
-          }}
-        >
-          Refresh Data
-        </button>
+        <div className="flex items-center gap-2">
+          <button
+            onClick={() => fetchProfile()}
+            className="text-xs px-4 py-2 rounded-xl transition-all duration-200"
+            style={{
+              background: "hsl(var(--foreground) / 0.06)",
+              border: "1px solid hsl(var(--foreground) / 0.08)",
+              color: "hsl(var(--foreground) / 0.5)",
+            }}
+            onMouseEnter={(e) => {
+              e.currentTarget.style.borderColor = "rgba(0,180,216,0.4)";
+              e.currentTarget.style.color = "#00B4D8";
+            }}
+            onMouseLeave={(e) => {
+              e.currentTarget.style.borderColor = "";
+              e.currentTarget.style.color = "";
+            }}
+          >
+            Refresh Data
+          </button>
+          <button
+            onClick={() => logout()}
+            className="text-xs px-3 py-2 rounded-xl transition-all duration-200 flex items-center gap-1.5 text-red-400 hover:bg-red-500/10 border border-red-500/20"
+            title="Log out"
+          >
+            <LogOut size={14} />
+            Log Out
+          </button>
+        </div>
       </motion.div>
 
       {/* ── Bento Grid ───────────────────────────────────────── */}
@@ -673,6 +1029,9 @@ export default function Zone01Profile() {
           <div className="rounded-2xl p-6 bg-white/40 dark:bg-slate-900/40 backdrop-blur-xl border border-white/60 dark:border-slate-700/50">
             <p className="text-xs font-medium mb-2" style={{ color: "hsl(var(--foreground) / 0.4)" }}>Audit Ratio</p>
             <p className="text-3xl font-bold text-foreground">{profileData.auditRatio}</p>
+            <p className="text-xs text-slate-500 mt-1">
+              Done: {formatXp(profileData.totalUp)} • Received: {formatXp(profileData.totalDown)}
+            </p>
           </div>
           <div className="rounded-2xl p-6 bg-white/40 dark:bg-slate-900/40 backdrop-blur-xl border border-white/60 dark:border-slate-700/50">
             <p className="text-xs font-medium mb-2" style={{ color: "hsl(var(--foreground) / 0.4)" }}>Successful Audits</p>
@@ -681,6 +1040,53 @@ export default function Zone01Profile() {
           <div className="rounded-2xl p-6 bg-white/40 dark:bg-slate-900/40 backdrop-blur-xl border border-white/60 dark:border-slate-700/50">
             <p className="text-xs font-medium mb-2" style={{ color: "hsl(var(--foreground) / 0.4)" }}>Failed Audits</p>
             <p className="text-3xl font-bold text-red-400">{profileData.failedAudits}</p>
+          </div>
+        </div>
+      </motion.div>
+
+      {/* ── Statistics SVG Graphs Section ────────────────── */}
+      <motion.div
+        initial={{ opacity: 0, y: 28 }}
+        animate={{ opacity: 1, y: 0 }}
+        transition={{ duration: 0.5, delay: 0.3, ease: [0.22, 1, 0.36, 1] }}
+        className="mt-12 w-full"
+      >
+        <div className="flex items-center gap-3 mb-6">
+          <div className="w-9 h-9 rounded-xl flex items-center justify-center bg-cyan-500/10 text-cyan-400">
+            <BarChart3 size={18} />
+          </div>
+          <div>
+            <h2 className="text-xl font-bold text-slate-800 dark:text-slate-100">
+              Statistics & Progress Graphs
+            </h2>
+            <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5">
+              Interactive SVG analytics of your Zone 01 journey
+            </p>
+          </div>
+        </div>
+
+        <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
+          <div className="rounded-3xl p-6 bg-white/40 dark:bg-slate-900/40 backdrop-blur-xl border border-white/60 dark:border-slate-700/50 shadow-[0_8px_32px_rgba(0,0,0,0.05)] dark:shadow-xl">
+            <h3 className="text-sm font-bold text-foreground mb-4">XP Earned Over Time</h3>
+            <XpTimelineSvgGraph transactions={profileData.xpTimeline || []} />
+          </div>
+
+          <div className="rounded-3xl p-6 bg-white/40 dark:bg-slate-900/40 backdrop-blur-xl border border-white/60 dark:border-slate-700/50 shadow-[0_8px_32px_rgba(0,0,0,0.05)] dark:shadow-xl">
+            <h3 className="text-sm font-bold text-foreground mb-4">XP Earned by Project</h3>
+            <XpByProjectSvgGraph projects={profileData.projects || []} />
+          </div>
+
+          <div className="lg:col-span-2 rounded-3xl p-6 bg-white/40 dark:bg-slate-900/40 backdrop-blur-xl border border-white/60 dark:border-slate-700/50 shadow-[0_8px_32px_rgba(0,0,0,0.05)] dark:shadow-xl grid grid-cols-1 md:grid-cols-2 gap-8 items-center">
+            <PassFailDonutSvg
+              passed={profileData.projectsPassCount || 0}
+              failed={profileData.projectsFailCount || 0}
+              label="Projects PASS / FAIL Ratio"
+            />
+            <PassFailDonutSvg
+              passed={profileData.successAudits || 0}
+              failed={profileData.failedAudits || 0}
+              label="Audits PASS / FAIL Ratio"
+            />
           </div>
         </div>
       </motion.div>

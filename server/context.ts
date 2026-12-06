@@ -4,12 +4,12 @@ import { users } from "../db/schema.js";
 import { getDb } from "./queries/connection.js";
 import { eq } from "drizzle-orm";
 import { decodeJwt } from "jose";
-import { env } from "./lib/env.js";
 
 export type TrpcContext = {
   req: Request;
   resHeaders: Headers;
   user?: User;
+  intraToken?: string;
 };
 
 export async function createContext(
@@ -22,6 +22,7 @@ export async function createContext(
     
     if (authHeader && authHeader.startsWith("Bearer ")) {
       const token = authHeader.split(" ")[1];
+      ctx.intraToken = token;
       
       let payload: Record<string, unknown>;
       try {

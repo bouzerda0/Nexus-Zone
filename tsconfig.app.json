@@ -22,7 +22,7 @@
         "./contracts/*"
       ],
       "@db/*": [
-        "db/*"
+        "./db/*"
       ]
     },
     "moduleResolution": "bundler",

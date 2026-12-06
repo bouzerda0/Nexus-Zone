@@ -5,7 +5,7 @@
   "type": "module",
   "scripts": {
     "db:setup": "drizzle-kit push",
-    "dev": "vite",
+    "dev": "vite --host 0.0.0.0 --port 3000",
     "prebuild": "ls -la db/",
     "build": "vite build",
     "build:standalone": "vite build && esbuild server/boot.ts --platform=node --bundle --format=esm --outdir=dist --drop:console --banner:js=\"import { createRequire } from 'module';const require = createRequire(import.meta.url);\" && cp -r db dist/",

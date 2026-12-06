@@ -168,7 +168,7 @@ export const adminRouter = createRouter({
         const avatarUrl = avatarHash ? `https://learn.zone01oujda.ma/git/avatars/${avatarHash}` : null;
 
         // Upsert user
-        let [localUser] = await db.select().from(users).where(eq(users.intraId, intraUser.id));
+        const [localUser] = await db.select().from(users).where(eq(users.intraId, intraUser.id));
 
         if (localUser) {
           const updateData = {
