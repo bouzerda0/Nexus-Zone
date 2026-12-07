@@ -14,10 +14,13 @@ import {
   ChevronsUp,
   LogOut,
   BarChart3,
+  Waves,
+  Lock,
 } from "lucide-react";
-import { Link, useNavigate } from "react-router";
+import { Link, useNavigate, useParams } from "react-router";
 import { lazy, Suspense } from "react";
 import { useAuth } from "@/hooks/useAuth";
+import { detectPiscineTech } from "@/lib/piscine-graphql";
 
 const SkillRadar = lazy(() => import("@/components/SkillRadar"));
 
@@ -100,6 +103,38 @@ const PROFILE_QUERY = `
     grade
     path
     object { name }
+  }
+}
+`;
+
+const PEER_PROFILE_QUERY = `
+query GetPeerProfile($login: String!) {
+  event_user(
+    where: { userLogin: { _eq: $login } }
+    order_by: { createdAt: desc }
+    limit: 50
+  ) {
+    eventId
+    userLogin
+    userName
+    level
+    userAuditRatio
+    createdAt
+    publicUser {
+      avatarUrl
+      firstName
+      lastName
+    }
+    event {
+      id
+      path
+      createdAt
+      object {
+        id
+        name
+        type
+      }
+    }
   }
 }
 `;
@@ -481,7 +516,8 @@ function PassFailDonutSvg({
 // ── Main Page Component ──────────────────────────────────────────────
 export default function Zone01Profile() {
   const navigate = useNavigate();
-  const { logout } = useAuth();
+  const { login: routeLogin } = useParams<{ login?: string }>();
+  const { user: authUser, logout } = useAuth();
   const [imgError, setImgError] = useState(false);
 
   const [showAllSkills, setShowAllSkills] = useState(false);
@@ -491,12 +527,110 @@ export default function Zone01Profile() {
   const [isLoading, setIsLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
 
+  const isViewingPeer = Boolean(
+    routeLogin &&
+      authUser?.login &&
+      routeLogin.toLowerCase() !== String(authUser.login).toLowerCase()
+  );
+
   const fetchProfile = async () => {
     const token = localStorage.getItem('jwt');
     if (!token) { navigate('/login'); return; }
     setIsLoading(true);
     setError(null);
+    setImgError(false);
     try {
+      if (isViewingPeer && routeLogin) {
+        const res = await fetch('https://learn.zone01oujda.ma/api/graphql-engine/v1/graphql', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json', 'Authorization': 'Bearer ' + token },
+          body: JSON.stringify({
+            query: PEER_PROFILE_QUERY,
+            variables: { login: routeLogin },
+          }),
+        });
+        const json = await res.json();
+        if (json.errors) {
+          if (JSON.stringify(json.errors).includes('JWT')) {
+            localStorage.removeItem('jwt');
+            navigate('/login');
+            return;
+          }
+          throw new Error(json.errors[0]?.message || 'GraphQL error');
+        }
+        const rows: any[] = json.data?.event_user || [];
+        if (rows.length === 0) {
+          throw new Error(`No Zone 01 records found for @${routeLogin}`);
+        }
+        const moduleRow =
+          rows.find((r) => (r.event?.path || '').toLowerCase() === '/oujda/module') ||
+          rows.find((r) => !(r.event?.path || '').toLowerCase().includes('piscine')) ||
+          rows[0];
+        const firstRow = moduleRow || rows[0];
+        const firstName = firstRow.publicUser?.firstName || '';
+        const lastName = firstRow.publicUser?.lastName || '';
+        const rawAvatar = firstRow.publicUser?.avatarUrl || null;
+        let avatarUrl: string;
+        if (!rawAvatar) {
+          avatarUrl = `https://ui-avatars.com/api/?name=${encodeURIComponent(firstName || routeLogin)}`;
+        } else if (typeof rawAvatar === 'string' && (rawAvatar.startsWith('http://') || rawAvatar.startsWith('https://'))) {
+          avatarUrl = rawAvatar;
+        } else if (typeof rawAvatar === 'string' && rawAvatar.startsWith('/')) {
+          avatarUrl = `https://learn.zone01oujda.ma${rawAvatar}`;
+        } else {
+          avatarUrl = `https://learn.zone01oujda.ma/git/avatars/${rawAvatar}`;
+        }
+
+        const cohortLabel =
+          rows.find((r) => r.event?.cohorts?.[0]?.labelName)?.event?.cohorts?.[0]?.labelName ||
+          null;
+
+        const eventParticipations = rows.map((r) => {
+          const evPath = r.event?.path || '';
+          const evName = r.event?.object?.name || evPath.split('/').filter(Boolean).pop() || `Event #${r.eventId}`;
+          const evType = (r.event?.object?.type || '').toLowerCase();
+          const isPiscine =
+            evType.includes('piscine') ||
+            evName.toLowerCase().includes('piscine') ||
+            evPath.toLowerCase().includes('piscine');
+          const tech = isPiscine ? detectPiscineTech(evName, evPath) : null;
+          return {
+            eventId: Number(r.eventId || r.event?.id),
+            name: evName,
+            path: evPath,
+            level: Number(r.level) || 0,
+            auditRatio: Math.round((Number(r.userAuditRatio) || 0) * 10) / 10,
+            createdAt: r.event?.createdAt || r.createdAt || null,
+            isPiscine,
+            piscineSlug: tech?.slug || null,
+          };
+        });
+
+        setProfileData({
+          isPeer: true,
+          id: routeLogin,
+          login: firstRow.userLogin || routeLogin,
+          firstName,
+          lastName,
+          avatarUrl,
+          auditRatio: Math.round((Number(firstRow.userAuditRatio) || 0) * 10) / 10,
+          totalUp: 0,
+          totalDown: 0,
+          totalXp: null,
+          level: Number(firstRow.level) || 0,
+          skillsData: [],
+          projects: [],
+          xpTimeline: [],
+          projectsPassCount: 0,
+          projectsFailCount: 0,
+          cohortLabel,
+          successAudits: 0,
+          failedAudits: 0,
+          eventParticipations,
+        });
+        return;
+      }
+
       const res = await fetch('https://learn.zone01oujda.ma/api/graphql-engine/v1/graphql', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json', 'Authorization': 'Bearer ' + token },
@@ -532,6 +666,7 @@ export default function Zone01Profile() {
       const projectsFailCount = projectProgress.filter((p: any) => Number(p.grade) < 1).length;
 
       setProfileData({
+        isPeer: false,
         id: u.id, login: u.login, firstName, lastName,
         avatarUrl,
         auditRatio: Math.round((u.auditRatio || 0) * 10) / 10,
@@ -546,6 +681,7 @@ export default function Zone01Profile() {
         cohortLabel: u.cohort?.[0]?.cohorts?.[0]?.labelName || null,
         successAudits: u.success?.aggregate?.count || 0,
         failedAudits: u.failed?.aggregate?.count || 0,
+        eventParticipations: [],
       });
     } catch (err: any) {
       setError(err.message || 'Failed to load profile');
@@ -554,7 +690,7 @@ export default function Zone01Profile() {
     }
   };
 
-  useEffect(() => { fetchProfile(); }, []);
+  useEffect(() => { fetchProfile(); }, [routeLogin, isViewingPeer]);
 
   const displayLevel = profileData?.level ?? 0;
   const displayProgress = 0;
@@ -898,12 +1034,26 @@ export default function Zone01Profile() {
               </div>
             </div>
             <div>
-              <p className="text-3xl font-bold text-foreground tracking-tight">
-                <AnimatedXpCounter value={profileData.totalXp} />
-              </p>
-              <p className="text-xs mt-1" style={{ color: "hsl(var(--foreground) / 0.35)" }}>
-                {profileData.totalXp.toLocaleString()} bytes earned
-              </p>
+              {profileData.isPeer ? (
+                <>
+                  <p className="text-xl font-bold text-slate-500 dark:text-slate-400 tracking-tight flex items-center gap-2">
+                    <Lock size={16} />
+                    Private under RLS
+                  </p>
+                  <p className="text-xs mt-1" style={{ color: "hsl(var(--foreground) / 0.35)" }}>
+                    Detailed XP transactions are private to @{profileData.login}.
+                  </p>
+                </>
+              ) : (
+                <>
+                  <p className="text-3xl font-bold text-foreground tracking-tight">
+                    <AnimatedXpCounter value={profileData.totalXp ?? 0} />
+                  </p>
+                  <p className="text-xs mt-1" style={{ color: "hsl(var(--foreground) / 0.35)" }}>
+                    {(profileData.totalXp ?? 0).toLocaleString()} bytes earned
+                  </p>
+                </>
+              )}
             </div>
           </div>
         </motion.div>
@@ -1008,88 +1158,152 @@ export default function Zone01Profile() {
         </motion.div>
       </div>
 
-      {/* ── Audit Stats Section ────────────────── */}
-      <motion.div
-        initial={{ opacity: 0, y: 28 }}
-        animate={{ opacity: 1, y: 0 }}
-        transition={{ duration: 0.5, delay: 0.25, ease: [0.22, 1, 0.36, 1] }}
-        className="mt-12 w-full"
-      >
-        <div className="flex items-center justify-between mb-6">
-          <div>
-            <h2 className="text-xl font-bold text-slate-800 dark:text-slate-100">
-              Audit Performance
-            </h2>
-            <p className="text-xs text-slate-500 dark:text-slate-400 mt-1">
-              Audit ratio and success metrics.
-            </p>
-          </div>
-        </div>
-        <div className="grid grid-cols-1 md:grid-cols-3 gap-6">
-          <div className="rounded-2xl p-6 bg-white/40 dark:bg-slate-900/40 backdrop-blur-xl border border-white/60 dark:border-slate-700/50">
-            <p className="text-xs font-medium mb-2" style={{ color: "hsl(var(--foreground) / 0.4)" }}>Audit Ratio</p>
-            <p className="text-3xl font-bold text-foreground">{profileData.auditRatio}</p>
-            <p className="text-xs text-slate-500 mt-1">
-              Done: {formatXp(profileData.totalUp)} • Received: {formatXp(profileData.totalDown)}
-            </p>
-          </div>
-          <div className="rounded-2xl p-6 bg-white/40 dark:bg-slate-900/40 backdrop-blur-xl border border-white/60 dark:border-slate-700/50">
-            <p className="text-xs font-medium mb-2" style={{ color: "hsl(var(--foreground) / 0.4)" }}>Successful Audits</p>
-            <p className="text-3xl font-bold text-emerald-500">{profileData.successAudits}</p>
-          </div>
-          <div className="rounded-2xl p-6 bg-white/40 dark:bg-slate-900/40 backdrop-blur-xl border border-white/60 dark:border-slate-700/50">
-            <p className="text-xs font-medium mb-2" style={{ color: "hsl(var(--foreground) / 0.4)" }}>Failed Audits</p>
-            <p className="text-3xl font-bold text-red-400">{profileData.failedAudits}</p>
-          </div>
-        </div>
-      </motion.div>
+      {profileData.isPeer ? (
+        <motion.div
+          initial={{ opacity: 0, y: 24 }}
+          animate={{ opacity: 1, y: 0 }}
+          transition={{ duration: 0.45, delay: 0.25 }}
+          className="mt-10 w-full space-y-6"
+        >
+          <div className="rounded-3xl p-6 bg-white/40 dark:bg-slate-900/40 backdrop-blur-xl border border-white/60 dark:border-slate-700/50">
+            <div className="flex items-center justify-between mb-4">
+              <div>
+                <h2 className="text-xl font-bold text-slate-800 dark:text-slate-100 flex items-center gap-2">
+                  <Waves size={18} className="text-cyan-400" />
+                  Event &amp; Piscine Participations
+                </h2>
+                <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5">
+                  Public cohort records from Zone 01 <code className="font-mono">event_user</code>
+                </p>
+              </div>
+              <span className="text-xs font-semibold px-3 py-1 rounded-full bg-cyan-500/10 text-cyan-400 border border-cyan-500/20">
+                Audit Ratio: {profileData.auditRatio}
+              </span>
+            </div>
 
-      {/* ── Statistics SVG Graphs Section ────────────────── */}
-      <motion.div
-        initial={{ opacity: 0, y: 28 }}
-        animate={{ opacity: 1, y: 0 }}
-        transition={{ duration: 0.5, delay: 0.3, ease: [0.22, 1, 0.36, 1] }}
-        className="mt-12 w-full"
-      >
-        <div className="flex items-center gap-3 mb-6">
-          <div className="w-9 h-9 rounded-xl flex items-center justify-center bg-cyan-500/10 text-cyan-400">
-            <BarChart3 size={18} />
+            {profileData.eventParticipations && profileData.eventParticipations.length > 0 ? (
+              <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4">
+                {profileData.eventParticipations.map((ep: any) => (
+                  <div
+                    key={`${ep.eventId}-${ep.path}`}
+                    className="rounded-2xl p-4 bg-white/50 dark:bg-slate-800/45 border border-slate-200/60 dark:border-slate-700/50 flex flex-col justify-between gap-3"
+                  >
+                    <div>
+                      <div className="flex items-center justify-between gap-2">
+                        <span className="text-sm font-bold text-foreground truncate">{ep.name}</span>
+                        <span className="text-[11px] font-bold px-2 py-0.5 rounded-full bg-teal-500/10 text-teal-500">
+                          Lvl {ep.level}
+                        </span>
+                      </div>
+                      <p className="text-[11px] font-mono text-slate-500 dark:text-slate-400 truncate mt-1">
+                        {ep.path}
+                      </p>
+                    </div>
+                    <div className="flex items-center justify-between text-xs text-slate-500 dark:text-slate-400 pt-2 border-t border-slate-200/50 dark:border-slate-700/40">
+                      <span>Audit: {ep.auditRatio.toFixed(2)}</span>
+                      {ep.isPiscine && ep.piscineSlug && (
+                        <Link
+                          to={`/piscine/${ep.piscineSlug}?eventId=${ep.eventId}`}
+                          className="text-cyan-500 hover:text-cyan-400 font-semibold no-underline"
+                        >
+                          View Piscine →
+                        </Link>
+                      )}
+                    </div>
+                  </div>
+                ))}
+              </div>
+            ) : (
+              <p className="text-sm text-slate-500">No public event records found.</p>
+            )}
           </div>
-          <div>
-            <h2 className="text-xl font-bold text-slate-800 dark:text-slate-100">
-              Statistics & Progress Graphs
-            </h2>
-            <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5">
-              Interactive SVG analytics of your Zone 01 journey
-            </p>
-          </div>
-        </div>
+        </motion.div>
+      ) : (
+        <>
+          {/* ── Audit Stats Section ────────────────── */}
+          <motion.div
+            initial={{ opacity: 0, y: 28 }}
+            animate={{ opacity: 1, y: 0 }}
+            transition={{ duration: 0.5, delay: 0.25, ease: [0.22, 1, 0.36, 1] }}
+            className="mt-12 w-full"
+          >
+            <div className="flex items-center justify-between mb-6">
+              <div>
+                <h2 className="text-xl font-bold text-slate-800 dark:text-slate-100">
+                  Audit Performance
+                </h2>
+                <p className="text-xs text-slate-500 dark:text-slate-400 mt-1">
+                  Audit ratio and success metrics.
+                </p>
+              </div>
+            </div>
+            <div className="grid grid-cols-1 md:grid-cols-3 gap-6">
+              <div className="rounded-2xl p-6 bg-white/40 dark:bg-slate-900/40 backdrop-blur-xl border border-white/60 dark:border-slate-700/50">
+                <p className="text-xs font-medium mb-2" style={{ color: "hsl(var(--foreground) / 0.4)" }}>Audit Ratio</p>
+                <p className="text-3xl font-bold text-foreground">{profileData.auditRatio}</p>
+                <p className="text-xs text-slate-500 mt-1">
+                  Done: {formatXp(profileData.totalUp)} • Received: {formatXp(profileData.totalDown)}
+                </p>
+              </div>
+              <div className="rounded-2xl p-6 bg-white/40 dark:bg-slate-900/40 backdrop-blur-xl border border-white/60 dark:border-slate-700/50">
+                <p className="text-xs font-medium mb-2" style={{ color: "hsl(var(--foreground) / 0.4)" }}>Successful Audits</p>
+                <p className="text-3xl font-bold text-emerald-500">{profileData.successAudits}</p>
+              </div>
+              <div className="rounded-2xl p-6 bg-white/40 dark:bg-slate-900/40 backdrop-blur-xl border border-white/60 dark:border-slate-700/50">
+                <p className="text-xs font-medium mb-2" style={{ color: "hsl(var(--foreground) / 0.4)" }}>Failed Audits</p>
+                <p className="text-3xl font-bold text-red-400">{profileData.failedAudits}</p>
+              </div>
+            </div>
+          </motion.div>
 
-        <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
-          <div className="rounded-3xl p-6 bg-white/40 dark:bg-slate-900/40 backdrop-blur-xl border border-white/60 dark:border-slate-700/50 shadow-[0_8px_32px_rgba(0,0,0,0.05)] dark:shadow-xl">
-            <h3 className="text-sm font-bold text-foreground mb-4">XP Earned Over Time</h3>
-            <XpTimelineSvgGraph transactions={profileData.xpTimeline || []} />
-          </div>
+          {/* ── Statistics SVG Graphs Section ────────────────── */}
+          <motion.div
+            initial={{ opacity: 0, y: 28 }}
+            animate={{ opacity: 1, y: 0 }}
+            transition={{ duration: 0.5, delay: 0.3, ease: [0.22, 1, 0.36, 1] }}
+            className="mt-12 w-full"
+          >
+            <div className="flex items-center gap-3 mb-6">
+              <div className="w-9 h-9 rounded-xl flex items-center justify-center bg-cyan-500/10 text-cyan-400">
+                <BarChart3 size={18} />
+              </div>
+              <div>
+                <h2 className="text-xl font-bold text-slate-800 dark:text-slate-100">
+                  Statistics & Progress Graphs
+                </h2>
+                <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5">
+                  Interactive SVG analytics of your Zone 01 journey
+                </p>
+              </div>
+            </div>
 
-          <div className="rounded-3xl p-6 bg-white/40 dark:bg-slate-900/40 backdrop-blur-xl border border-white/60 dark:border-slate-700/50 shadow-[0_8px_32px_rgba(0,0,0,0.05)] dark:shadow-xl">
-            <h3 className="text-sm font-bold text-foreground mb-4">XP Earned by Project</h3>
-            <XpByProjectSvgGraph projects={profileData.projects || []} />
-          </div>
+            <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
+              <div className="rounded-3xl p-6 bg-white/40 dark:bg-slate-900/40 backdrop-blur-xl border border-white/60 dark:border-slate-700/50 shadow-[0_8px_32px_rgba(0,0,0,0.05)] dark:shadow-xl">
+                <h3 className="text-sm font-bold text-foreground mb-4">XP Earned Over Time</h3>
+                <XpTimelineSvgGraph transactions={profileData.xpTimeline || []} />
+              </div>
 
-          <div className="lg:col-span-2 rounded-3xl p-6 bg-white/40 dark:bg-slate-900/40 backdrop-blur-xl border border-white/60 dark:border-slate-700/50 shadow-[0_8px_32px_rgba(0,0,0,0.05)] dark:shadow-xl grid grid-cols-1 md:grid-cols-2 gap-8 items-center">
-            <PassFailDonutSvg
-              passed={profileData.projectsPassCount || 0}
-              failed={profileData.projectsFailCount || 0}
-              label="Projects PASS / FAIL Ratio"
-            />
-            <PassFailDonutSvg
-              passed={profileData.successAudits || 0}
-              failed={profileData.failedAudits || 0}
-              label="Audits PASS / FAIL Ratio"
-            />
-          </div>
-        </div>
-      </motion.div>
+              <div className="rounded-3xl p-6 bg-white/40 dark:bg-slate-900/40 backdrop-blur-xl border border-white/60 dark:border-slate-700/50 shadow-[0_8px_32px_rgba(0,0,0,0.05)] dark:shadow-xl">
+                <h3 className="text-sm font-bold text-foreground mb-4">XP Earned by Project</h3>
+                <XpByProjectSvgGraph projects={profileData.projects || []} />
+              </div>
+
+              <div className="lg:col-span-2 rounded-3xl p-6 bg-white/40 dark:bg-slate-900/40 backdrop-blur-xl border border-white/60 dark:border-slate-700/50 shadow-[0_8px_32px_rgba(0,0,0,0.05)] dark:shadow-xl grid grid-cols-1 md:grid-cols-2 gap-8 items-center">
+                <PassFailDonutSvg
+                  passed={profileData.projectsPassCount || 0}
+                  failed={profileData.projectsFailCount || 0}
+                  label="Projects PASS / FAIL Ratio"
+                />
+                <PassFailDonutSvg
+                  passed={profileData.successAudits || 0}
+                  failed={profileData.failedAudits || 0}
+                  label="Audits PASS / FAIL Ratio"
+                />
+              </div>
+            </div>
+          </motion.div>
+        </>
+      )}
 
       <AnimatePresence>
         {showAllSkills && (

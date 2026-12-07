@@ -9,6 +9,7 @@ import { toast } from "sonner";
 import { Loader2, Fingerprint, AlertCircle } from "lucide-react";
 import InteractiveBackground from "@/components/InteractiveBackground";
 import { Navigate } from "react-router";
+import { DEFAULT_AUTH_REDIRECT } from "@/lib/navigation";
 
 export default function Login() {
   const [identifier, setIdentifier] = useState("");
@@ -16,10 +17,10 @@ export default function Login() {
   const [errorMsg, setErrorMsg] = useState("");
   const [isPending, setIsPending] = useState(false);
 
-  // If JWT already exists, redirect to hub
+  // If JWT already exists, redirect to Piscine overview
   const hasToken = !!localStorage.getItem("jwt");
   if (hasToken) {
-    return <Navigate to="/hub" replace />;
+    return <Navigate to={DEFAULT_AUTH_REDIRECT} replace />;
   }
 
   const handleSubmit = async (e: React.FormEvent) => {
@@ -65,7 +66,7 @@ export default function Login() {
 
       localStorage.setItem("jwt", token);
       toast.success("Login successful!");
-      window.location.replace("/hub");
+      window.location.replace(DEFAULT_AUTH_REDIRECT);
     } catch (err: any) {
       const msg = err?.message || "Invalid credentials";
       setErrorMsg(msg);

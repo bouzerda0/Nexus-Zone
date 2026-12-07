@@ -101,13 +101,17 @@ function createMockDb(): DbInstance {
  */
 export function getDb(): DbInstance {
   if (!instance) {
-    if (!env.databaseUrl) {
-      console.warn("[AI Studio] DATABASE_URL not configured — using in-memory database mock");
+    const isValidPostgresUrl =
+      !!env.databaseUrl &&
+      (env.databaseUrl.startsWith("postgres://") || env.databaseUrl.startsWith("postgresql://"));
+
+    if (!isValidPostgresUrl) {
       instance = createMockDb();
       return instance;
     }
 
     try {
+      new URL(env.databaseUrl);
       const client = postgres(env.databaseUrl, {
         max: 1,
         idle_timeout: 20,
@@ -117,7 +121,6 @@ export function getDb(): DbInstance {
       // Run missing migrations on startup
       (async () => {
         try {
-          console.log("[DB Migration] Checking users table columns...");
           await client.unsafe(`
             ALTER TABLE "users" ADD COLUMN IF NOT EXISTS "total_xp" integer DEFAULT 0;
             ALTER TABLE "users" ADD COLUMN IF NOT EXISTS "level" numeric(5, 2) DEFAULT '0';
@@ -125,17 +128,15 @@ export function getDb(): DbInstance {
             ALTER TABLE "users" ADD COLUMN IF NOT EXISTS "skills_data" jsonb;
             ALTER TABLE "users" ADD COLUMN IF NOT EXISTS "projects_data" jsonb;
           `);
-          console.log("[DB Migration] Users table columns checked and updated successfully.");
-        } catch (err) {
-          console.warn("[DB Migration] Skipped startup migration:", err);
+        } catch {
+          // Ignore startup migration failure when database is unreachable
         }
       })();
 
       instance = drizzle(client, {
         schema: fullSchema,
       });
-    } catch (err) {
-      console.warn("[AI Studio] Database not connected — using in-memory database mock:", err);
+    } catch {
       instance = createMockDb();
     }
   }

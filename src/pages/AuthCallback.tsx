@@ -2,6 +2,7 @@ import { useEffect } from "react";
 import { useNavigate, useSearchParams } from "react-router";
 import { Loader2 } from "lucide-react";
 import { toast } from "sonner";
+import { DEFAULT_AUTH_REDIRECT } from "@/lib/navigation";
 
 export default function AuthCallback() {
   const [searchParams] = useSearchParams();
@@ -13,7 +14,7 @@ export default function AuthCallback() {
     if (token) {
       localStorage.setItem("jwt", token);
       toast.success("Successfully authenticated!");
-      window.location.replace("/hub"); 
+      window.location.replace(DEFAULT_AUTH_REDIRECT); 
     } else {
       toast.error("Authentication failed. No token received.");
       navigate("/login", { replace: true });

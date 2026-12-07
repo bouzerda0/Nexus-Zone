@@ -176,3 +176,67 @@
 ::-webkit-scrollbar-thumb:hover {
   background: hsl(var(--foreground) / 0.2);
 }
+
+/* Scoped highlight.js syntax colors for Nexus Piscine subject code blocks */
+.nexus-markdown pre code.hljs {
+  display: block;
+  background: transparent;
+  padding: 0;
+  color: #e2e8f0;
+}
+
+.nexus-markdown .hljs-comment,
+.nexus-markdown .hljs-quote {
+  color: #7e8ba3;
+  font-style: italic;
+}
+
+.nexus-markdown .hljs-keyword,
+.nexus-markdown .hljs-selector-tag,
+.nexus-markdown .hljs-subst {
+  color: #c084fc;
+}
+
+.nexus-markdown .hljs-string,
+.nexus-markdown .hljs-doctag,
+.nexus-markdown .hljs-regexp {
+  color: #6ee7b7;
+}
+
+.nexus-markdown .hljs-title,
+.nexus-markdown .hljs-section,
+.nexus-markdown .hljs-selector-id,
+.nexus-markdown .hljs-function .hljs-title {
+  color: #67e8f9;
+}
+
+.nexus-markdown .hljs-number,
+.nexus-markdown .hljs-literal,
+.nexus-markdown .hljs-variable,
+.nexus-markdown .hljs-template-variable,
+.nexus-markdown .hljs-tag .hljs-attr {
+  color: #fbbf24;
+}
+
+.nexus-markdown .hljs-type,
+.nexus-markdown .hljs-built_in,
+.nexus-markdown .hljs-class .hljs-title {
+  color: #93c5fd;
+}
+
+.nexus-markdown .hljs-meta,
+.nexus-markdown .hljs-symbol,
+.nexus-markdown .hljs-bullet {
+  color: #f472b6;
+}
+
+.nexus-markdown .hljs-addition {
+  color: #86efac;
+  background-color: rgba(34, 197, 94, 0.12);
+}
+
+.nexus-markdown .hljs-deletion {
+  color: #fca5a5;
+  background-color: rgba(239, 68, 68, 0.12);
+}
+

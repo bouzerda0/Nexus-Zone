@@ -100,8 +100,8 @@ function TalentsPage() {
         const uniqueTalentsMap = rawUsers.reduce((acc: Record<string, any>, current: any) => {
           if (!current.userLogin) return acc;
           const login = current.userLogin;
-          const level = current.level || 0;
-          const auditRatio = current.userAuditRatio || 0;
+          const level = Number(current.level) || 0;
+          const auditRatio = Number(current.userAuditRatio) || 0;
           const avatarUrl = current.publicUser?.avatarUrl || null;
           const createdAt = current.createdAt || "";
           const userName = current.userName || "";
@@ -319,7 +319,7 @@ function TalentCard({ talent }: { talent: Talent }) {
               Level: {talent.level}
             </div>
             <div className="text-[10px] font-semibold text-indigo-700 bg-indigo-100 dark:bg-indigo-500/20 dark:text-indigo-300 px-2.5 py-0.5 rounded-full shadow-sm border border-indigo-200 dark:border-indigo-500/30">
-              Audit: {(talent.auditRatio ?? 0).toFixed(2)}
+              Audit: {(Number(talent.auditRatio) || 0).toFixed(2)}
             </div>
           </div>
 

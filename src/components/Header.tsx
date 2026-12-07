@@ -1,10 +1,11 @@
 import { useState, useEffect } from "react";
 import { Link, useLocation } from "react-router";
 import { useAuth } from "@/hooks/useAuth";
-import { LogOut, Home, Car, Utensils, Activity, Sun, Moon, MessageSquare, Fingerprint, Menu, X, Bell, Users, UserPlus } from "lucide-react";
+import { LogOut, Sun, Moon, Fingerprint, Menu, X, Bell } from "lucide-react";
 import { Avatar, AvatarImage, AvatarFallback } from "@/components/ui/avatar";
 import { motion, AnimatePresence } from "framer-motion";
 import { useTheme } from "@/components/ThemeProvider";
+import { NAV_ITEMS, isNavItemActive } from "@/lib/navigation";
 
 const HEADER_QUERY = `
 {
@@ -16,20 +17,26 @@ const HEADER_QUERY = `
 `;
 
 export default function Header() {
-  const { logout } = useAuth();
+  const { user, logout } = useAuth();
   const { theme, setTheme } = useTheme();
   const location = useLocation();
   const [hoveredPath, setHoveredPath] = useState<string | null>(null);
   const [isMobileMenuOpen, setIsMobileMenuOpen] = useState(false);
   const [isNotificationsOpen, setIsNotificationsOpen] = useState(false);
 
-  const [username, setUsername] = useState<string>("User");
-  const [avatarUrl, setAvatarUrl] = useState<string>("");
+  const [username, setUsername] = useState<string>(user?.login || "User");
+  const [avatarUrl, setAvatarUrl] = useState<string>(user?.avatarUrl || "");
+
+  useEffect(() => {
+    if (user?.login) setUsername(user.login);
+    if (user?.avatarUrl) setAvatarUrl(user.avatarUrl);
+  }, [user?.login, user?.avatarUrl]);
 
   useEffect(() => {
     const token = localStorage.getItem("jwt");
     if (!token) return;
 
+    const controller = new AbortController();
     fetch("https://learn.zone01oujda.ma/api/graphql-engine/v1/graphql", {
       method: "POST",
       headers: {
@@ -37,19 +44,22 @@ export default function Header() {
         Authorization: `Bearer ${token}`,
       },
       body: JSON.stringify({ query: HEADER_QUERY }),
+      signal: controller.signal,
     })
-      .then((res) => res.json())
+      .then((res) => (res.ok ? res.json() : null))
       .then((response) => {
         if (response?.data?.user?.[0]) {
-          const username = response.data.user[0].login;
-          const avatarUrl = response.data.user[0].avatarUrl;
-          setUsername(username || "User");
-          setAvatarUrl(avatarUrl || "");
+          const fetchedUsername = response.data.user[0].login;
+          const fetchedAvatarUrl = response.data.user[0].avatarUrl;
+          setUsername(fetchedUsername || user?.login || "User");
+          setAvatarUrl(fetchedAvatarUrl || user?.avatarUrl || "");
         }
       })
-      .catch((err) => {
-        console.error("Failed to fetch user data for header:", err);
+      .catch(() => {
+        // Fallback to cached/JWT user data silently
       });
+
+    return () => controller.abort();
   }, []);
 
   // Notifications placeholder
@@ -59,20 +69,12 @@ export default function Header() {
     ? username.toUpperCase().slice(0, 2)
     : "?";
 
-  const navItems = [
-    { name: "Forum", path: "/forum", icon: MessageSquare, color: "#A29BFE" },
-    { name: "Transit", path: "/transit", icon: Car, color: "#00CEC9" },
-    { name: "Eats", path: "/eats", icon: Utensils, color: "#F97316" },
-    { name: "Habitat", path: "/habitat", icon: Home, color: "#FDCB6E" },
-    { name: "Spirit", path: "/spirit-arena", icon: Activity, color: "#55EFC4" },
-    { name: "Talents", path: "/Talents", icon: Users, color: "#4c1d95" },
-    { name: "Squads", path: "/squads", icon: UserPlus, color: "#EF4444" },
-  ];
+  const navItems = NAV_ITEMS;
 
   return (
     <>
       <header
-        className="fixed top-0 left-0 right-0 z-50 h-16 grid grid-cols-2 md:grid-cols-[1fr_auto_1fr] items-center px-4 md:px-6 transition-colors duration-300 border-b"
+        className="fixed top-0 left-0 right-0 z-50 h-16 flex items-center justify-between gap-3 px-4 md:px-6 transition-colors duration-300 border-b"
         style={{
           background: "hsl(var(--background) / 0.7)",
           backdropFilter: "blur(20px)",
@@ -93,7 +95,7 @@ export default function Header() {
               <h1 className="text-lg md:text-xl sm:text-2xl font-extrabold tracking-[0.2em] uppercase text-transparent bg-clip-text bg-gradient-to-br from-foreground to-foreground/50 drop-shadow-sm m-0">
                 Nexus
               </h1>
-              <span className="hidden sm:flex items-center px-2.5 py-0.5 rounded-full text-[10px] sm:text-xs font-semibold tracking-wider bg-purple-500/10 border border-purple-500/20 text-purple-400 shadow-[0_0_10px_-3px_rgba(168,85,247,0.3)] group-hover:bg-purple-500/20 group-hover:border-purple-500/30 transition-all duration-300 uppercase whitespace-nowrap">
+              <span className="hidden xl:flex items-center px-2.5 py-0.5 rounded-full text-[10px] sm:text-xs font-semibold tracking-wider bg-purple-500/10 border border-purple-500/20 text-purple-400 shadow-[0_0_10px_-3px_rgba(168,85,247,0.3)] group-hover:bg-purple-500/20 group-hover:border-purple-500/30 transition-all duration-300 uppercase whitespace-nowrap">
                 Zone 01 Oujda
               </span>
             </div>
@@ -109,9 +111,9 @@ export default function Header() {
           }}
           onMouseLeave={() => setHoveredPath(null)}
         >
-          <ul className="flex items-center gap-1 sm:gap-2 m-0 p-0 list-none">
+          <ul className="flex items-center gap-0.5 lg:gap-1 m-0 p-0 list-none">
             {navItems.map((item) => {
-              const isActive = location.pathname.toLowerCase().includes(item.path.toLowerCase());
+              const isActive = isNavItemActive(location.pathname, item.path);
               const isHovered = hoveredPath === item.path;
               const isTalents = item.name === "Talents";
 
@@ -120,7 +122,7 @@ export default function Header() {
                   <Link
                     to={item.path}
                     onMouseEnter={() => setHoveredPath(item.path)}
-                    className="relative flex flex-col sm:flex-row items-center gap-1 sm:gap-2 px-3 sm:px-4 py-1.5 sm:py-2 rounded-full text-[10px] sm:text-sm font-medium transition-colors duration-300 z-10 no-underline"
+                    className="relative flex items-center gap-1.5 px-2.5 lg:px-3 py-1.5 rounded-full text-xs lg:text-sm font-medium transition-colors duration-300 z-10 no-underline whitespace-nowrap"
                     style={{
                       color: isActive || isHovered ? (isTalents ? "#4c1d95" : "hsl(var(--foreground))") : "hsl(var(--foreground) / 0.5)",
                       textShadow: isActive ? `0 0 10px ${isTalents ? "#4c1d95" : item.color}44` : "none"
@@ -168,9 +170,10 @@ export default function Header() {
         </nav>
 
         {/* RIGHT SIDE: User Avatar & Auth (Aligned to top right with Tailwind) */}
-        <div className="flex items-center gap-2 sm:gap-4 justify-self-end">
+        <div className="flex items-center gap-2 sm:gap-3 justify-self-end shrink-0">
           <motion.button
             id="theme-toggle"
+            aria-label="Toggle theme"
             whileHover={{ scale: 1.1 }}
             whileTap={{ scale: 0.9 }}
             onClick={() => setTheme(theme === "dark" ? "light" : "dark")}
@@ -187,6 +190,7 @@ export default function Header() {
           {/* Notification Bell */}
           <div className="relative">
             <button
+              aria-label="Notifications"
               onClick={() => setIsNotificationsOpen(!isNotificationsOpen)}
               className="relative p-2 rounded-full bg-white/40 dark:bg-slate-800/50 hover:bg-white/60 dark:hover:bg-slate-700/50 backdrop-blur-md border border-white/60 dark:border-slate-700/50 transition-all"
             >
@@ -254,6 +258,7 @@ export default function Header() {
           </button>
 
           <button
+            aria-label={isMobileMenuOpen ? "Close navigation menu" : "Open navigation menu"}
             onClick={() => setIsMobileMenuOpen(!isMobileMenuOpen)}
             className="md:hidden p-1.5 rounded-full transition-colors border shadow-sm ml-1"
             style={{
@@ -284,7 +289,7 @@ export default function Header() {
           >
             <div className="flex flex-col gap-2 p-4">
               {navItems.map((item) => {
-                const isActive = location.pathname.toLowerCase().includes(item.path.toLowerCase());
+                const isActive = isNavItemActive(location.pathname, item.path);
                 const isTalents = item.name === "Talents";
                 return (
                   <Link

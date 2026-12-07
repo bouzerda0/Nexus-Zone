@@ -8,17 +8,15 @@ import Login from "@/pages/Login";
 import NotFound from "@/pages/NotFound";
 
 const Hub = lazy(() => import("@/pages/Hub"));
-const Transit = lazy(() => import("@/pages/Transit"));
 const Habitat = lazy(() => import("@/pages/Habitat"));
-const Forum = lazy(() => import("@/pages/Forum"));
-const ForumPostDetail = lazy(() => import("@/pages/ForumPostDetail"));
 const SpiritArena = lazy(() => import("@/pages/SpiritArena"));
 const Zone01Profile = lazy(() => import("@/pages/Zone01Profile"));
-const Eats = lazy(() => import("@/pages/Eats"));
 const Admin = lazy(() => import("@/pages/Admin"));
 const Talents = lazy(() => import("@/pages/Talents"));
-const TransitRideDetail = lazy(() => import("@/pages/TransitRideDetail"));
 const Squads = lazy(() => import("@/pages/Squads"));
+const Piscine = lazy(() => import("@/pages/Piscine"));
+const PiscineDetail = lazy(() => import("@/pages/PiscineDetail"));
+const PiscineObjectDetail = lazy(() => import("@/pages/PiscineObjectDetail"));
 const AuthCallback = lazy(() => import("@/pages/AuthCallback"));
 
 function ProtectedRoute({ children }: { children: React.ReactNode }) {
@@ -83,51 +81,11 @@ export default function App() {
         }
       />
       <Route
-        path="/transit"
-        element={
-          <ProtectedRoute>
-            <Suspense fallback={<div className="min-h-screen flex items-center justify-center"><div className="w-10 h-10 rounded-full border-2 border-transparent animate-spin" style={{ borderTopColor: "#00CEC9" }} /></div>}>
-              <Transit />
-            </Suspense>
-          </ProtectedRoute>
-        }
-      />
-      <Route
-        path="/transit/:id"
-        element={
-          <ProtectedRoute>
-            <Suspense fallback={<div className="min-h-screen flex items-center justify-center"><div className="w-10 h-10 rounded-full border-2 border-transparent animate-spin" style={{ borderTopColor: "#00CEC9" }} /></div>}>
-              <TransitRideDetail />
-            </Suspense>
-          </ProtectedRoute>
-        }
-      />
-      <Route
         path="/habitat"
         element={
           <ProtectedRoute>
             <Suspense fallback={<div className="min-h-screen flex items-center justify-center"><div className="w-10 h-10 rounded-full border-2 border-transparent animate-spin" style={{ borderTopColor: "#FDCB6E" }} /></div>}>
               <Habitat />
-            </Suspense>
-          </ProtectedRoute>
-        }
-      />
-      <Route
-        path="/forum"
-        element={
-          <ProtectedRoute>
-            <Suspense fallback={<div className="min-h-screen flex items-center justify-center"><div className="w-10 h-10 rounded-full border-2 border-transparent animate-spin" style={{ borderTopColor: "#A29BFE" }} /></div>}>
-              <Forum />
-            </Suspense>
-          </ProtectedRoute>
-        }
-      />
-      <Route
-        path="/forum/:id"
-        element={
-          <ProtectedRoute>
-            <Suspense fallback={<div className="min-h-screen flex items-center justify-center"><div className="w-10 h-10 rounded-full border-2 border-transparent animate-spin" style={{ borderTopColor: "#A29BFE" }} /></div>}>
-              <ForumPostDetail />
             </Suspense>
           </ProtectedRoute>
         }
@@ -162,16 +120,7 @@ export default function App() {
           </ProtectedRoute>
         }
       />
-      <Route
-        path="/eats"
-        element={
-          <ProtectedRoute>
-            <Suspense fallback={<div className="min-h-screen flex items-center justify-center"><div className="w-10 h-10 rounded-full border-2 border-transparent animate-spin" style={{ borderTopColor: "#F97316" }} /></div>}>
-              <Eats />
-            </Suspense>
-          </ProtectedRoute>
-        }
-      />
+
       <Route
         path="/Talents"
         element={
@@ -188,6 +137,46 @@ export default function App() {
           <ProtectedRoute>
             <Suspense fallback={<div className="min-h-screen flex items-center justify-center"><div className="w-10 h-10 rounded-full border-2 border-transparent animate-spin" style={{ borderTopColor: "#A855F7" }} /></div>}>
               <Squads />
+            </Suspense>
+          </ProtectedRoute>
+        }
+      />
+      <Route
+        path="/piscine"
+        element={
+          <ProtectedRoute>
+            <Suspense fallback={<div className="min-h-screen flex items-center justify-center"><div className="w-10 h-10 rounded-full border-2 border-transparent animate-spin" style={{ borderTopColor: "#00B4D8" }} /></div>}>
+              <Piscine />
+            </Suspense>
+          </ProtectedRoute>
+        }
+      />
+      <Route
+        path="/piscine/:slug"
+        element={
+          <ProtectedRoute>
+            <Suspense fallback={<div className="min-h-screen flex items-center justify-center"><div className="w-10 h-10 rounded-full border-2 border-transparent animate-spin" style={{ borderTopColor: "#00B4D8" }} /></div>}>
+              <PiscineDetail />
+            </Suspense>
+          </ProtectedRoute>
+        }
+      />
+      <Route
+        path="/piscine/:slug/subject/:objectId"
+        element={
+          <ProtectedRoute>
+            <Suspense fallback={<div className="min-h-screen flex items-center justify-center"><div className="w-10 h-10 rounded-full border-2 border-transparent animate-spin" style={{ borderTopColor: "#00B4D8" }} /></div>}>
+              <PiscineObjectDetail mode="subject" />
+            </Suspense>
+          </ProtectedRoute>
+        }
+      />
+      <Route
+        path="/piscine/:slug/exercise/:objectId"
+        element={
+          <ProtectedRoute>
+            <Suspense fallback={<div className="min-h-screen flex items-center justify-center"><div className="w-10 h-10 rounded-full border-2 border-transparent animate-spin" style={{ borderTopColor: "#00B4D8" }} /></div>}>
+              <PiscineObjectDetail mode="exercise" />
             </Suspense>
           </ProtectedRoute>
         }

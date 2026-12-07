@@ -1,0 +1,1466 @@
+import { useEffect, useMemo, useState } from "react";
+import { Link, useNavigate, useParams, useSearchParams } from "react-router";
+import { AnimatePresence, motion } from "framer-motion";
+import {
+  ArrowLeft,
+  ArrowUpRight,
+  BookOpen,
+  Trophy,
+  Search,
+  ChevronDown,
+  ChevronRight,
+  RotateCcw,
+  AlertCircle,
+  LayoutGrid,
+  ListOrdered,
+  Users,
+} from "lucide-react";
+import { ErrorBoundary } from "@/components/ErrorBoundary";
+import { Skeleton } from "@/components/Skeleton";
+import { EmptyState } from "@/components/EmptyState";
+import {
+  usePiscineDiscovery,
+  usePiscineProgram,
+  usePiscineSessionDetails,
+} from "@/hooks/usePiscine";
+import { getProgramNodeRoute } from "@/lib/piscine-graphql";
+import {
+  formatPiscineXp,
+  formatShortDate,
+  getPiscineTechTheme,
+} from "@/components/piscine/PiscineTechBadge";
+import {
+  formatExerciseCount,
+  formatNodeTitle,
+  formatNodeTypeLabel,
+  getAvatarFallbackUrl,
+  getRankTier,
+  isExerciseNodeType,
+} from "@/components/piscine/piscine-format";
+import {
+  PISCINE_BTN_PRIMARY,
+  PISCINE_BTN_SECONDARY,
+  PISCINE_EASE,
+  PISCINE_INPUT,
+  PISCINE_SELECT,
+  PISCINE_SUBSURFACE,
+  PiscineBreadcrumbs,
+  PiscineGlassCard,
+  PiscinePageShell,
+  PiscineSegmentedControl,
+  PiscineStatusIndicator,
+  PiscineTypeLabel,
+} from "@/components/piscine/PiscineUI";
+import type { PiscineProgramNode, PiscineParticipantRow } from "@/types/piscine";
+
+type ActiveTab = "program" | "leaderboard";
+type SortField =
+  | "rank"
+  | "sessionXp"
+  | "level"
+  | "validatedExercises"
+  | "completedProjects"
+  | "completionPercent"
+  | "auditRatio"
+  | "lastActivity";
+
+export default function PiscineDetail() {
+  return (
+    <ErrorBoundary>
+      <PiscineDetailPage />
+    </ErrorBoundary>
+  );
+}
+
+function PiscineDetailPage() {
+  const { slug } = useParams<{ slug: string }>();
+  const [searchParams, setSearchParams] = useSearchParams();
+  const navigate = useNavigate();
+
+  const {
+    data: discovery,
+    isLoading: discoveryLoading,
+    error: discoveryError,
+  } = usePiscineDiscovery();
+
+  const { catalogItem, activeSession } = useMemo(() => {
+    if (!discovery) return { catalogItem: null, activeSession: null };
+    const eventIdParam = Number(searchParams.get("eventId"));
+    const numericSlug = slug && /^\d+$/.test(slug) ? Number(slug) : null;
+
+    let item = discovery.catalog.find((c) => c.slug === slug) ?? null;
+    if (!item && (eventIdParam || numericSlug)) {
+      const targetId = eventIdParam || numericSlug;
+      const foundSession = discovery.allSessions.find((s) => s.eventId === targetId);
+      if (foundSession) {
+        item = discovery.catalog.find((c) => c.slug === foundSession.slug) ?? null;
+      }
+    }
+
+    if (!item) return { catalogItem: null, activeSession: null };
+
+    const session =
+      (eventIdParam && item.sessions.find((s) => s.eventId === eventIdParam)) ||
+      (numericSlug && item.sessions.find((s) => s.eventId === numericSlug)) ||
+      item.latestSession;
+
+    return { catalogItem: item, activeSession: session };
+  }, [discovery, slug, searchParams]);
+
+  // Tab synced to URL (?tab=program | leaderboard)
+  const activeTab: ActiveTab =
+    searchParams.get("tab") === "program" ? "program" : "leaderboard";
+
+  const handleTabChange = (tab: ActiveTab) => {
+    const next = new URLSearchParams(searchParams);
+    next.set("tab", tab);
+    setSearchParams(next);
+  };
+
+  // Filter states (strictly scoped to Leaderboard & Talents)
+  const [startDate, setStartDate] = useState<string>("");
+  const [endDate, setEndDate] = useState<string>("");
+  const [selectedCohort, setSelectedCohort] = useState<string>("All");
+
+  useEffect(() => {
+    setStartDate("");
+    setEndDate("");
+    setSelectedCohort("All");
+  }, [activeSession?.eventId]);
+
+  // Shared Program query — independent of session selection and date filters
+  const {
+    data: programData,
+    isLoading: programLoading,
+    error: programError,
+  } = usePiscineProgram(catalogItem);
+
+  const {
+    data: details,
+    isLoading: detailsLoading,
+    error: detailsError,
+    isFetching: detailsFetching,
+  } = usePiscineSessionDetails({
+    session: activeSession,
+    startDate: startDate || undefined,
+    endDate: endDate || undefined,
+    cohort: selectedCohort,
+  });
+
+  // Leaderboard UI controls
+  const [studentSearch, setStudentSearch] = useState("");
+  const [sortBy, setSortBy] = useState<SortField>("rank");
+  const [sortDir, setSortDir] = useState<"desc" | "asc">("asc");
+  const [leaderboardView, setLeaderboardView] = useState<"table" | "cards">("table");
+
+  // Program UI controls
+  const [programSearch, setProgramSearch] = useState("");
+  const [programTypeFilter, setProgramTypeFilter] = useState<string>("All");
+  const [programStatusFilter, setProgramStatusFilter] = useState<string>("All");
+  const [expandedNodes, setExpandedNodes] = useState<Record<string, boolean>>({});
+
+  useEffect(() => {
+    if (programData?.programRoots) {
+      const next: Record<string, boolean> = {};
+      programData.programRoots.slice(0, 6).forEach((n) => {
+        next[n.key] = true;
+      });
+      setExpandedNodes(next);
+    }
+  }, [programData?.programRoots]);
+
+  const availableCohorts = useMemo(() => {
+    const set = new Set<string>();
+    if (activeSession?.cohorts) {
+      activeSession.cohorts.forEach((c) => set.add(c));
+    }
+    if (details?.participants) {
+      details.participants.forEach((p) => {
+        if (p.cohort) set.add(p.cohort);
+      });
+    }
+    return ["All", ...Array.from(set)];
+  }, [activeSession, details]);
+
+  const filteredSortedParticipants = useMemo(() => {
+    if (!details?.participants) return [];
+    const q = studentSearch.trim().toLowerCase();
+    const list = details.participants.filter((p) => {
+      if (!q) return true;
+      return (
+        p.login.toLowerCase().includes(q) ||
+        p.fullName.toLowerCase().includes(q) ||
+        p.firstName.toLowerCase().includes(q) ||
+        p.lastName.toLowerCase().includes(q)
+      );
+    });
+
+    const sorted = [...list];
+    sorted.sort((a, b) => {
+      if (sortBy === "rank") {
+        return sortDir === "asc" ? a.rank - b.rank : b.rank - a.rank;
+      }
+      const getNumeric = (row: PiscineParticipantRow): number => {
+        switch (sortBy) {
+          case "sessionXp":
+            return row.sessionXp ?? -1;
+          case "level":
+            return row.level;
+          case "validatedExercises":
+            return row.validatedExercises ?? -1;
+          case "completedProjects":
+            return row.completedProjects ?? -1;
+          case "completionPercent":
+            return row.completionPercent ?? -1;
+          case "auditRatio":
+            return row.auditRatio;
+          case "lastActivity":
+            return row.lastActivity ? new Date(row.lastActivity).getTime() : 0;
+          default:
+            return row.rank;
+        }
+      };
+      const av = getNumeric(a);
+      const bv = getNumeric(b);
+      if (av !== bv) {
+        return sortDir === "desc" ? bv - av : av - bv;
+      }
+      return a.rank - b.rank;
+    });
+
+    return sorted;
+  }, [details, studentSearch, sortBy, sortDir]);
+
+  const filteredProgramRoots = useMemo(() => {
+    if (!programData?.programRoots) return [];
+    const q = programSearch.trim().toLowerCase();
+
+    const filterNode = (node: PiscineProgramNode): PiscineProgramNode | null => {
+      const filteredChildren = node.children
+        .map(filterNode)
+        .filter((c): c is PiscineProgramNode => c !== null);
+
+      const matchesSearch =
+        !q ||
+        node.name.toLowerCase().includes(q) ||
+        node.type.toLowerCase().includes(q) ||
+        (node.description && node.description.toLowerCase().includes(q));
+      const matchesType = programTypeFilter === "All" || node.type === programTypeFilter;
+      const matchesStatus =
+        programStatusFilter === "All" || node.userStatus === programStatusFilter;
+
+      if ((matchesSearch && matchesType && matchesStatus) || filteredChildren.length > 0) {
+        return {
+          ...node,
+          children: filteredChildren,
+        };
+      }
+      return null;
+    };
+
+    return programData.programRoots
+      .map(filterNode)
+      .filter((n): n is PiscineProgramNode => n !== null);
+  }, [programData, programSearch, programTypeFilter, programStatusFilter]);
+
+  const handleSortChange = (field: SortField) => {
+    if (sortBy === field) {
+      setSortDir((prev) => (prev === "desc" ? "asc" : "desc"));
+    } else {
+      setSortBy(field);
+      setSortDir(field === "rank" ? "asc" : "desc");
+    }
+  };
+
+  const handleSessionChange = (newEventId: number) => {
+    const next = new URLSearchParams(searchParams);
+    next.set("eventId", String(newEventId));
+    setSearchParams(next);
+  };
+
+  const resetFilters = () => {
+    setStartDate("");
+    setEndDate("");
+    setSelectedCohort("All");
+  };
+
+  if (discoveryLoading) {
+    return (
+      <PiscinePageShell className="space-y-5">
+        <Skeleton className="h-5 w-60 rounded-md" />
+        <Skeleton className="h-28 w-full rounded-xl" />
+        <Skeleton className="h-10 w-72 rounded-lg" />
+        <Skeleton className="h-96 w-full rounded-xl" />
+      </PiscinePageShell>
+    );
+  }
+
+  if (discoveryError || !catalogItem || !activeSession) {
+    const msg =
+      discoveryError instanceof Error
+        ? discoveryError.message
+        : "This Piscine could not be found.";
+    return (
+      <PiscinePageShell className="py-12 max-w-[820px]">
+        <EmptyState title="Piscine Not Found" description={msg} icon={AlertCircle}>
+          <Link to="/piscine" className={`${PISCINE_BTN_PRIMARY} mt-2 no-underline`}>
+            <ArrowLeft size={14} />
+            Back to Piscines
+          </Link>
+        </EmptyState>
+      </PiscinePageShell>
+    );
+  }
+
+  const theme = getPiscineTechTheme(activeSession.techKey);
+  const TechIcon = theme.Icon;
+  const detailsErrMsg =
+    detailsError instanceof Error ? detailsError.message : detailsError ? String(detailsError) : null;
+  const programErrMsg =
+    programError instanceof Error ? programError.message : programError ? String(programError) : null;
+
+  const participantCount = details?.participants.length ?? activeSession.participantCount;
+
+  return (
+    <PiscinePageShell className="space-y-6">
+      {/* Breadcrumb & Back */}
+      <PiscineBreadcrumbs
+        items={[
+          { label: "Piscine", to: "/piscine" },
+          { label: catalogItem.name },
+          { label: activeTab === "program" ? "Program" : "Leaderboard" },
+        ]}
+        actions={
+          <button
+            type="button"
+            onClick={() => navigate("/piscine")}
+            className={PISCINE_BTN_SECONDARY}
+          >
+            <ArrowLeft size={13} aria-hidden="true" />
+            <span>All Piscines</span>
+          </button>
+        }
+      />
+
+      {/* Compact Piscine Header */}
+      <PiscineGlassCard className="p-5 sm:p-6">
+        <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-5">
+          <div className="flex items-start gap-4 min-w-0">
+            <div
+              className={`w-12 h-12 rounded-xl border flex items-center justify-center shrink-0 ${theme.surfaceTintClass}`}
+            >
+              <TechIcon size={24} className={theme.textClass} />
+            </div>
+
+            <div className="min-w-0">
+              <div className="flex items-center gap-2 flex-wrap text-xs text-slate-500 dark:text-slate-400">
+                <span className={`font-medium ${theme.textClass}`}>{catalogItem.techLabel}</span>
+                {activeTab === "leaderboard" ? (
+                  <>
+                    {activeSession.cohorts.length > 0 && (
+                      <span className="inline-flex items-center gap-2">
+                        <span aria-hidden="true">·</span>
+                        <span>{activeSession.cohorts.join(", ")}</span>
+                      </span>
+                    )}
+                    {activeSession.startDate && (
+                      <span className="inline-flex items-center gap-2 tabular-nums">
+                        <span aria-hidden="true">·</span>
+                        <span>
+                          {formatShortDate(activeSession.startDate)}
+                          {activeSession.endDate
+                            ? ` – ${formatShortDate(activeSession.endDate)}`
+                            : ""}
+                        </span>
+                      </span>
+                    )}
+                  </>
+                ) : (
+                  <>
+                    <span aria-hidden="true">·</span>
+                    <span className="tabular-nums">
+                      Shared across {catalogItem.sessions.length}{" "}
+                      {catalogItem.sessions.length === 1 ? "session" : "sessions"}
+                    </span>
+                  </>
+                )}
+              </div>
+
+              <h1 className="text-2xl sm:text-3xl font-semibold tracking-tight text-slate-900 dark:text-white mt-0.5">
+                {catalogItem.name}
+              </h1>
+
+              {(catalogItem.description || activeSession.description) && (
+                <p className="text-sm text-slate-600 dark:text-slate-400 mt-1.5 max-w-2xl leading-relaxed">
+                  {catalogItem.description || activeSession.description}
+                </p>
+              )}
+            </div>
+          </div>
+
+          {/* Compact Hairline Summary Strip */}
+          {activeTab === "program" ? (
+            <div className={`grid grid-cols-3 divide-x divide-slate-200/70 dark:divide-white/[0.08] ${PISCINE_SUBSURFACE} shrink-0`}>
+              <HeaderMetric
+                label="Items"
+                value={String(programData?.programFlatCount ?? 0)}
+              />
+              <HeaderMetric
+                label="Sessions"
+                value={String(catalogItem.sessions.length)}
+              />
+              <HeaderMetric
+                label="Students"
+                value={catalogItem.totalParticipantsAllSessions.toLocaleString()}
+              />
+            </div>
+          ) : (
+            <div className={`grid grid-cols-2 sm:grid-cols-4 divide-y sm:divide-y-0 sm:divide-x divide-slate-200/70 dark:divide-white/[0.08] ${PISCINE_SUBSURFACE} shrink-0`}>
+              <HeaderMetric
+                label="Start"
+                value={formatShortDate(activeSession.startDate)}
+              />
+              <HeaderMetric
+                label="End"
+                value={activeSession.endDate ? formatShortDate(activeSession.endDate) : "—"}
+              />
+              <HeaderMetric
+                label="Duration"
+                value={activeSession.durationLabel || "—"}
+              />
+              <HeaderMetric
+                label="Participants"
+                value={participantCount.toLocaleString()}
+              />
+            </div>
+          )}
+        </div>
+      </PiscineGlassCard>
+
+      {/* Section Tabs */}
+      <div className="flex items-center justify-between gap-3 flex-wrap">
+        <PiscineSegmentedControl
+          ariaLabel="Piscine sections"
+          value={activeTab}
+          onChange={handleTabChange}
+          options={[
+            {
+              value: "leaderboard",
+              label: "Leaderboard & Talents",
+              count: participantCount,
+              icon: <Trophy size={14} aria-hidden="true" />,
+            },
+            {
+              value: "program",
+              label: "Program",
+              count: programData?.programFlatCount ?? 0,
+              icon: <BookOpen size={14} aria-hidden="true" />,
+            },
+          ]}
+        />
+      </div>
+
+      {/* Main Content */}
+      <AnimatePresence mode="wait">
+        {activeTab === "program" ? (
+          <motion.div
+            key="program-tab"
+            initial={{ opacity: 0, y: 8 }}
+            animate={{ opacity: 1, y: 0 }}
+            exit={{ opacity: 0, y: -6 }}
+            transition={{ duration: 0.2, ease: PISCINE_EASE }}
+          >
+            {programLoading ? (
+              <div className="space-y-4">
+                <Skeleton className="h-12 w-full rounded-2xl" />
+                <Skeleton className="h-80 w-full rounded-2xl" />
+              </div>
+            ) : programErrMsg ? (
+              <EmptyState title="Unable to Load Program" description={programErrMsg} icon={AlertCircle} />
+            ) : !programData ? null : (
+              <ProgramSection
+                slug={catalogItem.slug}
+                roots={filteredProgramRoots}
+                totalCount={programData.programFlatCount}
+                typeCounts={programData.programTypeCounts}
+                search={programSearch}
+                onSearchChange={setProgramSearch}
+                typeFilter={programTypeFilter}
+                onTypeFilterChange={setProgramTypeFilter}
+                statusFilter={programStatusFilter}
+                onStatusFilterChange={setProgramStatusFilter}
+                expandedNodes={expandedNodes}
+                onToggleNode={(key) => setExpandedNodes((p) => ({ ...p, [key]: !p[key] }))}
+                onExpandAll={() => {
+                  const all: Record<string, boolean> = {};
+                  const walk = (nodes: PiscineProgramNode[]) => {
+                    nodes.forEach((n) => {
+                      if (n.children.length > 0) {
+                        all[n.key] = true;
+                        walk(n.children);
+                      }
+                    });
+                  };
+                  walk(programData.programRoots);
+                  setExpandedNodes(all);
+                }}
+                onCollapseAll={() => setExpandedNodes({})}
+              />
+            )}
+          </motion.div>
+        ) : (
+          <motion.div
+            key="leaderboard-tab"
+            initial={{ opacity: 0, y: 8 }}
+            animate={{ opacity: 1, y: 0 }}
+            exit={{ opacity: 0, y: -6 }}
+            transition={{ duration: 0.2, ease: PISCINE_EASE }}
+            className="space-y-5"
+          >
+            {/* Session & Date Filter Toolbar (Leaderboard & Talents only) */}
+            <PiscineGlassCard className="p-4" index={1}>
+              <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-12 gap-3 items-end">
+              <div className="lg:col-span-4">
+                <label
+                  htmlFor="leaderboard-session-select"
+                  className="block text-xs font-medium text-slate-500 dark:text-slate-400 mb-1.5"
+                >
+                  Piscine Session
+                </label>
+                <select
+                  id="leaderboard-session-select"
+                  value={activeSession.eventId}
+                  onChange={(e) => handleSessionChange(Number(e.target.value))}
+                  className={`w-full px-3 py-2 ${PISCINE_SELECT}`}
+                >
+                  {catalogItem.sessions.map((s) => (
+                    <option key={s.eventId} value={s.eventId}>
+                      {formatShortDate(s.startDate)}
+                      {s.endDate ? ` – ${formatShortDate(s.endDate)}` : ""}
+                      {s.cohorts.length > 0 ? ` · ${s.cohorts[0]}` : ""} ({s.participantCount} students)
+                    </option>
+                  ))}
+                </select>
+              </div>
+
+              <div className="lg:col-span-2">
+                <label
+                  htmlFor="leaderboard-start-date"
+                  className="block text-xs font-medium text-slate-500 dark:text-slate-400 mb-1.5"
+                >
+                  Filter Start Date
+                </label>
+                <input
+                  id="leaderboard-start-date"
+                  type="date"
+                  value={startDate}
+                  onChange={(e) => setStartDate(e.target.value)}
+                  className={`w-full px-3 py-2 ${PISCINE_SELECT}`}
+                />
+              </div>
+
+              <div className="lg:col-span-2">
+                <label
+                  htmlFor="leaderboard-end-date"
+                  className="block text-xs font-medium text-slate-500 dark:text-slate-400 mb-1.5"
+                >
+                  Filter End Date
+                </label>
+                <input
+                  id="leaderboard-end-date"
+                  type="date"
+                  value={endDate}
+                  onChange={(e) => setEndDate(e.target.value)}
+                  className={`w-full px-3 py-2 ${PISCINE_SELECT}`}
+                />
+              </div>
+
+              <div className="lg:col-span-2">
+                <label
+                  htmlFor="leaderboard-cohort-select"
+                  className="block text-xs font-medium text-slate-500 dark:text-slate-400 mb-1.5"
+                >
+                  Cohort
+                </label>
+                <select
+                  id="leaderboard-cohort-select"
+                  value={selectedCohort}
+                  onChange={(e) => setSelectedCohort(e.target.value)}
+                  className={`w-full px-3 py-2 ${PISCINE_SELECT}`}
+                >
+                  {availableCohorts.map((c) => (
+                    <option key={c} value={c}>
+                      {c === "All" ? "All Cohorts" : c}
+                    </option>
+                  ))}
+                </select>
+              </div>
+
+              <div className="lg:col-span-2 flex justify-end">
+                <button
+                  type="button"
+                  onClick={resetFilters}
+                  disabled={!startDate && !endDate && selectedCohort === "All"}
+                  className={`${PISCINE_BTN_SECONDARY} w-full py-2`}
+                >
+                  <RotateCcw size={13} aria-hidden="true" />
+                  <span>Reset</span>
+                </button>
+              </div>
+              </div>
+            </PiscineGlassCard>
+
+            {/* Personal Performance Summary (only shown if authenticated user participated) */}
+            {details?.userPersonalStats && (
+              <PiscineGlassCard className="p-5" index={2}>
+                <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-5">
+                  <div className="flex-1 space-y-3">
+                    <h2 className="text-sm font-semibold text-slate-900 dark:text-white">
+                      Your Performance in This Session
+                    </h2>
+
+                    <div className={`grid grid-cols-2 sm:grid-cols-5 divide-y sm:divide-y-0 sm:divide-x divide-slate-200/70 dark:divide-white/[0.08] ${PISCINE_SUBSURFACE}`}>
+                      <HeaderMetric
+                        label="Session XP"
+                        value={formatPiscineXp(details.userPersonalStats.sessionXp)}
+                        className="col-span-2 sm:col-span-1"
+                      />
+                      <HeaderMetric
+                        label="Level"
+                        value={String(details.userPersonalStats.level)}
+                      />
+                      <HeaderMetric
+                        label="Exercises Passed"
+                        value={String(details.userPersonalStats.validatedExercises)}
+                      />
+                      <HeaderMetric
+                        label="Projects Passed"
+                        value={String(details.userPersonalStats.completedProjects)}
+                      />
+                      <HeaderMetric
+                        label="Completion"
+                        value={
+                          details.userPersonalStats.completionPercent !== null
+                            ? `${details.userPersonalStats.completionPercent}%`
+                            : "—"
+                        }
+                      />
+                    </div>
+                  </div>
+
+                  {details.userPersonalStats.xpTimeline.length > 0 && (
+                    <div className="lg:w-[320px] shrink-0">
+                      <MiniSessionXpSvg
+                        timeline={details.userPersonalStats.xpTimeline}
+                        accent={theme.accent}
+                      />
+                    </div>
+                  )}
+                </div>
+              </PiscineGlassCard>
+            )}
+
+            {detailsLoading ? (
+              <div className="space-y-4">
+                <Skeleton className="h-12 w-full rounded-2xl" />
+                <Skeleton className="h-80 w-full rounded-2xl" />
+              </div>
+            ) : detailsErrMsg ? (
+              <EmptyState title="Unable to Load Leaderboard" description={detailsErrMsg} icon={AlertCircle} />
+            ) : !details ? null : (
+              <LeaderboardSection
+                participants={filteredSortedParticipants}
+                search={studentSearch}
+                onSearchChange={setStudentSearch}
+                sortBy={sortBy}
+                sortDir={sortDir}
+                onSortChange={handleSortChange}
+                viewMode={leaderboardView}
+                onViewModeChange={setLeaderboardView}
+                isFetching={detailsFetching}
+              />
+            )}
+          </motion.div>
+        )}
+      </AnimatePresence>
+    </PiscinePageShell>
+  );
+}
+
+// ── Shared Sub-Components ──────────────────────────────────────────────
+
+function HeaderMetric({
+  label,
+  value,
+  className = "",
+}: {
+  label: string;
+  value: string;
+  className?: string;
+}) {
+  return (
+    <div className={`px-3.5 py-2.5 min-w-[96px] ${className}`}>
+      <p className="text-[11px] font-medium text-slate-500 dark:text-slate-400 whitespace-nowrap">
+        {label}
+      </p>
+      <p className="text-sm font-semibold text-slate-900 dark:text-white mt-0.5 tabular-nums truncate">
+        {value}
+      </p>
+    </div>
+  );
+}
+
+function MiniSessionXpSvg({
+  timeline,
+  accent,
+}: {
+  timeline: Array<{ id: number; amount: number; createdAt: string; name: string }>;
+  accent: string;
+}) {
+  const [hoverIdx, setHoverIdx] = useState<number | null>(null);
+  const points = useMemo(() => {
+    const sorted = [...timeline].sort(
+      (a, b) => new Date(a.createdAt).getTime() - new Date(b.createdAt).getTime()
+    );
+    return sorted.reduce<Array<{ name: string; amount: number; total: number; date: string }>>(
+      (acc, tx) => {
+        const prev = acc.length > 0 ? acc[acc.length - 1].total : 0;
+        acc.push({
+          name: tx.name,
+          amount: tx.amount,
+          total: prev + tx.amount,
+          date: tx.createdAt,
+        });
+        return acc;
+      },
+      []
+    );
+  }, [timeline]);
+
+  if (points.length === 0) return null;
+
+  const w = 320;
+  const h = 76;
+  const pad = 8;
+  const maxY = Math.max(...points.map((p) => p.total), 1);
+  const coords = points.map((p, i) => ({
+    ...p,
+    x: points.length === 1 ? w / 2 : pad + (i / (points.length - 1)) * (w - pad * 2),
+    y: h - pad - (p.total / maxY) * (h - pad * 2),
+  }));
+  const d = coords.map((c, i) => `${i === 0 ? "M" : "L"} ${c.x.toFixed(1)} ${c.y.toFixed(1)}`).join(" ");
+  const active = hoverIdx !== null ? coords[hoverIdx] : coords[coords.length - 1];
+
+  return (
+    <div className={`${PISCINE_SUBSURFACE} p-3`}>
+      <div className="flex items-center justify-between text-xs mb-1.5 gap-2">
+        <span className="font-medium text-slate-600 dark:text-slate-300 truncate">
+          {active.name}
+        </span>
+        <span className="font-semibold tabular-nums shrink-0" style={{ color: accent }}>
+          {formatPiscineXp(active.total)} (+{formatPiscineXp(active.amount)})
+        </span>
+      </div>
+      <svg viewBox={`0 0 ${w} ${h}`} className="w-full h-[64px] overflow-visible">
+        <path d={d} fill="none" stroke={accent} strokeWidth="2" strokeLinecap="round" />
+        {coords.map((c, idx) => (
+          <circle
+            key={idx}
+            cx={c.x}
+            cy={c.y}
+            r={hoverIdx === idx ? 4 : 2.5}
+            fill={accent}
+            className="cursor-pointer"
+            onMouseEnter={() => setHoverIdx(idx)}
+            onMouseLeave={() => setHoverIdx(null)}
+          />
+        ))}
+      </svg>
+    </div>
+  );
+}
+
+// ── Program Tab (Structured Learning Roadmap) ──────────────────────────
+
+function ProgramSection({
+  slug,
+  roots,
+  totalCount,
+  typeCounts,
+  search,
+  onSearchChange,
+  typeFilter,
+  onTypeFilterChange,
+  statusFilter,
+  onStatusFilterChange,
+  expandedNodes,
+  onToggleNode,
+  onExpandAll,
+  onCollapseAll,
+}: {
+  slug: string;
+  roots: PiscineProgramNode[];
+  totalCount: number;
+  typeCounts: Record<string, number>;
+  search: string;
+  onSearchChange: (v: string) => void;
+  typeFilter: string;
+  onTypeFilterChange: (v: string) => void;
+  statusFilter: string;
+  onStatusFilterChange: (v: string) => void;
+  expandedNodes: Record<string, boolean>;
+  onToggleNode: (key: string) => void;
+  onExpandAll: () => void;
+  onCollapseAll: () => void;
+}) {
+  const types = Object.keys(typeCounts);
+
+  if (totalCount === 0 && roots.length === 0) {
+    return (
+      <EmptyState
+        title="Program Unavailable"
+        description="No curriculum items were found for this Piscine."
+        icon={BookOpen}
+      />
+    );
+  }
+
+  return (
+    <div className="space-y-4">
+      {/* Compact Roadmap Controls */}
+      <PiscineGlassCard className="p-3.5 sm:p-4" index={1}>
+        <div className="space-y-3">
+          <div className="flex flex-col md:flex-row gap-3 items-stretch md:items-center justify-between">
+          <div className="relative flex-1">
+            <Search
+              size={15}
+              aria-hidden="true"
+              className="absolute left-3.5 top-1/2 -translate-y-1/2 text-slate-400 dark:text-slate-500"
+            />
+            <input
+              type="text"
+              value={search}
+              onChange={(e) => onSearchChange(e.target.value)}
+              placeholder="Search quests, exams, raids, projects..."
+              aria-label="Search program"
+              className={`${PISCINE_INPUT} py-2 pl-9 pr-4`}
+            />
+          </div>
+
+          <div className="flex items-center gap-2 flex-wrap">
+            <select
+              aria-label="Filter by completion status"
+              value={statusFilter}
+              onChange={(e) => onStatusFilterChange(e.target.value)}
+              className={`px-3 py-2 ${PISCINE_SELECT}`}
+            >
+              <option value="All">All Statuses</option>
+              <option value="validated">Validated</option>
+              <option value="in_progress">In Progress</option>
+              <option value="failed">Needs Retry</option>
+              <option value="not_attempted">Not Attempted</option>
+            </select>
+
+            <div className="flex items-center gap-1 text-xs text-slate-500 dark:text-slate-400">
+              <button
+                type="button"
+                onClick={onExpandAll}
+                className="px-2.5 py-1.5 rounded-md hover:bg-slate-100 dark:hover:bg-slate-800/80 hover:text-slate-900 dark:hover:text-white transition-colors cursor-pointer whitespace-nowrap"
+              >
+                Expand all
+              </button>
+              <span aria-hidden="true" className="text-slate-300 dark:text-slate-700">
+                /
+              </span>
+              <button
+                type="button"
+                onClick={onCollapseAll}
+                className="px-2.5 py-1.5 rounded-md hover:bg-slate-100 dark:hover:bg-slate-800/80 hover:text-slate-900 dark:hover:text-white transition-colors cursor-pointer whitespace-nowrap"
+              >
+                Collapse all
+              </button>
+            </div>
+          </div>
+        </div>
+
+        {types.length > 0 && (
+          <div className="flex items-center gap-2 overflow-x-auto pb-0.5">
+            <PiscineSegmentedControl
+              ariaLabel="Filter by curriculum type"
+              value={typeFilter}
+              onChange={onTypeFilterChange}
+              options={[
+                { value: "All", label: "All", count: totalCount },
+                ...types.map((t) => ({
+                  value: t,
+                  label: formatNodeTypeLabel(t),
+                  count: typeCounts[t],
+                })),
+              ]}
+            />
+          </div>
+        )}
+        </div>
+      </PiscineGlassCard>
+
+      {/* Roadmap List */}
+      {roots.length === 0 ? (
+        <EmptyState
+          title="No Matching Program Items"
+          description="Try clearing your search or category filter."
+          icon={BookOpen}
+        />
+      ) : (
+        <PiscineGlassCard className="overflow-hidden" index={2}>
+          <div className="divide-y divide-slate-200/70 dark:divide-white/[0.07]">
+            {roots.map((node, idx) => (
+              <ProgramRoadmapItem
+                key={node.key}
+                slug={slug}
+                node={node}
+                parentId={null}
+                depth={0}
+                order={idx + 1}
+                expandedNodes={expandedNodes}
+                onToggleNode={onToggleNode}
+              />
+            ))}
+          </div>
+        </PiscineGlassCard>
+      )}
+    </div>
+  );
+}
+
+function ProgramRoadmapItem({
+  slug,
+  node,
+  parentId,
+  depth,
+  order,
+  expandedNodes,
+  onToggleNode,
+}: {
+  slug: string;
+  node: PiscineProgramNode;
+  parentId: number | null;
+  depth: number;
+  order: number;
+  expandedNodes: Record<string, boolean>;
+  onToggleNode: (key: string) => void;
+}) {
+  const hasChildren = node.children.length > 0;
+  const isExpanded = Boolean(expandedNodes[node.key]);
+  const targetHref = getProgramNodeRoute(slug, node, parentId);
+  const isExercise = isExerciseNodeType(node.type);
+  const exerciseCountLabel = formatExerciseCount(node.children.length);
+
+  return (
+    <div className={depth === 0 ? "" : "rounded-lg hover:bg-slate-100/70 dark:hover:bg-slate-800/40 transition-colors"}>
+      <div
+        className={`flex items-center gap-2.5 transition-colors duration-150 ${
+          depth === 0
+            ? "px-4 sm:px-5 py-3.5 hover:bg-slate-50/80 dark:hover:bg-[#121928]/80"
+            : "px-3 py-2.5"
+        }`}
+      >
+        {hasChildren ? (
+          <button
+            type="button"
+            aria-label={isExpanded ? `Collapse ${node.name}` : `Expand ${node.name}`}
+            aria-expanded={isExpanded}
+            onClick={() => onToggleNode(node.key)}
+            className="w-7 h-7 rounded-md flex items-center justify-center text-slate-500 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white hover:bg-slate-200/70 dark:hover:bg-slate-800 shrink-0 transition-colors cursor-pointer"
+          >
+            {isExpanded ? <ChevronDown size={15} /> : <ChevronRight size={15} />}
+          </button>
+        ) : (
+          <span
+            className="w-7 text-center text-xs font-mono text-slate-400 dark:text-slate-500 tabular-nums shrink-0"
+            aria-hidden="true"
+          >
+            {String(order).padStart(2, "0")}
+          </span>
+        )}
+
+        <Link
+          to={targetHref}
+          className="group flex-1 flex flex-col sm:flex-row sm:items-center justify-between gap-2 min-w-0 no-underline"
+        >
+          <div className="min-w-0">
+            <div className="flex items-center gap-2 flex-wrap">
+              <span
+                className={`${
+                  depth === 0 ? "text-sm sm:text-[15px] font-semibold" : "text-sm font-medium"
+                } text-slate-900 dark:text-slate-100 group-hover:text-cyan-600 dark:group-hover:text-cyan-400 transition-colors capitalize`}
+              >
+                {formatNodeTitle(node.name)}
+              </span>
+
+              <PiscineTypeLabel type={node.type} />
+
+              {exerciseCountLabel && (
+                <span className="text-xs text-slate-500 dark:text-slate-400 tabular-nums">
+                  {exerciseCountLabel}
+                </span>
+              )}
+            </div>
+
+            {node.description && (
+              <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5 line-clamp-1">
+                {node.description}
+              </p>
+            )}
+          </div>
+
+          <div className="flex items-center gap-3 shrink-0 self-end sm:self-center">
+            {node.xpAmount !== null && node.xpAmount > 0 && (
+              <span className="text-xs font-medium text-slate-500 dark:text-slate-400 tabular-nums">
+                +{formatPiscineXp(node.xpAmount)}
+              </span>
+            )}
+
+            <PiscineStatusIndicator
+              status={node.userStatus}
+              grade={node.userGrade}
+              attempts={node.userAttempts}
+            />
+
+            <span className="inline-flex items-center gap-1 text-xs font-medium text-slate-400 dark:text-slate-500 group-hover:text-cyan-600 dark:group-hover:text-cyan-400 transition-colors">
+              <span className="hidden md:inline">
+                {isExercise ? "Open Exercise" : "View Subject"}
+              </span>
+              <ArrowUpRight
+                size={14}
+                className="group-hover:translate-x-0.5 group-hover:-translate-y-0.5 transition-transform duration-150"
+              />
+            </span>
+          </div>
+        </Link>
+      </div>
+
+      <AnimatePresence initial={false}>
+        {hasChildren && isExpanded && (
+          <motion.div
+            initial={{ opacity: 0, y: -4 }}
+            animate={{ opacity: 1, y: 0 }}
+            exit={{ opacity: 0, y: -4 }}
+            transition={{ duration: 0.18, ease: PISCINE_EASE }}
+            className="ml-6 sm:ml-8 mr-3 sm:mr-5 mb-3 pl-3 sm:pl-4 border-l border-slate-200/80 dark:border-white/10 space-y-0.5"
+          >
+            {node.children.map((child, idx) => (
+              <ProgramRoadmapItem
+                key={child.key}
+                slug={slug}
+                node={child}
+                parentId={node.id}
+                depth={depth + 1}
+                order={idx + 1}
+                expandedNodes={expandedNodes}
+                onToggleNode={onToggleNode}
+              />
+            ))}
+          </motion.div>
+        )}
+      </AnimatePresence>
+    </div>
+  );
+}
+
+// ── Leaderboard & Talent Explorer Tab ─────────────────────────────────
+
+function LeaderboardSection({
+  participants,
+  search,
+  onSearchChange,
+  sortBy,
+  sortDir,
+  onSortChange,
+  viewMode,
+  onViewModeChange,
+  isFetching,
+}: {
+  participants: PiscineParticipantRow[];
+  search: string;
+  onSearchChange: (v: string) => void;
+  sortBy: SortField;
+  sortDir: "asc" | "desc";
+  onSortChange: (field: SortField) => void;
+  viewMode: "table" | "cards";
+  onViewModeChange: (v: "table" | "cards") => void;
+  isFetching: boolean;
+}) {
+  return (
+    <div className="space-y-4">
+      {/* Search, Sort & View Controls */}
+      <PiscineGlassCard className="p-3.5 sm:p-4" index={3}>
+        <div className="flex flex-col md:flex-row gap-3 items-stretch md:items-center justify-between">
+          <div className="relative flex-1">
+          <Search
+            size={15}
+            aria-hidden="true"
+            className="absolute left-3.5 top-1/2 -translate-y-1/2 text-slate-400 dark:text-slate-500"
+          />
+          <input
+            type="text"
+            value={search}
+            onChange={(e) => onSearchChange(e.target.value)}
+            placeholder="Search student by login or name..."
+            aria-label="Search students"
+            className={`${PISCINE_INPUT} py-2 pl-9 pr-4`}
+          />
+        </div>
+
+        <div className="flex items-center gap-2 flex-wrap">
+          <select
+            aria-label="Sort leaderboard"
+            value={sortBy}
+            onChange={(e) => onSortChange(e.target.value as SortField)}
+            className={`px-3 py-2 ${PISCINE_SELECT}`}
+          >
+            <option value="rank">Default Rank</option>
+            <option value="level">Session Level</option>
+            <option value="sessionXp">Piscine XP</option>
+            <option value="validatedExercises">Validated Exercises</option>
+            <option value="completedProjects">Completed Projects</option>
+            <option value="completionPercent">Completion %</option>
+            <option value="auditRatio">Audit Ratio</option>
+            <option value="lastActivity">Last Activity</option>
+          </select>
+
+          <button
+            type="button"
+            onClick={() => onSortChange(sortBy)}
+            className={`${PISCINE_BTN_SECONDARY} py-2`}
+          >
+            {sortDir === "desc" ? "Desc ↓" : "Asc ↑"}
+          </button>
+
+          <div className="inline-flex rounded-lg p-0.5 bg-slate-100 dark:bg-[#0A0F1A] border border-slate-200 dark:border-slate-800">
+            <button
+              type="button"
+              onClick={() => onViewModeChange("table")}
+              aria-label="Table view"
+              aria-pressed={viewMode === "table"}
+              className={`p-1.5 rounded-md cursor-pointer transition-colors ${
+                viewMode === "table"
+                  ? "bg-white dark:bg-[#172033] text-cyan-600 dark:text-cyan-400 shadow-xs"
+                  : "text-slate-500 hover:text-slate-800 dark:hover:text-slate-200"
+              }`}
+            >
+              <ListOrdered size={15} />
+            </button>
+            <button
+              type="button"
+              onClick={() => onViewModeChange("cards")}
+              aria-label="Card view"
+              aria-pressed={viewMode === "cards"}
+              className={`p-1.5 rounded-md cursor-pointer transition-colors ${
+                viewMode === "cards"
+                  ? "bg-white dark:bg-white/10 text-cyan-600 dark:text-cyan-400 shadow-xs"
+                  : "text-slate-500 hover:text-slate-800 dark:hover:text-slate-200"
+              }`}
+            >
+              <LayoutGrid size={15} />
+            </button>
+          </div>
+        </div>
+        </div>
+      </PiscineGlassCard>
+
+      {participants.length === 0 ? (
+        <EmptyState
+          title="No Participants Found"
+          description={
+            search
+              ? `No participants match "${search}" in this Piscine session.`
+              : "No participant records were found for this Piscine session."
+          }
+          icon={Users}
+        />
+      ) : (
+        <AnimatePresence mode="wait">
+          {viewMode === "table" ? (
+            <motion.div
+              key="table-view"
+              initial={{ opacity: 0, y: 6 }}
+              animate={{ opacity: 1, y: 0 }}
+              exit={{ opacity: 0, y: -6 }}
+              transition={{ duration: 0.18, ease: PISCINE_EASE }}
+            >
+              <PiscineGlassCard className="overflow-hidden" index={4}>
+                <div className={`overflow-x-auto transition-opacity ${isFetching ? "opacity-60" : ""}`}>
+                  <table className="w-full text-left border-collapse text-xs sm:text-sm">
+                    <thead>
+                      <tr className="border-b border-slate-200/70 dark:border-white/[0.08] bg-white/40 dark:bg-slate-950/35 text-xs font-medium text-slate-500 dark:text-slate-400">
+                  <th className="py-3 px-2.5 sm:px-4">Rank</th>
+                  <th className="py-3 px-2.5 sm:px-4">Student</th>
+                  <th className="py-3 px-3 sm:px-4 hidden lg:table-cell">Cohort</th>
+                  <th
+                    className="py-3 px-2.5 sm:px-4 text-right cursor-pointer hover:text-slate-900 dark:hover:text-white transition-colors"
+                    onClick={() => onSortChange("level")}
+                  >
+                    Level
+                  </th>
+                  <th
+                    className="py-3 px-2.5 sm:px-4 text-right cursor-pointer hover:text-slate-900 dark:hover:text-white transition-colors"
+                    onClick={() => onSortChange("sessionXp")}
+                  >
+                    XP
+                  </th>
+                  <th
+                    className="py-3 px-3 sm:px-4 text-right hidden md:table-cell cursor-pointer hover:text-slate-900 dark:hover:text-white transition-colors"
+                    onClick={() => onSortChange("validatedExercises")}
+                  >
+                    Exercises
+                  </th>
+                  <th
+                    className="py-3 px-3 sm:px-4 text-right hidden xl:table-cell cursor-pointer hover:text-slate-900 dark:hover:text-white transition-colors"
+                    onClick={() => onSortChange("completedProjects")}
+                  >
+                    Projects
+                  </th>
+                  <th
+                    className="py-3 px-3 sm:px-4 text-right hidden sm:table-cell cursor-pointer hover:text-slate-900 dark:hover:text-white transition-colors"
+                    onClick={() => onSortChange("auditRatio")}
+                  >
+                    Audit Ratio
+                  </th>
+                  <th className="py-3 px-3 sm:px-4 text-right hidden lg:table-cell">Last Active</th>
+                  <th className="py-3 px-4 text-right hidden sm:table-cell">
+                    <span className="sr-only">Profile</span>
+                  </th>
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-slate-200/70 dark:divide-slate-800/80">
+                {participants.map((row) => {
+                  const tier = getRankTier(row.rank);
+                  const rankClass =
+                    tier === "gold"
+                      ? "bg-amber-500/15 text-amber-600 dark:text-amber-300 border-amber-500/30"
+                      : tier === "silver"
+                      ? "bg-slate-400/15 text-slate-600 dark:text-slate-200 border-slate-400/30"
+                      : tier === "bronze"
+                      ? "bg-orange-500/15 text-orange-600 dark:text-orange-300 border-orange-500/30"
+                      : "border-transparent text-slate-500 dark:text-slate-400";
+
+                  return (
+                    <tr
+                      key={row.login}
+                      className={`transition-colors duration-100 hover:bg-slate-50 dark:hover:bg-[#121928] ${
+                        row.isCurrentUser ? "bg-cyan-500/[0.04]" : ""
+                      }`}
+                    >
+                      <td className="py-2.5 px-2.5 sm:px-4 whitespace-nowrap tabular-nums">
+                        <span
+                          className={`inline-flex items-center justify-center min-w-[2rem] sm:min-w-[2.25rem] px-1.5 sm:px-2 py-0.5 rounded-md border text-xs font-semibold ${rankClass}`}
+                        >
+                          #{row.rank}
+                        </span>
+                      </td>
+
+                      <td className="py-2.5 px-2.5 sm:px-4">
+                        <Link
+                          to={`/profile/${row.login}`}
+                          className="flex items-center gap-2.5 sm:gap-3 group no-underline min-w-0"
+                        >
+                          <img
+                            src={row.avatarUrl || getAvatarFallbackUrl(row.login)}
+                            referrerPolicy="no-referrer"
+                            onError={(e) => {
+                              (e.currentTarget as HTMLImageElement).src = getAvatarFallbackUrl(
+                                row.login
+                              );
+                            }}
+                            alt={row.login}
+                            className="w-7 h-7 sm:w-8 sm:h-8 rounded-full object-cover border border-slate-200 dark:border-slate-700 shrink-0"
+                          />
+                          <div className="min-w-0">
+                            <div className="flex items-center gap-1.5">
+                              <span className="font-medium text-slate-900 dark:text-slate-100 group-hover:text-cyan-600 dark:group-hover:text-cyan-400 transition-colors truncate max-w-[110px] sm:max-w-[210px]">
+                                {row.fullName}
+                              </span>
+                              {row.isCurrentUser && (
+                                <span className="text-[11px] font-medium text-cyan-600 dark:text-cyan-400 shrink-0">
+                                  · You
+                                </span>
+                              )}
+                            </div>
+                            <span className="text-xs text-slate-500 dark:text-slate-400 font-mono truncate block max-w-[120px] sm:max-w-none">
+                              @{row.login}
+                            </span>
+                          </div>
+                        </Link>
+                      </td>
+
+                      <td className="py-2.5 px-3 sm:px-4 text-xs text-slate-500 dark:text-slate-400 whitespace-nowrap hidden lg:table-cell">
+                        {row.cohort || "—"}
+                      </td>
+
+                      <td className="py-2.5 px-2.5 sm:px-4 text-right font-semibold text-slate-900 dark:text-slate-100 whitespace-nowrap tabular-nums">
+                        {row.level}
+                      </td>
+
+                      <td className="py-2.5 px-2.5 sm:px-4 text-right font-medium whitespace-nowrap tabular-nums">
+                        {row.sessionXp !== null ? (
+                          <span className="text-cyan-600 dark:text-cyan-400">
+                            {formatPiscineXp(row.sessionXp)}
+                          </span>
+                        ) : (
+                          <span className="text-slate-400 dark:text-slate-600">—</span>
+                        )}
+                      </td>
+
+                      <td className="py-2.5 px-3 sm:px-4 text-right whitespace-nowrap tabular-nums hidden md:table-cell text-slate-700 dark:text-slate-300">
+                        {row.validatedExercises !== null ? (
+                          <span>
+                            {row.validatedExercises}
+                            {row.completionPercent !== null && (
+                              <span className="text-xs text-slate-400 dark:text-slate-500 ml-1">
+                                ({row.completionPercent}%)
+                              </span>
+                            )}
+                          </span>
+                        ) : (
+                          <span className="text-slate-400 dark:text-slate-600">—</span>
+                        )}
+                      </td>
+
+                      <td className="py-2.5 px-3 sm:px-4 text-right whitespace-nowrap tabular-nums hidden xl:table-cell text-slate-700 dark:text-slate-300">
+                        {row.completedProjects !== null ? (
+                          row.completedProjects
+                        ) : (
+                          <span className="text-slate-400 dark:text-slate-600">—</span>
+                        )}
+                      </td>
+
+                      <td className="py-2.5 px-3 sm:px-4 text-right whitespace-nowrap tabular-nums hidden sm:table-cell text-slate-700 dark:text-slate-300">
+                        {row.auditRatio.toFixed(2)}
+                      </td>
+
+                      <td className="py-2.5 px-3 sm:px-4 text-right text-xs text-slate-500 dark:text-slate-400 whitespace-nowrap tabular-nums hidden lg:table-cell">
+                        {row.lastActivity ? formatShortDate(row.lastActivity) : "—"}
+                      </td>
+
+                      <td className="py-2.5 px-4 text-right whitespace-nowrap hidden sm:table-cell">
+                        <Link
+                          to={`/profile/${row.login}`}
+                          aria-label={`View profile for ${row.login}`}
+                          className="inline-flex items-center gap-1 text-xs font-medium text-slate-500 dark:text-slate-400 hover:text-cyan-600 dark:hover:text-cyan-400 no-underline transition-colors"
+                        >
+                          <span>Profile</span>
+                          <ArrowUpRight size={13} />
+                        </Link>
+                      </td>
+                    </tr>
+                  );
+                })}
+                </tbody>
+                  </table>
+                </div>
+              </PiscineGlassCard>
+            </motion.div>
+          ) : (
+            <motion.div
+              key="cards-view"
+              initial={{ opacity: 0, y: 6 }}
+              animate={{ opacity: 1, y: 0 }}
+              exit={{ opacity: 0, y: -6 }}
+              transition={{ duration: 0.18, ease: PISCINE_EASE }}
+              className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4 gap-4"
+            >
+              {participants.map((row, idx) => {
+                const tier = getRankTier(row.rank);
+                const rankTextClass =
+                  tier === "gold"
+                    ? "text-amber-600 dark:text-amber-300"
+                    : tier === "silver"
+                    ? "text-slate-600 dark:text-slate-200"
+                    : tier === "bronze"
+                    ? "text-orange-600 dark:text-orange-300"
+                    : "text-slate-500 dark:text-slate-400";
+
+                return (
+                  <PiscineGlassCard
+                    key={row.login}
+                    interactive
+                    index={idx}
+                    hoverBorderClass={
+                      row.isCurrentUser
+                        ? "border-cyan-500/45 hover:border-cyan-400/70"
+                        : undefined
+                    }
+                    className="p-4"
+                  >
+                    <Link
+                      to={`/profile/${row.login}`}
+                      className="flex flex-col h-full no-underline"
+                    >
+                      <div className="flex items-center justify-between text-xs mb-3">
+                        <span className={`font-semibold tabular-nums ${rankTextClass}`}>
+                          #{row.rank}
+                        </span>
+                        {row.cohort && (
+                          <span className="text-slate-500 dark:text-slate-400 truncate max-w-[140px]">
+                            {row.cohort}
+                          </span>
+                        )}
+                      </div>
+
+                      <div className="flex items-center gap-3 mb-4">
+                        <img
+                          src={row.avatarUrl || getAvatarFallbackUrl(row.login)}
+                          referrerPolicy="no-referrer"
+                          onError={(e) => {
+                            (e.currentTarget as HTMLImageElement).src = getAvatarFallbackUrl(row.login);
+                          }}
+                          alt={row.login}
+                          className="w-10 h-10 rounded-full object-cover border border-slate-200/80 dark:border-white/15 shrink-0 transition-transform duration-200 group-hover:scale-105"
+                        />
+                        <div className="min-w-0">
+                          <p className="text-sm font-semibold text-slate-900 dark:text-white truncate group-hover:text-cyan-600 dark:group-hover:text-cyan-400 transition-colors">
+                            {row.fullName}
+                          </p>
+                          <p className="text-xs font-mono text-slate-500 dark:text-slate-400 truncate">
+                            @{row.login}
+                          </p>
+                        </div>
+                      </div>
+
+                      <dl className="grid grid-cols-2 gap-y-2 gap-x-3 text-xs mt-auto pt-3 border-t border-slate-200/70 dark:border-white/[0.08]">
+                        <div>
+                          <dt className="text-slate-500 dark:text-slate-400">Level</dt>
+                          <dd className="font-semibold text-slate-900 dark:text-white tabular-nums">
+                            {row.level}
+                          </dd>
+                        </div>
+                        <div>
+                          <dt className="text-slate-500 dark:text-slate-400">Audit Ratio</dt>
+                          <dd className="font-semibold text-slate-900 dark:text-white tabular-nums">
+                            {row.auditRatio.toFixed(2)}
+                          </dd>
+                        </div>
+                        <div>
+                          <dt className="text-slate-500 dark:text-slate-400">Session XP</dt>
+                          <dd className="font-semibold text-cyan-600 dark:text-cyan-400 tabular-nums">
+                            {row.sessionXp !== null ? formatPiscineXp(row.sessionXp) : "—"}
+                          </dd>
+                        </div>
+                        <div>
+                          <dt className="text-slate-500 dark:text-slate-400">Last Active</dt>
+                          <dd className="font-medium text-slate-600 dark:text-slate-300 tabular-nums">
+                            {row.lastActivity ? formatShortDate(row.lastActivity) : "—"}
+                          </dd>
+                        </div>
+                      </dl>
+                    </Link>
+                  </PiscineGlassCard>
+                );
+              })}
+            </motion.div>
+          )}
+        </AnimatePresence>
+      )}
+    </div>
+  );
+}
