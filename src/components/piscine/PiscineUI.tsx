@@ -2,7 +2,7 @@ import type { ReactNode } from "react";
 import { Link } from "react-router";
 import { MotionConfig, motion, type HTMLMotionProps } from "framer-motion";
 import { CheckCircle2, CircleDot, XCircle } from "lucide-react";
-import { formatNodeTypeLabel } from "./piscine-format";
+import { getPiscineNodeTypeTheme } from "./piscine-format";
 
 export const PISCINE_SURFACE =
   "rounded-2xl bg-white/70 dark:bg-slate-900/45 backdrop-blur-xl border border-slate-200/80 dark:border-white/[0.09] shadow-[0_8px_32px_rgba(15,23,42,0.06)] dark:shadow-[0_8px_32px_rgba(0,0,0,0.32)] transition-colors duration-200";
@@ -79,7 +79,7 @@ export function PiscinePageShell({
   return (
     <MotionConfig reducedMotion="user">
       <div
-        className={`min-h-screen w-full overflow-x-hidden px-4 sm:px-6 py-6 md:py-8 max-w-[1220px] mx-auto antialiased ${className}`}
+        className={`min-h-screen w-full overflow-x-clip px-4 sm:px-6 py-6 md:py-8 max-w-[1220px] mx-auto antialiased ${className}`}
         style={{
           fontFamily: "'Plus Jakarta Sans', 'Geist', system-ui, -apple-system, sans-serif",
         }}
@@ -272,26 +272,22 @@ export function PiscineStatusIndicator({
   }
 }
 
-export function PiscineTypeLabel({ type }: { type: string }) {
-  const label = formatNodeTypeLabel(type);
-  const lower = label.toLowerCase();
-
-  const colorClass =
-    lower === "exam"
-      ? "text-amber-600 dark:text-amber-400 bg-amber-500/10 border-amber-500/20"
-      : lower === "raid"
-      ? "text-purple-600 dark:text-purple-400 bg-purple-500/10 border-purple-500/20"
-      : lower === "project"
-      ? "text-cyan-600 dark:text-cyan-400 bg-cyan-500/10 border-cyan-500/20"
-      : lower === "quest"
-      ? "text-sky-600 dark:text-sky-400 bg-sky-500/10 border-sky-500/20"
-      : "text-slate-600 dark:text-slate-400 bg-slate-500/10 border-slate-500/20";
+export function PiscineTypeLabel({
+  type,
+  showIcon = true,
+}: {
+  type: string;
+  showIcon?: boolean;
+}) {
+  const theme = getPiscineNodeTypeTheme(type);
+  const Icon = theme.Icon;
 
   return (
     <span
-      className={`inline-flex items-center px-2 py-0.5 rounded-md text-[11px] font-medium border whitespace-nowrap ${colorClass}`}
+      className={`inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-[11px] font-medium border whitespace-nowrap ${theme.pillClass}`}
     >
-      {label}
+      {showIcon && <Icon size={11} aria-hidden="true" className="shrink-0" />}
+      <span>{theme.label}</span>
     </span>
   );
 }

@@ -5,6 +5,8 @@ import {
   ArrowLeft,
   ArrowUpRight,
   BookOpen,
+  CheckCircle2,
+  CircleDot,
   Trophy,
   Search,
   ChevronDown,
@@ -14,6 +16,7 @@ import {
   LayoutGrid,
   ListOrdered,
   Users,
+  XCircle,
 } from "lucide-react";
 import { ErrorBoundary } from "@/components/ErrorBoundary";
 import { Skeleton } from "@/components/Skeleton";
@@ -34,9 +37,14 @@ import {
   formatNodeTitle,
   formatNodeTypeLabel,
   getAvatarFallbackUrl,
+  getPiscineNodeTypeTheme,
   getRankTier,
   isExerciseNodeType,
 } from "@/components/piscine/piscine-format";
+import {
+  isCheckpointNodeType,
+  sliceCheckpointIntoLevels,
+} from "@/components/piscine/checkpoint-levels";
 import {
   PISCINE_BTN_PRIMARY,
   PISCINE_BTN_SECONDARY,
@@ -813,6 +821,7 @@ function ProgramSection({
   onExpandAll: () => void;
   onCollapseAll: () => void;
 }) {
+  const [programLayout, setProgramLayout] = useState<"cards" | "grid">("grid");
   const types = Object.keys(typeCounts);
 
   if (totalCount === 0 && roots.length === 0) {
@@ -831,239 +840,556 @@ function ProgramSection({
       <PiscineGlassCard className="p-3.5 sm:p-4" index={1}>
         <div className="space-y-3">
           <div className="flex flex-col md:flex-row gap-3 items-stretch md:items-center justify-between">
-          <div className="relative flex-1">
-            <Search
-              size={15}
-              aria-hidden="true"
-              className="absolute left-3.5 top-1/2 -translate-y-1/2 text-slate-400 dark:text-slate-500"
-            />
-            <input
-              type="text"
-              value={search}
-              onChange={(e) => onSearchChange(e.target.value)}
-              placeholder="Search quests, exams, raids, projects..."
-              aria-label="Search program"
-              className={`${PISCINE_INPUT} py-2 pl-9 pr-4`}
-            />
-          </div>
+            <div className="relative flex-1">
+              <Search
+                size={15}
+                aria-hidden="true"
+                className="absolute left-3.5 top-1/2 -translate-y-1/2 text-slate-400 dark:text-slate-500"
+              />
+              <input
+                type="text"
+                value={search}
+                onChange={(e) => onSearchChange(e.target.value)}
+                placeholder="Search quests, checkpoints, raids, exercises..."
+                aria-label="Search program"
+                className={`${PISCINE_INPUT} py-2 pl-9 pr-4`}
+              />
+            </div>
 
-          <div className="flex items-center gap-2 flex-wrap">
-            <select
-              aria-label="Filter by completion status"
-              value={statusFilter}
-              onChange={(e) => onStatusFilterChange(e.target.value)}
-              className={`px-3 py-2 ${PISCINE_SELECT}`}
-            >
-              <option value="All">All Statuses</option>
-              <option value="validated">Validated</option>
-              <option value="in_progress">In Progress</option>
-              <option value="failed">Needs Retry</option>
-              <option value="not_attempted">Not Attempted</option>
-            </select>
+            <div className="flex items-center gap-2 flex-wrap">
+              <select
+                aria-label="Filter by completion status"
+                value={statusFilter}
+                onChange={(e) => onStatusFilterChange(e.target.value)}
+                className={`px-3 py-2 ${PISCINE_SELECT}`}
+              >
+                <option value="All">All Statuses</option>
+                <option value="validated">Validated</option>
+                <option value="in_progress">In Progress</option>
+                <option value="failed">Needs Retry</option>
+                <option value="not_attempted">Not Attempted</option>
+              </select>
 
-            <div className="flex items-center gap-1 text-xs text-slate-500 dark:text-slate-400">
-              <button
-                type="button"
-                onClick={onExpandAll}
-                className="px-2.5 py-1.5 rounded-md hover:bg-slate-100 dark:hover:bg-slate-800/80 hover:text-slate-900 dark:hover:text-white transition-colors cursor-pointer whitespace-nowrap"
-              >
-                Expand all
-              </button>
-              <span aria-hidden="true" className="text-slate-300 dark:text-slate-700">
-                /
-              </span>
-              <button
-                type="button"
-                onClick={onCollapseAll}
-                className="px-2.5 py-1.5 rounded-md hover:bg-slate-100 dark:hover:bg-slate-800/80 hover:text-slate-900 dark:hover:text-white transition-colors cursor-pointer whitespace-nowrap"
-              >
-                Collapse all
-              </button>
+              {programLayout === "cards" && (
+                <div className="flex items-center gap-1 text-xs text-slate-500 dark:text-slate-400">
+                  <button
+                    type="button"
+                    onClick={onExpandAll}
+                    className="px-2.5 py-1.5 rounded-lg hover:bg-slate-100 dark:hover:bg-slate-800/80 hover:text-slate-900 dark:hover:text-white transition-colors cursor-pointer whitespace-nowrap"
+                  >
+                    Expand all
+                  </button>
+                  <span aria-hidden="true" className="text-slate-300 dark:text-slate-700">
+                    /
+                  </span>
+                  <button
+                    type="button"
+                    onClick={onCollapseAll}
+                    className="px-2.5 py-1.5 rounded-lg hover:bg-slate-100 dark:hover:bg-slate-800/80 hover:text-slate-900 dark:hover:text-white transition-colors cursor-pointer whitespace-nowrap"
+                  >
+                    Collapse all
+                  </button>
+                </div>
+              )}
+
+              <div className="inline-flex rounded-xl p-0.5 bg-slate-100/80 dark:bg-[#0A0F1A] border border-slate-200 dark:border-slate-800">
+                <button
+                  type="button"
+                  onClick={() => setProgramLayout("grid")}
+                  aria-label="Small cards view"
+                  aria-pressed={programLayout === "grid"}
+                  className={`p-1.5 rounded-lg cursor-pointer transition-colors ${
+                    programLayout === "grid"
+                      ? "bg-white dark:bg-white/10 text-cyan-600 dark:text-cyan-400 shadow-xs"
+                      : "text-slate-500 hover:text-slate-800 dark:hover:text-slate-200"
+                  }`}
+                >
+                  <LayoutGrid size={15} />
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setProgramLayout("cards")}
+                  aria-label="Roadmap cards view"
+                  aria-pressed={programLayout === "cards"}
+                  className={`p-1.5 rounded-lg cursor-pointer transition-colors ${
+                    programLayout === "cards"
+                      ? "bg-white dark:bg-[#172033] text-cyan-600 dark:text-cyan-400 shadow-xs"
+                      : "text-slate-500 hover:text-slate-800 dark:hover:text-slate-200"
+                  }`}
+                >
+                  <ListOrdered size={15} />
+                </button>
+              </div>
             </div>
           </div>
-        </div>
 
-        {types.length > 0 && (
-          <div className="flex items-center gap-2 overflow-x-auto pb-0.5">
-            <PiscineSegmentedControl
-              ariaLabel="Filter by curriculum type"
-              value={typeFilter}
-              onChange={onTypeFilterChange}
-              options={[
-                { value: "All", label: "All", count: totalCount },
-                ...types.map((t) => ({
-                  value: t,
-                  label: formatNodeTypeLabel(t),
-                  count: typeCounts[t],
-                })),
-              ]}
-            />
-          </div>
-        )}
+          {types.length > 0 && (
+            <div className="flex items-center gap-2 overflow-x-auto pb-0.5">
+              <PiscineSegmentedControl
+                ariaLabel="Filter by curriculum type"
+                value={typeFilter}
+                onChange={onTypeFilterChange}
+                options={[
+                  { value: "All", label: "All", count: totalCount },
+                  ...types.map((t) => ({
+                    value: t,
+                    label: formatNodeTypeLabel(t),
+                    count: typeCounts[t],
+                  })),
+                ]}
+              />
+            </div>
+          )}
         </div>
       </PiscineGlassCard>
 
-      {/* Roadmap List */}
+      {/* Curriculum Cards & Exercise Bubbles */}
       {roots.length === 0 ? (
         <EmptyState
           title="No Matching Program Items"
           description="Try clearing your search or category filter."
           icon={BookOpen}
         />
+      ) : programLayout === "grid" ? (
+        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4 gap-3">
+          {roots.map((node, idx) => (
+            <ProgramModuleGridCard
+              key={node.key}
+              slug={slug}
+              node={node}
+              order={idx + 1}
+              index={idx}
+            />
+          ))}
+        </div>
       ) : (
-        <PiscineGlassCard className="overflow-hidden" index={2}>
-          <div className="divide-y divide-slate-200/70 dark:divide-white/[0.07]">
-            {roots.map((node, idx) => (
-              <ProgramRoadmapItem
-                key={node.key}
-                slug={slug}
-                node={node}
-                parentId={null}
-                depth={0}
-                order={idx + 1}
-                expandedNodes={expandedNodes}
-                onToggleNode={onToggleNode}
-              />
-            ))}
-          </div>
-        </PiscineGlassCard>
+        <div className="space-y-3">
+          {roots.map((node, idx) => (
+            <ProgramRoadmapCard
+              key={node.key}
+              slug={slug}
+              node={node}
+              order={idx + 1}
+              index={idx}
+              expandedNodes={expandedNodes}
+              onToggleNode={onToggleNode}
+            />
+          ))}
+        </div>
       )}
     </div>
   );
 }
 
-function ProgramRoadmapItem({
+function getChildCompletionStats(children: PiscineProgramNode[]) {
+  const total = children.length;
+  if (total === 0) return { total: 0, validated: 0, pct: 0 };
+  const validated = children.filter((c) => c.userStatus === "validated").length;
+  return {
+    total,
+    validated,
+    pct: Math.round((validated / total) * 100),
+  };
+}
+
+function ProgramModuleGridCard({
   slug,
   node,
-  parentId,
-  depth,
   order,
+  index,
+}: {
+  slug: string;
+  node: PiscineProgramNode;
+  order: number;
+  index: number;
+}) {
+  const targetHref = getProgramNodeRoute(slug, node, null);
+  const typeTheme = getPiscineNodeTypeTheme(node.type);
+  const TypeIcon = typeTheme.Icon;
+  const stats = getChildCompletionStats(node.children);
+  const checkpointLevels =
+    isCheckpointNodeType(node.type) && node.children.length > 0
+      ? sliceCheckpointIntoLevels(node.children, node.attrs)
+      : [];
+
+  return (
+    <PiscineGlassCard
+      interactive
+      index={index}
+      hoverBorderClass={typeTheme.hoverBorderClass}
+      className={`${typeTheme.cardAccentClass}`}
+    >
+      <Link
+        to={targetHref}
+        className="flex flex-col justify-between gap-2.5 p-3.5 h-full no-underline"
+      >
+        <div className="flex items-center justify-between gap-2">
+          <div className="flex items-center gap-2 min-w-0">
+            <div
+              className={`w-8 h-8 rounded-lg border flex items-center justify-center shrink-0 transition-transform duration-200 group-hover:scale-105 ${typeTheme.iconBoxClass}`}
+            >
+              <TypeIcon size={15} aria-hidden="true" />
+            </div>
+            <span className="text-[11px] font-mono text-slate-400 dark:text-slate-500 tabular-nums shrink-0">
+              {String(order).padStart(2, "0")}
+            </span>
+            <PiscineTypeLabel type={node.type} showIcon={false} />
+          </div>
+
+          <span className="shrink-0">
+            {node.userStatus === "validated" ? (
+              <CheckCircle2 size={15} className="text-emerald-500" aria-label="Validated" />
+            ) : node.userStatus === "failed" ? (
+              <XCircle size={15} className="text-rose-500" aria-label="Needs retry" />
+            ) : node.userStatus === "in_progress" ? (
+              <CircleDot size={15} className="text-amber-500" aria-label="In progress" />
+            ) : (
+              <ArrowUpRight
+                size={14}
+                className="text-slate-400 dark:text-slate-500 group-hover:text-cyan-400 group-hover:translate-x-0.5 group-hover:-translate-y-0.5 transition-all"
+                aria-hidden="true"
+              />
+            )}
+          </span>
+        </div>
+
+        <div className="min-w-0">
+          <h3 className="text-sm font-semibold text-slate-900 dark:text-white group-hover:text-cyan-600 dark:group-hover:text-cyan-300 transition-colors truncate capitalize">
+            {formatNodeTitle(node.name)}
+          </h3>
+          {node.description && (
+            <p className="text-[11px] text-slate-500 dark:text-slate-400 line-clamp-1 mt-0.5">
+              {node.description}
+            </p>
+          )}
+        </div>
+
+        {stats.total > 0 && (
+          <div className="space-y-1">
+            <div className="flex items-center justify-between text-[11px] text-slate-500 dark:text-slate-400 tabular-nums gap-2">
+              <span className="truncate">
+                {checkpointLevels.length > 0
+                  ? `${checkpointLevels.length} ${
+                      checkpointLevels.length === 1 ? "level" : "levels"
+                    } · ${formatExerciseCount(stats.total)}`
+                  : formatExerciseCount(stats.total)}
+              </span>
+              {stats.validated > 0 && (
+                <span className="font-medium text-emerald-600 dark:text-emerald-400 shrink-0">
+                  {stats.validated}/{stats.total}
+                </span>
+              )}
+            </div>
+            <div className="h-1 rounded-full bg-slate-200/80 dark:bg-white/[0.07] overflow-hidden">
+              <div
+                className={`h-full rounded-full transition-all duration-300 ${typeTheme.progressBarClass}`}
+                style={{ width: `${stats.pct}%` }}
+              />
+            </div>
+          </div>
+        )}
+
+        <div className="flex items-center justify-between gap-2 pt-2 border-t border-slate-200/60 dark:border-white/[0.07] text-[11px] mt-auto">
+          <span className="text-slate-500 dark:text-slate-400 tabular-nums">
+            {node.xpAmount !== null && node.xpAmount > 0
+              ? `+${formatPiscineXp(node.xpAmount)}`
+              : typeTheme.label}
+          </span>
+          <span className="inline-flex items-center gap-1 font-medium text-cyan-600 dark:text-cyan-400">
+            <span>Open</span>
+            <ArrowUpRight size={12} aria-hidden="true" />
+          </span>
+        </div>
+      </Link>
+    </PiscineGlassCard>
+  );
+}
+
+function ProgramRoadmapCard({
+  slug,
+  node,
+  order,
+  index,
   expandedNodes,
   onToggleNode,
 }: {
   slug: string;
   node: PiscineProgramNode;
-  parentId: number | null;
-  depth: number;
   order: number;
+  index: number;
   expandedNodes: Record<string, boolean>;
   onToggleNode: (key: string) => void;
 }) {
   const hasChildren = node.children.length > 0;
   const isExpanded = Boolean(expandedNodes[node.key]);
-  const targetHref = getProgramNodeRoute(slug, node, parentId);
+  const targetHref = getProgramNodeRoute(slug, node, null);
   const isExercise = isExerciseNodeType(node.type);
-  const exerciseCountLabel = formatExerciseCount(node.children.length);
+  const typeTheme = getPiscineNodeTypeTheme(node.type);
+  const TypeIcon = typeTheme.Icon;
+  const stats = getChildCompletionStats(node.children);
+  const checkpointLevels =
+    isCheckpointNodeType(node.type) && node.children.length > 0
+      ? sliceCheckpointIntoLevels(node.children, node.attrs)
+      : [];
 
   return (
-    <div className={depth === 0 ? "" : "rounded-lg hover:bg-slate-100/70 dark:hover:bg-slate-800/40 transition-colors"}>
-      <div
-        className={`flex items-center gap-2.5 transition-colors duration-150 ${
-          depth === 0
-            ? "px-4 sm:px-5 py-3.5 hover:bg-slate-50/80 dark:hover:bg-[#121928]/80"
-            : "px-3 py-2.5"
-        }`}
-      >
-        {hasChildren ? (
-          <button
-            type="button"
-            aria-label={isExpanded ? `Collapse ${node.name}` : `Expand ${node.name}`}
-            aria-expanded={isExpanded}
-            onClick={() => onToggleNode(node.key)}
-            className="w-7 h-7 rounded-md flex items-center justify-center text-slate-500 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white hover:bg-slate-200/70 dark:hover:bg-slate-800 shrink-0 transition-colors cursor-pointer"
-          >
-            {isExpanded ? <ChevronDown size={15} /> : <ChevronRight size={15} />}
-          </button>
-        ) : (
-          <span
-            className="w-7 text-center text-xs font-mono text-slate-400 dark:text-slate-500 tabular-nums shrink-0"
-            aria-hidden="true"
-          >
-            {String(order).padStart(2, "0")}
-          </span>
-        )}
+    <PiscineGlassCard
+      index={index}
+      hoverBorderClass={typeTheme.hoverBorderClass}
+      className={`overflow-hidden ${typeTheme.cardAccentClass}`}
+    >
+      {/* Compact Module / Quest / Checkpoint / Raid Header Row */}
+      <div className="px-4 py-3 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+        <div className="flex items-center gap-2.5 min-w-0 flex-1">
+          {hasChildren ? (
+            <button
+              type="button"
+              aria-label={isExpanded ? `Collapse ${node.name}` : `Expand ${node.name}`}
+              aria-expanded={isExpanded}
+              onClick={() => onToggleNode(node.key)}
+              className="w-7 h-7 rounded-lg border border-slate-200/80 dark:border-white/10 bg-white/60 dark:bg-white/[0.04] flex items-center justify-center text-slate-500 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white hover:border-cyan-500/40 shrink-0 transition-all cursor-pointer"
+            >
+              {isExpanded ? <ChevronDown size={14} /> : <ChevronRight size={14} />}
+            </button>
+          ) : (
+            <span
+              className="w-7 h-7 rounded-lg border border-slate-200/70 dark:border-white/[0.08] bg-white/40 dark:bg-white/[0.03] flex items-center justify-center text-[11px] font-mono text-slate-500 dark:text-slate-400 tabular-nums shrink-0"
+              aria-hidden="true"
+            >
+              {String(order).padStart(2, "0")}
+            </span>
+          )}
 
-        <Link
-          to={targetHref}
-          className="group flex-1 flex flex-col sm:flex-row sm:items-center justify-between gap-2 min-w-0 no-underline"
-        >
-          <div className="min-w-0">
+          <div
+            className={`w-8 h-8 rounded-lg border flex items-center justify-center shrink-0 ${typeTheme.iconBoxClass}`}
+          >
+            <TypeIcon size={15} aria-hidden="true" />
+          </div>
+
+          <Link
+            to={targetHref}
+            className="group/title min-w-0 flex-1 no-underline"
+          >
             <div className="flex items-center gap-2 flex-wrap">
-              <span
-                className={`${
-                  depth === 0 ? "text-sm sm:text-[15px] font-semibold" : "text-sm font-medium"
-                } text-slate-900 dark:text-slate-100 group-hover:text-cyan-600 dark:group-hover:text-cyan-400 transition-colors capitalize`}
-              >
+              <h3 className="text-sm font-semibold text-slate-900 dark:text-white group-hover/title:text-cyan-600 dark:group-hover/title:text-cyan-400 transition-colors capitalize truncate">
                 {formatNodeTitle(node.name)}
-              </span>
-
+              </h3>
               <PiscineTypeLabel type={node.type} />
-
-              {exerciseCountLabel && (
-                <span className="text-xs text-slate-500 dark:text-slate-400 tabular-nums">
-                  {exerciseCountLabel}
+              {stats.total > 0 && (
+                <span className="inline-flex items-center px-2 py-0.5 rounded-full text-[11px] font-medium bg-slate-100/80 dark:bg-white/[0.06] text-slate-600 dark:text-slate-300 border border-slate-200/70 dark:border-white/[0.08] tabular-nums">
+                  {checkpointLevels.length > 0
+                    ? `${checkpointLevels.length} ${
+                        checkpointLevels.length === 1 ? "level" : "levels"
+                      } · `
+                    : ""}
+                  {stats.validated > 0
+                    ? `${stats.validated}/${stats.total}`
+                    : formatExerciseCount(stats.total)}
                 </span>
               )}
             </div>
+          </Link>
+        </div>
 
-            {node.description && (
-              <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5 line-clamp-1">
-                {node.description}
-              </p>
-            )}
-          </div>
-
-          <div className="flex items-center gap-3 shrink-0 self-end sm:self-center">
-            {node.xpAmount !== null && node.xpAmount > 0 && (
-              <span className="text-xs font-medium text-slate-500 dark:text-slate-400 tabular-nums">
-                +{formatPiscineXp(node.xpAmount)}
-              </span>
-            )}
-
-            <PiscineStatusIndicator
-              status={node.userStatus}
-              grade={node.userGrade}
-              attempts={node.userAttempts}
-            />
-
-            <span className="inline-flex items-center gap-1 text-xs font-medium text-slate-400 dark:text-slate-500 group-hover:text-cyan-600 dark:group-hover:text-cyan-400 transition-colors">
-              <span className="hidden md:inline">
-                {isExercise ? "Open Exercise" : "View Subject"}
-              </span>
-              <ArrowUpRight
-                size={14}
-                className="group-hover:translate-x-0.5 group-hover:-translate-y-0.5 transition-transform duration-150"
-              />
+        {/* Right Status & Action Cluster */}
+        <div className="flex items-center gap-2.5 shrink-0 self-end sm:self-center flex-wrap">
+          {node.xpAmount !== null && node.xpAmount > 0 && (
+            <span className="inline-flex items-center px-2 py-0.5 rounded-full text-[11px] font-medium bg-white/60 dark:bg-white/[0.05] border border-slate-200/80 dark:border-white/10 text-slate-600 dark:text-slate-300 tabular-nums">
+              +{formatPiscineXp(node.xpAmount)}
             </span>
-          </div>
-        </Link>
+          )}
+
+          <PiscineStatusIndicator
+            status={node.userStatus}
+            grade={node.userGrade}
+            attempts={node.userAttempts}
+          />
+
+          <Link
+            to={targetHref}
+            className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full text-[11px] font-semibold bg-white/75 dark:bg-white/[0.07] hover:bg-cyan-500/15 dark:hover:bg-cyan-500/20 text-slate-700 dark:text-slate-200 hover:text-cyan-700 dark:hover:text-cyan-300 border border-slate-200/80 dark:border-white/10 hover:border-cyan-500/35 transition-all duration-150 no-underline"
+          >
+            <span>{isExercise ? "Open" : `View ${typeTheme.label}`}</span>
+            <ArrowUpRight size={12} aria-hidden="true" />
+          </Link>
+        </div>
       </div>
 
+      {/* Nested Small Exercise Cards Grid (sliced into Levels for Checkpoints) */}
       <AnimatePresence initial={false}>
         {hasChildren && isExpanded && (
           <motion.div
-            initial={{ opacity: 0, y: -4 }}
+            initial={{ opacity: 0, y: -6 }}
             animate={{ opacity: 1, y: 0 }}
-            exit={{ opacity: 0, y: -4 }}
-            transition={{ duration: 0.18, ease: PISCINE_EASE }}
-            className="ml-6 sm:ml-8 mr-3 sm:mr-5 mb-3 pl-3 sm:pl-4 border-l border-slate-200/80 dark:border-white/10 space-y-0.5"
+            exit={{ opacity: 0, y: -6 }}
+            transition={{ duration: 0.2, ease: PISCINE_EASE }}
+            className="px-3.5 sm:px-4 pb-3.5 pt-0.5 border-t border-slate-200/60 dark:border-white/[0.07] bg-slate-50/45 dark:bg-slate-950/25"
           >
-            {node.children.map((child, idx) => (
-              <ProgramRoadmapItem
-                key={child.key}
-                slug={slug}
-                node={child}
-                parentId={node.id}
-                depth={depth + 1}
-                order={idx + 1}
-                expandedNodes={expandedNodes}
-                onToggleNode={onToggleNode}
-              />
-            ))}
+            {checkpointLevels.length > 0 ? (
+              <div className="space-y-2.5 pt-2.5">
+                {checkpointLevels.map((lvl) => {
+                  const levelToneClass =
+                    lvl.status === "completed"
+                      ? "border-emerald-500/35 bg-emerald-500/[0.04] dark:bg-emerald-500/[0.05]"
+                      : lvl.status === "in_progress"
+                      ? "border-amber-500/30 bg-amber-500/[0.03] dark:bg-amber-500/[0.04]"
+                      : "border-slate-200/75 dark:border-white/[0.08] bg-white/40 dark:bg-slate-900/35";
+                  return (
+                    <div
+                      key={lvl.key}
+                      className={`rounded-xl border p-2.5 space-y-2 ${levelToneClass}`}
+                    >
+                      <div className="flex items-center justify-between gap-2 px-0.5">
+                        <div className="flex items-center gap-2">
+                          <span className="text-xs font-semibold text-slate-900 dark:text-white">
+                            {lvl.label}
+                          </span>
+                          {lvl.difficulty !== null && (
+                            <span className="px-1.5 py-0.5 rounded text-[10px] font-mono font-medium bg-slate-200/75 dark:bg-white/[0.08] text-slate-600 dark:text-slate-300 border border-slate-300/60 dark:border-white/[0.08] tabular-nums">
+                              Diff {lvl.difficulty}
+                            </span>
+                          )}
+                        </div>
+                        <div className="flex items-center gap-1.5 tabular-nums">
+                          <span className="text-[11px] font-mono font-medium text-slate-600 dark:text-slate-300">
+                            {lvl.validatedCount}/{lvl.totalCount}
+                          </span>
+                          {lvl.status === "completed" ? (
+                            <CheckCircle2
+                              size={13}
+                              className="text-emerald-500"
+                              aria-label="Level completed"
+                            />
+                          ) : lvl.status === "in_progress" ? (
+                            <CircleDot
+                              size={13}
+                              className="text-amber-500"
+                              aria-label="Level in progress"
+                            />
+                          ) : null}
+                        </div>
+                      </div>
+
+                      <div className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-3 xl:grid-cols-4 gap-2">
+                        {lvl.exercises.map((child, idx) => (
+                          <ExerciseBubbleCard
+                            key={child.key}
+                            slug={slug}
+                            node={child}
+                            parentId={node.id}
+                            order={lvl.orderOffset + idx + 1}
+                          />
+                        ))}
+                      </div>
+                    </div>
+                  );
+                })}
+              </div>
+            ) : (
+              <div className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-3 xl:grid-cols-4 gap-2 pt-2.5">
+                {node.children.map((child, idx) => (
+                  <ExerciseBubbleCard
+                    key={child.key}
+                    slug={slug}
+                    node={child}
+                    parentId={node.id}
+                    order={idx + 1}
+                  />
+                ))}
+              </div>
+            )}
           </motion.div>
         )}
       </AnimatePresence>
-    </div>
+    </PiscineGlassCard>
+  );
+}
+
+function ExerciseBubbleCard({
+  slug,
+  node,
+  parentId,
+  order,
+}: {
+  slug: string;
+  node: PiscineProgramNode;
+  parentId: number | null;
+  order: number;
+}) {
+  const targetHref = getProgramNodeRoute(slug, node, parentId);
+  const typeTheme = getPiscineNodeTypeTheme(node.type);
+
+  const statusBubbleStyle =
+    node.userStatus === "validated"
+      ? "bg-emerald-500/[0.07] dark:bg-emerald-500/[0.08] border-emerald-500/30 hover:border-emerald-400/55"
+      : node.userStatus === "failed"
+      ? "bg-rose-500/[0.06] dark:bg-rose-500/[0.08] border-rose-500/30 hover:border-rose-400/55"
+      : node.userStatus === "in_progress"
+      ? "bg-amber-500/[0.06] dark:bg-amber-500/[0.08] border-amber-500/30 hover:border-amber-400/55"
+      : "bg-white/70 dark:bg-slate-900/55 border-slate-200/80 dark:border-white/[0.09] hover:border-cyan-400/45 dark:hover:border-cyan-400/35";
+
+  return (
+    <Link
+      to={targetHref}
+      className={`group/bubble relative flex flex-col justify-between gap-2 p-2.5 rounded-xl border backdrop-blur-md transition-all duration-200 hover:-translate-y-0.5 hover:shadow-[0_6px_18px_rgba(15,23,42,0.08)] dark:hover:shadow-[0_8px_22px_rgba(0,0,0,0.32)] no-underline ${statusBubbleStyle}`}
+    >
+      <div className="flex items-center justify-between gap-2">
+        <div className="flex items-center gap-2 min-w-0">
+          <span
+            className={`w-5 h-5 rounded-full text-[10px] font-mono font-semibold flex items-center justify-center shrink-0 tabular-nums border ${
+              node.userStatus === "validated"
+                ? "bg-emerald-500/15 border-emerald-500/30 text-emerald-600 dark:text-emerald-300"
+                : node.userStatus === "failed"
+                ? "bg-rose-500/15 border-rose-500/30 text-rose-600 dark:text-rose-300"
+                : node.userStatus === "in_progress"
+                ? "bg-amber-500/15 border-amber-500/30 text-amber-600 dark:text-amber-300"
+                : "bg-slate-100/90 dark:bg-white/[0.06] border-slate-200/80 dark:border-white/10 text-slate-600 dark:text-slate-300"
+            }`}
+          >
+            {String(order).padStart(2, "0")}
+          </span>
+
+          <span className="text-xs font-semibold text-slate-900 dark:text-slate-100 group-hover/bubble:text-cyan-600 dark:group-hover/bubble:text-cyan-300 transition-colors capitalize truncate">
+            {formatNodeTitle(node.name)}
+          </span>
+        </div>
+
+        <span className="shrink-0">
+          {node.userStatus === "validated" ? (
+            <CheckCircle2 size={13} className="text-emerald-500" aria-label="Validated" />
+          ) : node.userStatus === "failed" ? (
+            <XCircle size={13} className="text-rose-500" aria-label="Needs retry" />
+          ) : node.userStatus === "in_progress" ? (
+            <CircleDot size={13} className="text-amber-500" aria-label="In progress" />
+          ) : (
+            <ArrowUpRight
+              size={12}
+              className="text-slate-400 dark:text-slate-500 group-hover/bubble:text-cyan-500 transition-all"
+              aria-hidden="true"
+            />
+          )}
+        </span>
+      </div>
+
+      <div className="flex items-center justify-between gap-2 text-[10px] tabular-nums">
+        <span className="text-slate-500 dark:text-slate-400">
+          {typeTheme.label}
+        </span>
+
+        <div className="flex items-center gap-1.5">
+          {node.userGrade !== null && node.userGrade !== undefined && (
+            <span className="font-medium text-emerald-600 dark:text-emerald-400">
+              {Math.round(node.userGrade * 100)}%
+            </span>
+          )}
+          {node.xpAmount !== null && node.xpAmount > 0 && (
+            <span className="px-1.5 py-0.5 rounded-full bg-white/70 dark:bg-white/[0.06] border border-slate-200/70 dark:border-white/[0.08] text-slate-600 dark:text-slate-300 font-medium">
+              +{formatPiscineXp(node.xpAmount)}
+            </span>
+          )}
+        </div>
+      </div>
+    </Link>
   );
 }
 

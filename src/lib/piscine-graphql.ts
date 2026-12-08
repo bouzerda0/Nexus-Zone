@@ -1276,7 +1276,12 @@ export async function fetchPiscineSessionDetails(
   const programTypeCounts: Record<string, number> = {};
   let programFlatCount = 0;
 
-  const transformObjectTree = (node: any, index: number, parentPath: string): PiscineProgramNode => {
+  const transformObjectTree = (
+    node: any,
+    index: number,
+    parentPath: string,
+    relationAttrs: Record<string, any> | null = null
+  ): PiscineProgramNode => {
     const objId = Number(node.id);
     const attrs = parseAttrs(node.attrs);
     const name = String(node.name || `Item #${objId}`);
@@ -1292,7 +1297,7 @@ export async function fetchPiscineSessionDetails(
           rel.index !== null && rel.index !== undefined && Number.isFinite(Number(rel.index))
             ? Number(rel.index)
             : idx;
-        return transformObjectTree(rel.child, parsedIndex, nodePath);
+        return transformObjectTree(rel.child, parsedIndex, nodePath, parseAttrs(rel.attrs));
       });
 
     const availability = availabilityByObjectId.get(objId);
@@ -1325,6 +1330,7 @@ export async function fetchPiscineSessionDetails(
       path: nodePath,
       description: extractDescription(attrs),
       attrs,
+      relationAttrs,
       validationHint: buildValidationHint(attrs),
       availabilityFrom: availability?.from ?? null,
       availabilityTo: availability?.to ?? null,
@@ -1360,6 +1366,7 @@ export async function fetchPiscineSessionDetails(
         path: se.path,
         description: extractDescription(se.attrs),
         attrs: se.attrs,
+        relationAttrs: null,
         validationHint: buildValidationHint(se.attrs),
         availabilityFrom: se.createdAt,
         availabilityTo: se.endAt,
@@ -2220,7 +2227,8 @@ function buildProgramNodesFromObject(
   progressByObjectId: Map<number, { bestGrade: number | null; isDone: boolean; attempts: number; lastActivity: string | null }>,
   xpByObjectId: Map<number, number>,
   progressRestricted: boolean,
-  onCountNode?: (type: string) => void
+  onCountNode?: (type: string) => void,
+  relationAttrs: Record<string, any> | null = null
 ): PiscineProgramNode {
   const objId = Number(node.id);
   const attrs = parseAttrs(node.attrs);
@@ -2245,7 +2253,8 @@ function buildProgramNodesFromObject(
         progressByObjectId,
         xpByObjectId,
         progressRestricted,
-        onCountNode
+        onCountNode,
+        parseAttrs(rel.attrs)
       );
     });
 
@@ -2274,6 +2283,7 @@ function buildProgramNodesFromObject(
     path: nodePath,
     description: extractDescription(attrs),
     attrs,
+    relationAttrs,
     validationHint: buildValidationHint(attrs),
     availabilityFrom: null,
     availabilityTo: null,
@@ -2373,6 +2383,7 @@ export async function fetchPiscineProgram(
       path: se.path,
       description: extractDescription(se.attrs),
       attrs: se.attrs,
+      relationAttrs: null,
       validationHint: buildValidationHint(se.attrs),
       availabilityFrom: null,
       availabilityTo: null,
@@ -2480,11 +2491,16 @@ export async function fetchPiscineObjectDetail(
   if (resolvedParentId && resolvedParentId !== objectId) {
     const parentTreeRes = await fetchObjectTreeById(resolvedParentId, signal);
     if (parentTreeRes.rootObject) {
-      if (!parents.some((p) => p.id === Number(parentTreeRes.rootObject.id))) {
+      const parentAttrs = parseAttrs(parentTreeRes.rootObject.attrs);
+      const existingParent = parents.find((p) => p.id === Number(parentTreeRes.rootObject.id));
+      if (existingParent) {
+        existingParent.attrs = parentAttrs;
+      } else {
         parents.unshift({
           id: Number(parentTreeRes.rootObject.id),
           name: String(parentTreeRes.rootObject.name || `Subject #${resolvedParentId}`),
           type: String(parentTreeRes.rootObject.type || "subject").toLowerCase(),
+          attrs: parentAttrs,
         });
       }
       if (Array.isArray(parentTreeRes.rootObject.children)) {
@@ -2539,7 +2555,9 @@ export async function fetchPiscineObjectDetail(
         resolvedParentId,
         userRecs.progressByObjectId,
         userRecs.xpByObjectId,
-        progressRestricted
+        progressRestricted,
+        undefined,
+        parseAttrs(rel.attrs)
       );
     });
 

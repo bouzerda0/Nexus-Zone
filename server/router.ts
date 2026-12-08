@@ -10,6 +10,7 @@ import { adminRouter } from "./routers/admin.js";
 import { notificationsRouter } from "./routers/notifications.js";
 import { TalentsRouter } from "./routers/talents.js";
 import { squadsRouter } from "./routers/squads.js";
+import { piscineRunnerRouter } from "./routers/piscineRunner.js";
 import { createRouter, publicQuery } from "./middleware.js";
 
 export const appRouter = createRouter({
@@ -26,6 +27,7 @@ export const appRouter = createRouter({
   notifications: notificationsRouter,
   Talents: TalentsRouter,
   squads: squadsRouter,
+  piscineRunner: piscineRunnerRouter,
 });
 
 export type AppRouter = typeof appRouter;

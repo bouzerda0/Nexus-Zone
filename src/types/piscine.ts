@@ -79,6 +79,7 @@ export interface PiscineProgramNode {
   path: string | null;
   description: string | null;
   attrs: Record<string, any> | null;
+  relationAttrs?: Record<string, any> | null;
   validationHint: string | null;
   availabilityFrom: string | null;
   availabilityTo: string | null;
@@ -169,6 +170,7 @@ export interface PiscineObjectParentRef {
   id: number;
   name: string;
   type: string;
+  attrs?: Record<string, any> | null;
 }
 
 export interface PiscineObjectAttempt {

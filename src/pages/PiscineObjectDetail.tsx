@@ -7,17 +7,22 @@ import {
   ArrowUpRight,
   BookOpen,
   Calendar,
-  Code2,
+  CheckCircle2,
+  ChevronDown,
+  ChevronRight,
+  CircleDot,
   Download,
   ExternalLink,
   FileCode2,
   FileText,
   FolderOpen,
+  Layers,
   ListChecks,
   ListTree,
   RefreshCw,
   ShieldAlert,
   Terminal,
+  XCircle,
 } from "lucide-react";
 import { ErrorBoundary } from "@/components/ErrorBoundary";
 import { Skeleton } from "@/components/Skeleton";
@@ -41,6 +46,7 @@ import {
 import {
   formatNodeTitle,
   formatNodeTypeLabel,
+  getPiscineNodeTypeTheme,
 } from "@/components/piscine/piscine-format";
 import {
   PISCINE_BTN_PRIMARY,
@@ -53,6 +59,12 @@ import {
   PiscineTypeLabel,
 } from "@/components/piscine/PiscineUI";
 import { SubjectMarkdownViewer } from "@/components/piscine/SubjectMarkdownViewer";
+import { ExerciseTestRunner } from "@/components/piscine/ExerciseTestRunner";
+import { ResizableWorkspace } from "@/components/piscine/ResizableSplitPane";
+import {
+  isCheckpointNodeType,
+  sliceCheckpointIntoLevels,
+} from "@/components/piscine/checkpoint-levels";
 import type { PiscineProgramNode } from "@/types/piscine";
 import type { GithubSubjectFile } from "@/types/piscine-github";
 
@@ -112,9 +124,11 @@ function PiscineObjectDetailView({ mode }: { mode: "subject" | "exercise" }) {
   const TechIcon = theme.Icon;
 
   const [selectedFilePath, setSelectedFilePath] = useState<string | null>(null);
+  const [collapsedLevels, setCollapsedLevels] = useState<Record<string, boolean>>({});
 
   useEffect(() => {
     setSelectedFilePath(null);
+    setCollapsedLevels({});
   }, [numericObjectId]);
 
   const {
@@ -180,6 +194,26 @@ function PiscineObjectDetailView({ mode }: { mode: "subject" | "exercise" }) {
         : githubSubject?.headings ?? [],
     [alternateFileQueryPath, alternateMarkdown, githubSubject]
   );
+
+  const isCheckpointSubject = detail ? isCheckpointNodeType(detail.object.type) : false;
+  const checkpointLevels = useMemo(() => {
+    if (!detail || !isCheckpointSubject || detail.children.length === 0) return [];
+    return sliceCheckpointIntoLevels(detail.children, detail.object.attrs);
+  }, [detail, isCheckpointSubject]);
+
+  const isCheckpointParent = Boolean(
+    primaryParent && isCheckpointNodeType(primaryParent.type)
+  );
+  const sidebarCheckpointLevels = useMemo(() => {
+    if (!detail) return [];
+    if (isCheckpointSubject && detail.children.length > 0) {
+      return checkpointLevels;
+    }
+    if (isCheckpointParent && detail.siblings.length > 0) {
+      return sliceCheckpointIntoLevels(detail.siblings, primaryParent?.attrs ?? null);
+    }
+    return [];
+  }, [detail, isCheckpointSubject, checkpointLevels, isCheckpointParent, primaryParent]);
 
   if (!numericObjectId) {
     return (
@@ -264,7 +298,15 @@ function PiscineObjectDetailView({ mode }: { mode: "subject" | "exercise" }) {
   const activeFileMeta =
     githubFiles.find((f) => f.path === activeFilePath) ?? null;
 
+  const isExercise = mode === "exercise" || object.type.toLowerCase().includes("exercise");
+  const objectTypeTheme = getPiscineNodeTypeTheme(isExercise ? "exercise" : object.type);
+  const ObjectTypeIcon = objectTypeTheme.Icon;
+  const validatedChildrenCount = children.filter((c) => c.userStatus === "validated").length;
+  const childrenPct =
+    children.length > 0 ? Math.round((validatedChildrenCount / children.length) * 100) : 0;
+
   const hasLeftNav =
+    isExercise ||
     activeHeadings.length > 1 ||
     markdownFiles.length > 1 ||
     assetFiles.length > 0 ||
@@ -280,8 +322,130 @@ function PiscineObjectDetailView({ mode }: { mode: "subject" | "exercise" }) {
       ? alternateError.message
       : null;
 
+  const contextualSpecsCards = (
+    <>
+      {/* Specifications */}
+      <PiscineGlassCard className="p-5" index={2}>
+        <div className="space-y-3.5">
+          <h3 className="text-sm font-semibold text-slate-900 dark:text-white">
+            Specifications
+          </h3>
+
+          <dl className="divide-y divide-slate-200/70 dark:divide-white/[0.07] text-xs">
+            {metadata.technicalSpecs.length > 0 ? (
+              metadata.technicalSpecs.map((spec) => (
+                <div
+                  key={spec.label}
+                  className="flex items-center justify-between gap-3 py-2 first:pt-0 last:pb-0"
+                >
+                  <dt className="text-slate-500 dark:text-slate-400">{spec.label}</dt>
+                  <dd className="font-medium text-slate-900 dark:text-slate-100 text-right tabular-nums">
+                    {spec.value}
+                  </dd>
+                </div>
+              ))
+            ) : (
+              <>
+                <div className="flex items-center justify-between gap-3 py-2 first:pt-0">
+                  <dt className="text-slate-500 dark:text-slate-400">Type</dt>
+                  <dd className="font-medium text-slate-900 dark:text-slate-100 text-right">
+                    {formatNodeTypeLabel(object.type)}
+                  </dd>
+                </div>
+                <div className="flex items-center justify-between gap-3 py-2 last:pb-0">
+                  <dt className="text-slate-500 dark:text-slate-400">Track</dt>
+                  <dd className="font-medium text-slate-900 dark:text-slate-100 text-right">
+                    {piscineName}
+                  </dd>
+                </div>
+              </>
+            )}
+          </dl>
+
+          {availability && (availability.from || availability.to) && (
+            <div className="pt-3 border-t border-slate-200/70 dark:border-white/[0.08] text-xs space-y-1">
+              <div className="flex items-center gap-1.5 font-medium text-slate-700 dark:text-slate-300">
+                <Calendar size={13} aria-hidden="true" />
+                <span>Availability Window</span>
+              </div>
+              <p className="text-slate-500 dark:text-slate-400 tabular-nums">
+                {formatShortDate(availability.from)}
+                {availability.to ? ` – ${formatShortDate(availability.to)}` : ""}
+              </p>
+            </div>
+          )}
+        </div>
+      </PiscineGlassCard>
+
+      {/* Expected Files */}
+      {metadata.expectedFiles.length > 0 && (
+        <PiscineGlassCard className="p-5" index={3}>
+          <div className="space-y-3">
+            <div className="flex items-center gap-2 text-sm font-semibold text-slate-900 dark:text-white">
+              <FileCode2 size={15} className="text-cyan-600 dark:text-cyan-400" aria-hidden="true" />
+              <span>Expected Files</span>
+            </div>
+            <div className="flex flex-wrap gap-1.5">
+              {metadata.expectedFiles.map((file) => (
+                <code
+                  key={file}
+                  className="text-xs font-mono px-2.5 py-1 rounded-lg bg-white/60 dark:bg-slate-950/50 text-slate-800 dark:text-cyan-300 border border-slate-200/80 dark:border-white/10"
+                >
+                  {file}
+                </code>
+              ))}
+            </div>
+          </div>
+        </PiscineGlassCard>
+      )}
+
+      {/* Allowed Functions */}
+      {metadata.allowedFunctions.length > 0 && (
+        <PiscineGlassCard className="p-5" index={4}>
+          <div className="space-y-3">
+            <div className="flex items-center gap-2 text-sm font-semibold text-slate-900 dark:text-white">
+              <Terminal size={15} className="text-sky-600 dark:text-sky-400" aria-hidden="true" />
+              <span>Allowed Functions</span>
+            </div>
+            <div className="flex flex-wrap gap-1.5">
+              {metadata.allowedFunctions.map((fn) => (
+                <code
+                  key={fn}
+                  className="text-xs font-mono px-2 py-0.5 rounded-lg bg-white/60 dark:bg-slate-950/50 text-slate-700 dark:text-slate-300 border border-slate-200/80 dark:border-white/10"
+                >
+                  {fn}
+                </code>
+              ))}
+            </div>
+          </div>
+        </PiscineGlassCard>
+      )}
+
+      {/* Additional Attributes */}
+      {metadata.extraAttributes.length > 0 && (
+        <PiscineGlassCard className="p-5" index={5}>
+          <div className="space-y-3">
+            <h3 className="text-sm font-semibold text-slate-900 dark:text-white">
+              Additional Details
+            </h3>
+            <dl className="space-y-2 text-xs">
+              {metadata.extraAttributes.map((attr) => (
+                <div key={attr.key} className="flex items-start justify-between gap-2">
+                  <dt className="font-mono text-slate-500 dark:text-slate-400">{attr.key}</dt>
+                  <dd className="text-slate-800 dark:text-slate-200 text-right break-all">
+                    {attr.value}
+                  </dd>
+                </div>
+              ))}
+            </dl>
+          </div>
+        </PiscineGlassCard>
+      )}
+    </>
+  );
+
   return (
-    <PiscinePageShell className="space-y-6 max-w-[1360px]">
+    <PiscinePageShell className={`space-y-6 ${isExercise ? "max-w-[1680px]" : "max-w-[1440px]"}`}>
       {/* Breadcrumbs & Back Controls */}
       <PiscineBreadcrumbs
         items={[
@@ -317,17 +481,21 @@ function PiscineObjectDetailView({ mode }: { mode: "subject" | "exercise" }) {
         }
       />
 
-      {/* Compact Subject / Exercise Header */}
-      <PiscineGlassCard className="p-5 sm:p-6">
+      {/* Compact Subject / Exercise / Checkpoint / Raid Header */}
+      <PiscineGlassCard className={`p-5 sm:p-6 ${objectTypeTheme.cardAccentClass}`}>
         <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-5">
           <div className="flex items-start gap-4 min-w-0">
             <div
-              className={`w-12 h-12 rounded-xl border flex items-center justify-center shrink-0 ${theme.surfaceTintClass}`}
+              className={`w-12 h-12 rounded-2xl border flex items-center justify-center shrink-0 ${
+                objectTypeTheme.kind === "module"
+                  ? theme.surfaceTintClass
+                  : objectTypeTheme.iconBoxClass
+              }`}
             >
-              {mode === "exercise" ? (
-                <Code2 size={22} className={theme.textClass} />
-              ) : (
+              {objectTypeTheme.kind === "module" ? (
                 <TechIcon size={24} className={theme.textClass} />
+              ) : (
+                <ObjectTypeIcon size={22} aria-hidden="true" />
               )}
             </div>
 
@@ -335,7 +503,7 @@ function PiscineObjectDetailView({ mode }: { mode: "subject" | "exercise" }) {
               <div className="flex flex-wrap items-center gap-2 text-xs text-slate-500 dark:text-slate-400">
                 <span className={`font-medium ${theme.textClass}`}>{piscineName}</span>
                 <span aria-hidden="true">·</span>
-                <span>{formatNodeTypeLabel(object.type)}</span>
+                <PiscineTypeLabel type={isExercise ? "exercise" : object.type} />
                 <PiscineStatusIndicator
                   status={userProgress.status}
                   grade={userProgress.bestGrade}
@@ -343,7 +511,7 @@ function PiscineObjectDetailView({ mode }: { mode: "subject" | "exercise" }) {
                 />
               </div>
 
-              <h1 className="text-2xl sm:text-3xl font-semibold tracking-tight text-slate-900 dark:text-white capitalize mt-0.5">
+              <h1 className="text-2xl sm:text-3xl font-semibold tracking-tight text-slate-900 dark:text-white capitalize mt-1">
                 {displayName}
               </h1>
 
@@ -356,7 +524,11 @@ function PiscineObjectDetailView({ mode }: { mode: "subject" | "exercise" }) {
           </div>
 
           <div
-            className={`grid grid-cols-2 sm:grid-cols-4 divide-y sm:divide-y-0 sm:divide-x divide-slate-200/70 dark:divide-white/[0.08] ${PISCINE_SUBSURFACE} shrink-0`}
+            className={`grid grid-cols-2 ${
+              isCheckpointSubject && checkpointLevels.length > 0
+                ? "sm:grid-cols-5"
+                : "sm:grid-cols-4"
+            } divide-y sm:divide-y-0 sm:divide-x divide-slate-200/70 dark:divide-white/[0.08] ${PISCINE_SUBSURFACE} shrink-0`}
           >
             <DetailMetric
               label="Best Grade"
@@ -371,6 +543,12 @@ function PiscineObjectDetailView({ mode }: { mode: "subject" | "exercise" }) {
               value={userProgress.xpEarned > 0 ? formatPiscineXp(userProgress.xpEarned) : "0 B"}
             />
             <DetailMetric label="Attempts" value={String(userProgress.attemptsCount)} />
+            {isCheckpointSubject && checkpointLevels.length > 0 && (
+              <DetailMetric
+                label="Levels"
+                value={String(checkpointLevels.length)}
+              />
+            )}
             <DetailMetric
               label={children.length > 0 ? "Exercises" : "Last Active"}
               value={
@@ -380,19 +558,36 @@ function PiscineObjectDetailView({ mode }: { mode: "subject" | "exercise" }) {
                   ? formatShortDate(userProgress.lastActivity)
                   : "—"
               }
+              className={
+                isCheckpointSubject && checkpointLevels.length > 0
+                  ? "col-span-2 sm:col-span-1"
+                  : ""
+              }
             />
           </div>
         </div>
       </PiscineGlassCard>
 
-      {/* Main 3-Region Documentation Layout */}
-      <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
-        {/* Left Navigation: Table of Contents, Subject Files, Exercises */}
-        {hasLeftNav && (
-          <aside
-            aria-label="Subject navigation"
-            className="lg:col-span-3 lg:order-1 order-2 space-y-4 lg:sticky lg:top-20"
-          >
+      {/* Main 3-Region Resizable Workspace */}
+      <ResizableWorkspace
+        storageKey={
+          isExercise
+            ? "nexus_piscine_workspace_split:exercise"
+            : "nexus_piscine_workspace_split:subject"
+        }
+        defaultLeftPct={isExercise ? 19 : 22}
+        defaultRightPct={isExercise ? 43 : 24}
+        minLeftPct={14}
+        maxLeftPct={34}
+        minCenterPct={24}
+        minRightPct={isExercise ? 28 : 20}
+        maxRightPct={isExercise ? 60 : 40}
+        defaultRightHeightClass={
+          isExercise ? "lg:h-[calc(100vh-7.5rem)] min-h-[540px]" : ""
+        }
+        leftPanel={
+          hasLeftNav ? (
+            <aside aria-label="Subject navigation" className="space-y-4">
             {/* Table of Contents */}
             {activeHeadings.length > 1 && (
               <PiscineGlassCard className="p-4" index={1}>
@@ -499,28 +694,107 @@ function PiscineObjectDetailView({ mode }: { mode: "subject" | "exercise" }) {
                       : `In This Subject (${siblings.length})`}
                   </h3>
 
-                  <div className="space-y-1 max-h-[300px] overflow-y-auto pr-1">
-                    {(children.length > 0 ? children : siblings).map((item, idx) => {
-                      const isCurrent = item.id === object.id;
-                      const navParentId = children.length > 0 ? object.id : primaryParent?.id ?? null;
-                      return (
-                        <Link
-                          key={item.key}
-                          to={getProgramNodeRoute(piscineSlug, item, navParentId)}
-                          className={`flex items-center justify-between gap-2 px-2.5 py-1.5 rounded-lg text-xs transition-colors no-underline ${
-                            isCurrent
-                              ? "bg-cyan-500/12 text-cyan-700 dark:text-cyan-300 font-semibold border border-cyan-500/25"
-                              : "text-slate-700 dark:text-slate-300 hover:bg-slate-100/70 dark:hover:bg-white/[0.06] border border-transparent"
-                          }`}
-                        >
-                          <span className="truncate capitalize tabular-nums">
-                            {String(idx + 1).padStart(2, "0")}. {formatNodeTitle(item.name)}
-                          </span>
-                          <ArrowRight size={12} className="shrink-0 opacity-60" aria-hidden="true" />
-                        </Link>
-                      );
-                    })}
-                  </div>
+                  {sidebarCheckpointLevels.length > 0 ? (
+                    <div className="space-y-3 max-h-[380px] overflow-y-auto pr-1">
+                      {sidebarCheckpointLevels.map((lvl) => (
+                        <div key={lvl.key} className="space-y-1">
+                          <div className="flex items-center justify-between gap-2 px-1 text-[11px]">
+                            <span className="inline-flex items-center gap-1.5 font-semibold text-slate-700 dark:text-slate-200">
+                              <span>{lvl.label}</span>
+                              {lvl.difficulty !== null && (
+                                <span className="px-1.5 py-0.5 rounded bg-slate-200/70 dark:bg-white/[0.07] font-mono text-[10px] text-slate-500 dark:text-slate-400">
+                                  Diff {lvl.difficulty}
+                                </span>
+                              )}
+                            </span>
+                            <span className="inline-flex items-center gap-1 tabular-nums text-[10px] text-slate-500 dark:text-slate-400">
+                              <span>
+                                {lvl.validatedCount}/{lvl.totalCount}
+                              </span>
+                              {lvl.status === "completed" && (
+                                <CheckCircle2 size={11} className="text-emerald-500" aria-hidden="true" />
+                              )}
+                            </span>
+                          </div>
+                          <div className="space-y-1">
+                            {lvl.exercises.map((item, idx) => {
+                              const isCurrent = item.id === object.id;
+                              const navParentId =
+                                children.length > 0 ? object.id : primaryParent?.id ?? null;
+                              const statusDotClass =
+                                item.userStatus === "validated"
+                                  ? "bg-emerald-500"
+                                  : item.userStatus === "failed"
+                                  ? "bg-rose-500"
+                                  : item.userStatus === "in_progress"
+                                  ? "bg-amber-500"
+                                  : "bg-slate-400/50 dark:bg-slate-600";
+                              return (
+                                <Link
+                                  key={item.key}
+                                  to={getProgramNodeRoute(piscineSlug, item, navParentId)}
+                                  className={`flex items-center justify-between gap-2 px-2.5 py-1.5 rounded-xl text-xs transition-all no-underline ${
+                                    isCurrent
+                                      ? "bg-cyan-500/12 text-cyan-700 dark:text-cyan-300 font-semibold border border-cyan-500/30 shadow-xs"
+                                      : "bg-white/40 dark:bg-white/[0.03] text-slate-700 dark:text-slate-300 hover:bg-white/80 dark:hover:bg-white/[0.07] border border-slate-200/60 dark:border-white/[0.06] hover:border-cyan-500/25"
+                                  }`}
+                                >
+                                  <span className="inline-flex items-center gap-2 min-w-0">
+                                    <span
+                                      className={`w-1.5 h-1.5 rounded-full shrink-0 ${statusDotClass}`}
+                                      aria-hidden="true"
+                                    />
+                                    <span className="truncate capitalize tabular-nums">
+                                      {String(lvl.orderOffset + idx + 1).padStart(2, "0")}.{" "}
+                                      {formatNodeTitle(item.name)}
+                                    </span>
+                                  </span>
+                                  <ArrowRight size={12} className="shrink-0 opacity-60" aria-hidden="true" />
+                                </Link>
+                              );
+                            })}
+                          </div>
+                        </div>
+                      ))}
+                    </div>
+                  ) : (
+                    <div className="space-y-1.5 max-h-[300px] overflow-y-auto pr-1">
+                      {(children.length > 0 ? children : siblings).map((item, idx) => {
+                        const isCurrent = item.id === object.id;
+                        const navParentId = children.length > 0 ? object.id : primaryParent?.id ?? null;
+                        const statusDotClass =
+                          item.userStatus === "validated"
+                            ? "bg-emerald-500"
+                            : item.userStatus === "failed"
+                            ? "bg-rose-500"
+                            : item.userStatus === "in_progress"
+                            ? "bg-amber-500"
+                            : "bg-slate-400/50 dark:bg-slate-600";
+                        return (
+                          <Link
+                            key={item.key}
+                            to={getProgramNodeRoute(piscineSlug, item, navParentId)}
+                            className={`flex items-center justify-between gap-2 px-3 py-2 rounded-xl text-xs transition-all no-underline ${
+                              isCurrent
+                                ? "bg-cyan-500/12 text-cyan-700 dark:text-cyan-300 font-semibold border border-cyan-500/30 shadow-xs"
+                                : "bg-white/40 dark:bg-white/[0.03] text-slate-700 dark:text-slate-300 hover:bg-white/80 dark:hover:bg-white/[0.07] border border-slate-200/60 dark:border-white/[0.06] hover:border-cyan-500/25"
+                            }`}
+                          >
+                            <span className="inline-flex items-center gap-2 min-w-0">
+                              <span
+                                className={`w-1.5 h-1.5 rounded-full shrink-0 ${statusDotClass}`}
+                                aria-hidden="true"
+                              />
+                              <span className="truncate capitalize tabular-nums">
+                                {String(idx + 1).padStart(2, "0")}. {formatNodeTitle(item.name)}
+                              </span>
+                            </span>
+                            <ArrowRight size={12} className="shrink-0 opacity-60" aria-hidden="true" />
+                          </Link>
+                        );
+                      })}
+                    </div>
+                  )}
 
                   {siblings.length > 1 && (siblingNav.prev || siblingNav.next) && (
                     <div className="grid grid-cols-2 gap-2 pt-2.5 border-t border-slate-200/70 dark:border-white/[0.08]">
@@ -557,16 +831,24 @@ function PiscineObjectDetailView({ mode }: { mode: "subject" | "exercise" }) {
                 </div>
               </PiscineGlassCard>
             )}
+            {isExercise && contextualSpecsCards}
           </aside>
-        )}
-
-        {/* Center Main Documentation Reader */}
-        <main
-          className={`${
-            hasLeftNav ? "lg:col-span-6" : "lg:col-span-8"
-          } order-first lg:order-2 space-y-6 min-w-0`}
-        >
-          {/* Official Subject Documentation */}
+          ) : undefined
+        }
+        centerPanel={
+          <main className="space-y-6 min-w-0">
+          {/* Official Subject Documentation (omitted if Checkpoint has no GitHub README so Levels appear immediately) */}
+          {!(
+            isCheckpointSubject &&
+            checkpointLevels.length > 0 &&
+            !githubLoading &&
+            !alternateLoading &&
+            !githubErrMsg &&
+            !activeMarkdown &&
+            !hasGraphqlSupplemental &&
+            githubSubject &&
+            !githubSubject.match.matched
+          ) && (
           <PiscineGlassCard className="p-5 sm:p-7" index={1}>
             {/* Subtle Document Bar */}
             <div className="flex items-center justify-between gap-3 flex-wrap pb-4 mb-5 border-b border-slate-200/70 dark:border-white/[0.08]">
@@ -781,33 +1063,187 @@ function PiscineObjectDetailView({ mode }: { mode: "subject" | "exercise" }) {
               </div>
             )}
           </PiscineGlassCard>
+          )}
 
-          {/* Child Exercises / Subject Items */}
+          {/* Child Exercises / Checkpoint Levels */}
           {children.length > 0 && (
             <PiscineGlassCard className="overflow-hidden" index={2}>
-              <div className="px-5 py-4 border-b border-slate-200/70 dark:border-white/[0.08] flex items-center justify-between gap-3">
-                <div className="flex items-center gap-2">
-                  <Terminal size={16} className="text-cyan-600 dark:text-cyan-400" aria-hidden="true" />
-                  <h2 className="text-base font-semibold text-slate-900 dark:text-white">
-                    Exercises ({children.length})
-                  </h2>
+              <div className="px-5 py-4 border-b border-slate-200/70 dark:border-white/[0.08] flex flex-wrap items-center justify-between gap-3">
+                <div className="flex items-center gap-2.5">
+                  <div
+                    className={`w-8 h-8 rounded-xl border flex items-center justify-center shrink-0 ${
+                      isCheckpointSubject && checkpointLevels.length > 0
+                        ? "border-amber-500/25 bg-amber-500/10 text-amber-600 dark:text-amber-400"
+                        : "border-cyan-500/25 bg-cyan-500/10 text-cyan-600 dark:text-cyan-400"
+                    }`}
+                  >
+                    {isCheckpointSubject && checkpointLevels.length > 0 ? (
+                      <Layers size={15} aria-hidden="true" />
+                    ) : (
+                      <Terminal size={15} aria-hidden="true" />
+                    )}
+                  </div>
+                  <div>
+                    <h2 className="text-base font-semibold text-slate-900 dark:text-white">
+                      {isCheckpointSubject && checkpointLevels.length > 0
+                        ? `Checkpoint Levels (${checkpointLevels.length})`
+                        : `Exercises (${children.length})`}
+                    </h2>
+                    <p className="text-xs text-slate-500 dark:text-slate-400">
+                      {isCheckpointSubject && checkpointLevels.length > 0
+                        ? `${children.length} exercises sliced across ${checkpointLevels.length} progressive ${
+                            checkpointLevels.length === 1 ? "level" : "levels"
+                          }`
+                        : "Select any exercise card to open instructions and run tests"}
+                    </p>
+                  </div>
                 </div>
-                <span className="text-xs text-slate-500 dark:text-slate-400">
-                  Select an exercise to open
-                </span>
+
+                <div className="flex items-center gap-3 flex-wrap">
+                  {isCheckpointSubject && checkpointLevels.length > 1 && (
+                    <div className="flex items-center gap-1 text-xs text-slate-500 dark:text-slate-400">
+                      <button
+                        type="button"
+                        onClick={() => setCollapsedLevels({})}
+                        className="px-2 py-1 rounded-lg hover:bg-slate-100 dark:hover:bg-white/[0.06] hover:text-slate-900 dark:hover:text-white transition-colors cursor-pointer whitespace-nowrap"
+                      >
+                        Expand all
+                      </button>
+                      <span aria-hidden="true" className="text-slate-300 dark:text-slate-700">
+                        /
+                      </span>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          const allCollapsed: Record<string, boolean> = {};
+                          checkpointLevels.forEach((lvl) => {
+                            allCollapsed[lvl.key] = true;
+                          });
+                          setCollapsedLevels(allCollapsed);
+                        }}
+                        className="px-2 py-1 rounded-lg hover:bg-slate-100 dark:hover:bg-white/[0.06] hover:text-slate-900 dark:hover:text-white transition-colors cursor-pointer whitespace-nowrap"
+                      >
+                        Collapse all
+                      </button>
+                    </div>
+                  )}
+
+                  {validatedChildrenCount > 0 && (
+                    <div className="flex items-center gap-2.5">
+                      <span className="px-2.5 py-1 rounded-full text-xs font-medium bg-emerald-500/12 text-emerald-700 dark:text-emerald-300 border border-emerald-500/25 tabular-nums">
+                        {validatedChildrenCount} / {children.length} Validated
+                      </span>
+                      <div className="hidden sm:block w-20 h-1.5 rounded-full bg-slate-200/80 dark:bg-white/[0.08] overflow-hidden">
+                        <div
+                          className="h-full rounded-full bg-emerald-500 transition-all duration-300"
+                          style={{ width: `${childrenPct}%` }}
+                        />
+                      </div>
+                    </div>
+                  )}
+                </div>
               </div>
 
-              <div className="divide-y divide-slate-200/70 dark:divide-white/[0.07]">
-                {children.map((child, idx) => (
-                  <ChildExerciseRow
-                    key={child.key}
-                    node={child}
-                    order={idx + 1}
-                    slug={piscineSlug}
-                    parentId={object.id}
-                  />
-                ))}
-              </div>
+              {isCheckpointSubject && checkpointLevels.length > 0 ? (
+                <div className="p-4 space-y-3" data-testid="checkpoint-levels-list">
+                  {checkpointLevels.map((lvl) => {
+                    const isLevelCollapsed = Boolean(collapsedLevels[lvl.key]);
+                    const levelFrameStyle =
+                      lvl.status === "completed"
+                        ? "border-emerald-500/35 bg-emerald-500/[0.04] dark:bg-emerald-500/[0.05]"
+                        : lvl.status === "in_progress"
+                        ? "border-amber-500/30 bg-amber-500/[0.03] dark:bg-amber-500/[0.04]"
+                        : "border-slate-200/80 dark:border-white/[0.08] bg-white/45 dark:bg-slate-950/30";
+                    return (
+                      <section
+                        key={lvl.key}
+                        aria-label={lvl.label}
+                        className={`rounded-2xl border overflow-hidden transition-colors ${levelFrameStyle}`}
+                      >
+                        <button
+                          type="button"
+                          aria-expanded={!isLevelCollapsed}
+                          onClick={() =>
+                            setCollapsedLevels((prev) => ({
+                              ...prev,
+                              [lvl.key]: !prev[lvl.key],
+                            }))
+                          }
+                          className="w-full px-4 py-3 flex items-center justify-between gap-3 text-left hover:bg-white/40 dark:hover:bg-white/[0.03] transition-colors cursor-pointer"
+                        >
+                          <div className="flex items-center gap-2.5 min-w-0">
+                            <span className="text-slate-400 dark:text-slate-500 shrink-0">
+                              {isLevelCollapsed ? (
+                                <ChevronRight size={15} aria-hidden="true" />
+                              ) : (
+                                <ChevronDown size={15} aria-hidden="true" />
+                              )}
+                            </span>
+                            <span className="text-sm font-semibold text-slate-900 dark:text-white tracking-tight">
+                              {lvl.label}
+                            </span>
+                            {lvl.difficulty !== null && (
+                              <span className="px-2 py-0.5 rounded-md text-[11px] font-mono font-medium bg-slate-200/75 dark:bg-white/[0.07] text-slate-600 dark:text-slate-300 border border-slate-300/60 dark:border-white/[0.08] tabular-nums">
+                                Diff {lvl.difficulty}
+                              </span>
+                            )}
+                          </div>
+
+                          <div className="flex items-center gap-2 shrink-0">
+                            <span className="text-xs font-mono font-medium text-slate-600 dark:text-slate-300 tabular-nums">
+                              {lvl.validatedCount}/{lvl.totalCount}
+                            </span>
+                            {lvl.status === "completed" ? (
+                              <CheckCircle2
+                                size={15}
+                                className="text-emerald-500"
+                                aria-label="Level completed"
+                              />
+                            ) : lvl.status === "in_progress" ? (
+                              <CircleDot
+                                size={15}
+                                className="text-amber-500"
+                                aria-label="Level in progress"
+                              />
+                            ) : (
+                              <span
+                                className="w-3.5 h-3.5 rounded-full border border-slate-300 dark:border-slate-600"
+                                aria-hidden="true"
+                              />
+                            )}
+                          </div>
+                        </button>
+
+                        {!isLevelCollapsed && (
+                          <div className="px-3.5 pb-3.5 pt-2 border-t border-slate-200/60 dark:border-white/[0.06] grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-3 gap-2.5">
+                            {lvl.exercises.map((child, idx) => (
+                              <ChildExerciseBubble
+                                key={child.key}
+                                node={child}
+                                order={lvl.orderOffset + idx + 1}
+                                slug={piscineSlug}
+                                parentId={object.id}
+                              />
+                            ))}
+                          </div>
+                        )}
+                      </section>
+                    );
+                  })}
+                </div>
+              ) : (
+                <div className="p-4 grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-3 gap-2.5">
+                  {children.map((child, idx) => (
+                    <ChildExerciseBubble
+                      key={child.key}
+                      node={child}
+                      order={idx + 1}
+                      slug={piscineSlug}
+                      parentId={object.id}
+                    />
+                  ))}
+                </div>
+              )}
             </PiscineGlassCard>
           )}
 
@@ -846,133 +1282,27 @@ function PiscineObjectDetailView({ mode }: { mode: "subject" | "exercise" }) {
             </PiscineGlassCard>
           )}
         </main>
-
-        {/* Right Contextual Rail: Specifications, Expected Files, Allowed Functions, Details */}
-        <aside
-          aria-label="Contextual specifications"
-          className={`${
-            hasLeftNav ? "lg:col-span-3" : "lg:col-span-4"
-          } order-3 space-y-5`}
-        >
-          {/* Specifications */}
-          <PiscineGlassCard className="p-5" index={2}>
-            <div className="space-y-3.5">
-              <h3 className="text-sm font-semibold text-slate-900 dark:text-white">
-                Specifications
-              </h3>
-
-              <dl className="divide-y divide-slate-200/70 dark:divide-white/[0.07] text-xs">
-                {metadata.technicalSpecs.length > 0 ? (
-                  metadata.technicalSpecs.map((spec) => (
-                    <div
-                      key={spec.label}
-                      className="flex items-center justify-between gap-3 py-2 first:pt-0 last:pb-0"
-                    >
-                      <dt className="text-slate-500 dark:text-slate-400">{spec.label}</dt>
-                      <dd className="font-medium text-slate-900 dark:text-slate-100 text-right tabular-nums">
-                        {spec.value}
-                      </dd>
-                    </div>
-                  ))
-                ) : (
-                  <>
-                    <div className="flex items-center justify-between gap-3 py-2 first:pt-0">
-                      <dt className="text-slate-500 dark:text-slate-400">Type</dt>
-                      <dd className="font-medium text-slate-900 dark:text-slate-100 text-right">
-                        {formatNodeTypeLabel(object.type)}
-                      </dd>
-                    </div>
-                    <div className="flex items-center justify-between gap-3 py-2 last:pb-0">
-                      <dt className="text-slate-500 dark:text-slate-400">Track</dt>
-                      <dd className="font-medium text-slate-900 dark:text-slate-100 text-right">
-                        {piscineName}
-                      </dd>
-                    </div>
-                  </>
-                )}
-              </dl>
-
-              {availability && (availability.from || availability.to) && (
-                <div className="pt-3 border-t border-slate-200/70 dark:border-white/[0.08] text-xs space-y-1">
-                  <div className="flex items-center gap-1.5 font-medium text-slate-700 dark:text-slate-300">
-                    <Calendar size={13} aria-hidden="true" />
-                    <span>Availability Window</span>
-                  </div>
-                  <p className="text-slate-500 dark:text-slate-400 tabular-nums">
-                    {formatShortDate(availability.from)}
-                    {availability.to ? ` – ${formatShortDate(availability.to)}` : ""}
-                  </p>
-                </div>
-              )}
-            </div>
-          </PiscineGlassCard>
-
-          {/* Expected Files */}
-          {metadata.expectedFiles.length > 0 && (
-            <PiscineGlassCard className="p-5" index={3}>
-              <div className="space-y-3">
-                <div className="flex items-center gap-2 text-sm font-semibold text-slate-900 dark:text-white">
-                  <FileCode2 size={15} className="text-cyan-600 dark:text-cyan-400" aria-hidden="true" />
-                  <span>Expected Files</span>
-                </div>
-                <div className="flex flex-wrap gap-1.5">
-                  {metadata.expectedFiles.map((file) => (
-                    <code
-                      key={file}
-                      className="text-xs font-mono px-2.5 py-1 rounded-lg bg-white/60 dark:bg-slate-950/50 text-slate-800 dark:text-cyan-300 border border-slate-200/80 dark:border-white/10"
-                    >
-                      {file}
-                    </code>
-                  ))}
-                </div>
-              </div>
-            </PiscineGlassCard>
-          )}
-
-          {/* Allowed Functions */}
-          {metadata.allowedFunctions.length > 0 && (
-            <PiscineGlassCard className="p-5" index={4}>
-              <div className="space-y-3">
-                <div className="flex items-center gap-2 text-sm font-semibold text-slate-900 dark:text-white">
-                  <Terminal size={15} className="text-sky-600 dark:text-sky-400" aria-hidden="true" />
-                  <span>Allowed Functions</span>
-                </div>
-                <div className="flex flex-wrap gap-1.5">
-                  {metadata.allowedFunctions.map((fn) => (
-                    <code
-                      key={fn}
-                      className="text-xs font-mono px-2 py-0.5 rounded-lg bg-white/60 dark:bg-slate-950/50 text-slate-700 dark:text-slate-300 border border-slate-200/80 dark:border-white/10"
-                    >
-                      {fn}
-                    </code>
-                  ))}
-                </div>
-              </div>
-            </PiscineGlassCard>
-          )}
-
-          {/* Additional Attributes */}
-          {metadata.extraAttributes.length > 0 && (
-            <PiscineGlassCard className="p-5" index={5}>
-              <div className="space-y-3">
-                <h3 className="text-sm font-semibold text-slate-900 dark:text-white">
-                  Additional Details
-                </h3>
-                <dl className="space-y-2 text-xs">
-                  {metadata.extraAttributes.map((attr) => (
-                    <div key={attr.key} className="flex items-start justify-between gap-2">
-                      <dt className="font-mono text-slate-500 dark:text-slate-400">{attr.key}</dt>
-                      <dd className="text-slate-800 dark:text-slate-200 text-right break-all">
-                        {attr.value}
-                      </dd>
-                    </div>
-                  ))}
-                </dl>
-              </div>
-            </PiscineGlassCard>
-          )}
-        </aside>
-      </div>
+        }
+        rightPanel={
+          isExercise ? (
+            <aside
+              aria-label="Code and automated tests"
+              className="flex-1 min-h-0 flex flex-col"
+            >
+              <ExerciseTestRunner
+                exerciseName={object.name}
+                trackKey={catalogItem?.techKey || piscineSlug}
+                expectedFiles={metadata.expectedFiles}
+                allowedFunctions={metadata.allowedFunctions}
+              />
+            </aside>
+          ) : (
+            <aside aria-label="Contextual specifications" className="space-y-5">
+              {contextualSpecsCards}
+            </aside>
+          )
+        }
+      />
     </PiscinePageShell>
   );
 }
@@ -1002,9 +1332,17 @@ function AssetDownloadRow({ file }: { file: GithubSubjectFile }) {
   );
 }
 
-function DetailMetric({ label, value }: { label: string; value: string }) {
+function DetailMetric({
+  label,
+  value,
+  className = "",
+}: {
+  label: string;
+  value: string;
+  className?: string;
+}) {
   return (
-    <div className="px-3.5 py-2.5 min-w-[96px]">
+    <div className={`px-3.5 py-2.5 min-w-[96px] ${className}`}>
       <p className="text-[11px] font-medium text-slate-500 dark:text-slate-400 whitespace-nowrap">
         {label}
       </p>
@@ -1015,7 +1353,7 @@ function DetailMetric({ label, value }: { label: string; value: string }) {
   );
 }
 
-function ChildExerciseRow({
+function ChildExerciseBubble({
   node,
   order,
   slug,
@@ -1027,51 +1365,88 @@ function ChildExerciseRow({
   parentId: number;
 }) {
   const targetHref = getProgramNodeRoute(slug, node, parentId);
+  const typeTheme = getPiscineNodeTypeTheme(node.type);
+
+  const statusBubbleStyle =
+    node.userStatus === "validated"
+      ? "bg-emerald-500/[0.07] dark:bg-emerald-500/[0.08] border-emerald-500/30 hover:border-emerald-400/55"
+      : node.userStatus === "failed"
+      ? "bg-rose-500/[0.06] dark:bg-rose-500/[0.08] border-rose-500/30 hover:border-rose-400/55"
+      : node.userStatus === "in_progress"
+      ? "bg-amber-500/[0.06] dark:bg-amber-500/[0.08] border-amber-500/30 hover:border-amber-400/55"
+      : "bg-white/65 dark:bg-slate-950/40 border-slate-200/80 dark:border-white/[0.09] hover:border-cyan-400/45 dark:hover:border-cyan-400/35";
 
   return (
     <Link
       to={targetHref}
-      className="group flex flex-col sm:flex-row sm:items-center justify-between gap-2.5 px-5 py-3.5 hover:bg-slate-50/70 dark:hover:bg-white/[0.04] transition-colors duration-150 no-underline"
+      className={`group flex flex-col justify-between gap-2 p-3 rounded-xl border backdrop-blur-md transition-all duration-200 hover:-translate-y-0.5 hover:shadow-[0_8px_20px_rgba(15,23,42,0.08)] dark:hover:shadow-[0_8px_22px_rgba(0,0,0,0.32)] no-underline ${statusBubbleStyle}`}
     >
-      <div className="flex items-start gap-3 min-w-0">
-        <span className="w-6 text-xs font-mono font-medium text-slate-400 dark:text-slate-500 tabular-nums pt-0.5 shrink-0">
-          {String(order).padStart(2, "0")}
-        </span>
+      <div className="flex items-center justify-between gap-2">
+        <div className="flex items-center gap-2 min-w-0">
+          <span
+            className={`w-6 h-6 rounded-full text-[11px] font-mono font-semibold flex items-center justify-center shrink-0 tabular-nums border ${
+              node.userStatus === "validated"
+                ? "bg-emerald-500/15 border-emerald-500/30 text-emerald-600 dark:text-emerald-300"
+                : node.userStatus === "failed"
+                ? "bg-rose-500/15 border-rose-500/30 text-rose-600 dark:text-rose-300"
+                : node.userStatus === "in_progress"
+                ? "bg-amber-500/15 border-amber-500/30 text-amber-600 dark:text-amber-300"
+                : "bg-slate-100/90 dark:bg-white/[0.06] border-slate-200/80 dark:border-white/10 text-slate-600 dark:text-slate-300"
+            }`}
+          >
+            {String(order).padStart(2, "0")}
+          </span>
 
-        <div className="min-w-0">
-          <div className="flex items-center gap-2 flex-wrap">
-            <span className="text-sm font-medium text-slate-900 dark:text-slate-100 group-hover:text-cyan-600 dark:group-hover:text-cyan-400 transition-colors capitalize">
-              {formatNodeTitle(node.name)}
-            </span>
-            <PiscineTypeLabel type={node.type} />
-          </div>
-
-          {node.description && (
-            <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5 line-clamp-1">
-              {node.description}
-            </p>
-          )}
+          <h3 className="text-[13px] font-semibold text-slate-900 dark:text-slate-100 group-hover:text-cyan-600 dark:group-hover:text-cyan-300 transition-colors capitalize truncate">
+            {formatNodeTitle(node.name)}
+          </h3>
         </div>
+
+        <span className="shrink-0">
+          {node.userStatus === "validated" ? (
+            <CheckCircle2 size={14} className="text-emerald-500" aria-label="Validated" />
+          ) : node.userStatus === "failed" ? (
+            <XCircle size={14} className="text-rose-500" aria-label="Needs retry" />
+          ) : node.userStatus === "in_progress" ? (
+            <CircleDot size={14} className="text-amber-500" aria-label="In progress" />
+          ) : (
+            <ArrowUpRight
+              size={13}
+              className="text-slate-400 dark:text-slate-500 group-hover:text-cyan-500 group-hover:translate-x-0.5 group-hover:-translate-y-0.5 transition-all"
+              aria-hidden="true"
+            />
+          )}
+        </span>
       </div>
 
-      <div className="flex items-center gap-3 shrink-0 self-end sm:self-center">
-        {node.xpAmount !== null && node.xpAmount > 0 && (
-          <span className="text-xs font-medium text-slate-500 dark:text-slate-400 tabular-nums">
-            +{formatPiscineXp(node.xpAmount)}
-          </span>
-        )}
-        <PiscineStatusIndicator
-          status={node.userStatus}
-          grade={node.userGrade}
-          attempts={node.userAttempts}
-        />
-        <span className="inline-flex items-center gap-1 text-xs font-medium text-slate-400 dark:text-slate-500 group-hover:text-cyan-600 dark:group-hover:text-cyan-400 transition-colors">
-          <span>Open</span>
-          <ArrowUpRight
-            size={14}
-            className="group-hover:translate-x-0.5 group-hover:-translate-y-0.5 transition-transform duration-150"
-          />
+      {node.description && (
+        <p className="text-[11px] text-slate-500 dark:text-slate-400 line-clamp-1 leading-snug">
+          {node.description}
+        </p>
+      )}
+
+      <div className="flex items-center justify-between gap-2 pt-1.5 border-t border-slate-200/60 dark:border-white/[0.07] text-[11px]">
+        <span className="text-slate-500 dark:text-slate-400 tabular-nums truncate">
+          {node.userStatus === "validated" && node.userGrade !== null && node.userGrade !== undefined
+            ? `Validated · ${Math.round(node.userGrade * 100)}%`
+            : node.userStatus === "failed"
+            ? "Needs Retry"
+            : node.userStatus === "in_progress"
+            ? "In progress"
+            : typeTheme.label}
         </span>
+
+        <div className="flex items-center gap-1.5 ml-auto tabular-nums shrink-0">
+          {node.xpAmount !== null && node.xpAmount > 0 && (
+            <span className="px-2 py-0.5 rounded-full text-[10px] font-medium bg-white/70 dark:bg-white/[0.06] border border-slate-200/70 dark:border-white/[0.08] text-slate-600 dark:text-slate-300">
+              +{formatPiscineXp(node.xpAmount)}
+            </span>
+          )}
+          <span className="inline-flex items-center gap-0.5 text-[11px] font-semibold text-cyan-600 dark:text-cyan-400">
+            <span>Open</span>
+            <ArrowUpRight size={11} aria-hidden="true" />
+          </span>
+        </div>
       </div>
     </Link>
   );
