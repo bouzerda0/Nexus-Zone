@@ -36,7 +36,7 @@ export class CloudflareChallengeError extends Error {
 
 type SyncMode = "fetch" | "playwright";
 
-interface WorkerConfig {
+export interface WorkerConfig {
   mode: SyncMode;
   zone01Cookie: string;
   zone01ProfileUsername: string;
@@ -65,6 +65,76 @@ export function resolvePlaywrightProfilePaths(rawProfileEnv?: string): {
   return {
     profileDir: resolved,
     storageStatePath: path.join(resolved, "storage-state.json"),
+  };
+}
+
+/**
+ * Server-side variant of loadWorkerConfig: never reads CLI args (the server's
+ * argv is not the sync worker's), and auto-selects Playwright mode when
+ * profile credentials are present so expired Zone01 sessions re-authenticate
+ * automatically.
+ */
+export function loadWorkerConfigForServer(): WorkerConfig {
+  const zone01ProfileUsername = process.env.ZONE01_PROFILE_USERNAME?.trim() ?? "";
+  const zone01ProfilePassword = process.env.ZONE01_PROFILE_PASSWORD?.trim() ?? "";
+  const zone01Cookie = process.env.ZONE01_COOKIE?.trim() ?? "";
+  const mapSyncSecret = process.env.MAP_SYNC_SECRET?.trim() ?? "";
+
+  if (!mapSyncSecret) {
+    throw new Error("Missing MAP_SYNC_SECRET in environment.");
+  }
+
+  const requestedMode =
+    process.env.ZONE01_SYNC_MODE?.trim().toLowerCase() === "playwright"
+      ? "playwright"
+      : process.env.ZONE01_SYNC_MODE?.trim().toLowerCase() === "fetch"
+      ? "fetch"
+      : zone01ProfileUsername && zone01ProfilePassword
+      ? "playwright"
+      : "fetch";
+
+  if (requestedMode === "fetch" && !zone01Cookie) {
+    throw new Error(
+      "Built-in sync needs either ZONE01_COOKIE (fetch mode) or ZONE01_PROFILE_USERNAME + ZONE01_PROFILE_PASSWORD (playwright mode)."
+    );
+  }
+
+  const base = loadWorkerConfigWithMode(requestedMode);
+  return base;
+}
+
+function loadWorkerConfigWithMode(modeArg: SyncMode): WorkerConfig {
+  const zone01Cookie = process.env.ZONE01_COOKIE?.trim() ?? "";
+  const zone01ProfileUsername = process.env.ZONE01_PROFILE_USERNAME?.trim() ?? "";
+  const zone01ProfilePassword = process.env.ZONE01_PROFILE_PASSWORD?.trim() ?? "";
+  const mapSyncSecret = process.env.MAP_SYNC_SECRET?.trim() ?? "";
+  const zone01NextAction =
+    process.env.ZONE01_NEXT_ACTION?.trim() || DEFAULT_NEXT_ACTION;
+  const zone01UserAgent =
+    process.env.ZONE01_USER_AGENT?.trim() || DEFAULT_USER_AGENT;
+  const nexusSyncUrl =
+    process.env.NEXUS_SYNC_URL?.trim() || DEFAULT_SYNC_URL;
+
+  const { profileDir, storageStatePath } = resolvePlaywrightProfilePaths(
+    process.env.ZONE01_PLAYWRIGHT_PROFILE ||
+      process.env.ZONE01_PLAYWRIGHT_PROFILE_DIR
+  );
+
+  const playwrightHeadless =
+    process.env.ZONE01_PLAYWRIGHT_HEADLESS?.trim().toLowerCase() !== "false";
+
+  return {
+    mode: modeArg,
+    zone01Cookie,
+    zone01ProfileUsername,
+    zone01ProfilePassword,
+    zone01NextAction,
+    zone01UserAgent,
+    nexusSyncUrl,
+    mapSyncSecret,
+    playwrightProfileDir: profileDir,
+    playwrightStorageStatePath: storageStatePath,
+    playwrightHeadless,
   };
 }
 
@@ -276,7 +346,7 @@ interface PlaywrightContextLike {
   close: () => Promise<void>;
 }
 
-interface PlaywrightBrowserHandle {
+export interface PlaywrightBrowserHandle {
   fetchCluster: (clusterArg: "1" | "2") => Promise<{ seats: SeatPresence[]; status: number }>;
   close: () => Promise<void>;
 }
@@ -469,7 +539,7 @@ async function loginToZone01Profile(
   }
 }
 
-async function createPlaywrightHandle(
+export async function createPlaywrightHandle(
   config: WorkerConfig
 ): Promise<PlaywrightBrowserHandle> {
   // Dynamically load Playwright on demand so Vercel/web app builds stay dependency-free

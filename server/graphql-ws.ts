@@ -92,6 +92,33 @@ export const mapGraphqlSchema = createSchema({
   },
 });
 
+const SUPABASE_LIKE_ORIGINS = ["https://www.nexus-01.xyz", "https://nexus-01.xyz"];
+
+/**
+ * Origin allowlist for the standalone map backend. Localhost on any port is
+ * always allowed for dev; extra origins (e.g. Vercel previews) can be added
+ * via the ALLOWED_ORIGINS env var (comma-separated).
+ */
+export function isAllowedOrigin(origin: string | null | undefined): boolean {
+  if (!origin) return false;
+  try {
+    const parsed = new URL(origin);
+    const host = parsed.hostname;
+    if (parsed.protocol !== "https:" && parsed.protocol !== "http:") return false;
+    if (host === "localhost" || host === "127.0.0.1" || host === "0.0.0.0") return true;
+    if (SUPABASE_LIKE_ORIGINS.includes(parsed.origin)) return true;
+    const domainEnv = (process.env.DOMAIN ?? env.domain).replace(/\/$/, "");
+    if (domainEnv && domainEnv === parsed.origin) return true;
+    const extra = (process.env.ALLOWED_ORIGINS ?? "")
+      .split(",")
+      .map((o) => o.trim())
+      .filter(Boolean);
+    return extra.includes(parsed.origin);
+  } catch {
+    return false;
+  }
+}
+
 export const mapYoga = createYoga({
   schema: mapGraphqlSchema,
   graphqlEndpoint: "/graphql",
@@ -102,9 +129,9 @@ export const mapYoga = createYoga({
   },
   cors: (request) => {
     const origin = request.headers.get("origin");
-    if (!origin) return false;
+    if (!isAllowedOrigin(origin)) return false;
     return {
-      origin: [origin],
+      origin: origin as string,
       credentials: true,
       allowedHeaders: ["content-type", "authorization"],
       methods: ["GET", "POST", "OPTIONS"],
@@ -130,7 +157,12 @@ function extractTokenUser(token: unknown): { login: string } | null {
   }
 }
 
-const attachedServers = new WeakSet<HttpServer>();
+const attachedServers: WeakSet<HttpServer> =
+  ((globalThis as Record<string, unknown>).__nexusGraphqlWsAttachedServers as
+    | WeakSet<HttpServer>
+    | undefined) ?? new WeakSet<HttpServer>();
+(globalThis as Record<string, unknown>).__nexusGraphqlWsAttachedServers =
+  attachedServers;
 
 export function attachGraphqlWs(
   httpServer: HttpServer,
@@ -152,7 +184,24 @@ export function attachGraphqlWs(
       );
       const normalizedPath = reqUrl.pathname.replace(/\/+$/, "") || "/";
       const normalizedEndpoint = endpointPath.replace(/\/+$/, "") || "/";
+      // Non-graphql paths (Vite HMR @ /?token=... etc.) pass through untouched
       if (normalizedPath !== normalizedEndpoint) return;
+
+      // Cross-origin (Vercel frontend -> Zeabur backend) WS upgrade must present
+      // an allowed Origin; websocket requests carry no CORS preflight, so this
+      // is the only enforcement point.
+      const origin = request.headers.origin;
+      const host = request.headers.host ?? "";
+      const isSameHost =
+        !!origin && new URL(origin, `http://${host}`).host === host;
+      if (!isAllowedOrigin(origin) && !isSameHost) {
+        console.warn(
+          `[graphql-ws] Rejected WS upgrade from disallowed origin: ${origin ?? "<none>"}`
+        );
+        socket.write("HTTP/1.1 403 Forbidden\r\n\r\n");
+        socket.destroy();
+        return;
+      }
 
       wss.handleUpgrade(request, socket, head, (ws) => {
         wss.emit("connection", ws, request);
@@ -224,8 +273,8 @@ async function handleStandaloneHttp(
 ): Promise<void> {
   const url = new URL(req.url || "/", `http://${req.headers.host || "localhost"}`);
   const origin = req.headers.origin;
-  if (origin) {
-    res.setHeader("Access-Control-Allow-Origin", origin);
+  if (isAllowedOrigin(origin)) {
+    res.setHeader("Access-Control-Allow-Origin", origin as string);
     res.setHeader("Access-Control-Allow-Credentials", "true");
     res.setHeader("Access-Control-Allow-Methods", "GET, POST, OPTIONS");
     res.setHeader("Access-Control-Allow-Headers", "content-type, authorization");

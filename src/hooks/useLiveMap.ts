@@ -72,6 +72,18 @@ export function resolveGraphqlWsUrl(): string {
   }
 
   if (typeof window !== "undefined") {
+    const isVercelHost = window.location.hostname.endsWith(".vercel.app");
+    if (isVercelHost && !import.meta.env.DEV) {
+      // Vercel serverless cannot terminate WebSocket upgrades on same-origin;
+      // without an explicit backend URL the client would loop on Reconnecting
+      // forever, so surface a loud, actionable error instead.
+      console.error(
+        "[useLiveMap] VITE_GRAPHQL_WS_URL is not set. On Vercel, same-origin " +
+          "WebSockets are not supported, so the live map cannot connect. Set " +
+          "VITE_GRAPHQL_WS_URL=wss://<your-zeabur-domain>/graphql in your Vercel " +
+          "environment variables and redeploy."
+      );
+    }
     const wsProtocol = window.location.protocol === "https:" ? "wss:" : "ws:";
     return `${wsProtocol}//${window.location.host}/graphql`;
   }
@@ -263,6 +275,11 @@ export function useLiveMap(building: BuildingNumber) {
         connecting: (isRetry) => {
           if (disposed) return;
           isWsLive = false;
+          if (import.meta.env.DEV) {
+            console.log(
+              `[useLiveMap] WS ${isRetry ? "re" : ""}connecting -> ${wsUrl}`
+            );
+          }
           setConnectionStatus(isRetry ? "reconnecting" : "connecting");
         },
         connected: () => {
@@ -270,17 +287,31 @@ export function useLiveMap(building: BuildingNumber) {
           isWsLive = true;
           setConnectionStatus("live");
           setErrorMessage(null);
+          if (import.meta.env.DEV) {
+            console.log(`[useLiveMap] WS connected -> ${wsUrl}`);
+          }
           // Re-sync initial snapshot on every (re)connect
           runInitialQuery();
         },
-        closed: () => {
+        closed: (event: unknown) => {
           if (disposed) return;
           isWsLive = false;
+          if (import.meta.env.DEV) {
+            const closeInfo = event as { code?: number; reason?: string } | null;
+            console.warn(
+              `[useLiveMap] WS closed code=${closeInfo?.code ?? "?"} reason=${
+                closeInfo?.reason || "<none>"
+              }`
+            );
+          }
           setConnectionStatus("reconnecting");
         },
-        error: () => {
+        error: (err: unknown) => {
           if (disposed) return;
           isWsLive = false;
+          if (import.meta.env.DEV) {
+            console.error("[useLiveMap] WS error:", err);
+          }
           setConnectionStatus("reconnecting");
         },
       },

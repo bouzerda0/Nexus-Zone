@@ -18,6 +18,10 @@ import {
   verifyBearerSecret,
 } from "./lib/nexus-map.js";
 import { attachGraphqlWs, mapYoga } from "./graphql-ws.js";
+import {
+  isBuiltinSyncEnabled,
+  startBuiltinMapSync,
+} from "./lib/map-sync-worker.js";
 
 const app = new Hono<{ Bindings: HttpBindings }>();
 
@@ -121,6 +125,9 @@ app.use("/graphql", cors({
 
 app.use(bodyLimit({ maxSize: 50 * 1024 * 1024 }));
 app.get("/api/hello", (c) => c.json({ hello: "world", ts: Date.now() }));
+app.get("/health", (c) =>
+  c.json({ ok: true, service: "nexus-backend", ts: Date.now() })
+);
 app.get("/api/map/live", async (c) => {
   const authHeader = c.req.header("authorization");
   if (!authHeader || !authHeader.startsWith("Bearer ") || !authHeader.slice(7).trim()) {
@@ -205,6 +212,13 @@ app.use("/api/trpc/*", async (c) => {
 });
 app.all("/api/*", (c) => c.json({ error: "Not Found" }, 404));
 
+// On Zeabur or any persistent Node host (NODE_ENV=production, no VERCEL env),
+// start the built-in sync worker even outside the standalone block above, so
+// `npm run start:server` via tsx works in dev-prod parity testing.
+if (!env.isProduction && isBuiltinSyncEnabled() && !process.env.VERCEL) {
+  void startBuiltinMapSync();
+}
+
 export default app;
 
 // Only start a standalone HTTP server in self-hosted production (NOT on Vercel).
@@ -219,4 +233,8 @@ if (env.isProduction && !process.env.VERCEL) {
     console.log(`Server running on http://0.0.0.0:${port}/`);
   });
   attachGraphqlWs(nodeServer as unknown as import("node:http").Server, "/graphql");
+
+  if (isBuiltinSyncEnabled()) {
+    void startBuiltinMapSync();
+  }
 }

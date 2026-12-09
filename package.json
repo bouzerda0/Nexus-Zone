@@ -19,6 +19,7 @@
     "db:migrate": "drizzle-kit migrate",
     "db:push": "drizzle-kit push",
     "map:sync": "tsx scripts/sync-map.ts",
+    "start:server": "NODE_ENV=production tsx server/boot.ts",
     "ws:start": "tsx server/graphql-ws.ts"
   },
   "dependencies": {
