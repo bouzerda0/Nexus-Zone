@@ -17,13 +17,24 @@ export default defineConfig(({ command }) => ({
       name: "nexus-graphql-ws-dev",
       configureServer(server) {
         if (!server.httpServer) return;
-        void import("./server/graphql-ws.js")
-          .then(({ attachGraphqlWs }) => {
-            if (server.httpServer) {
-              attachGraphqlWs(
+        // Load through Vite's SSR runner so graphql-ws shares ONE module instance
+        // with server/boot.ts; a raw node:import would create a duplicate module
+        // registry whose pub/sub the /api/map/sync route never reaches.
+        server
+          .ssrLoadModule("./server/graphql-ws.ts")
+          .then((mod) => {
+            const attach = mod.attachGraphqlWs as
+              | ((
+                  httpServer: import("node:http").Server,
+                  endpointPath?: string
+                ) => unknown)
+              | undefined;
+            if (attach && server.httpServer) {
+              attach(
                 server.httpServer as unknown as import("node:http").Server,
                 "/graphql"
               );
+              console.log("[vite] Nexus GraphQL WS attached at /graphql");
             }
           })
           .catch((err) => {

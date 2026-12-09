@@ -45,7 +45,7 @@ const detectLanguage = (projectName: string, path: string): string => {
 const LANGUAGE_CONFIG: Record<
   string,
   {
-    icon: React.ElementType;
+    icon: React.ComponentType<{ className?: string }>;
     badgeBg: string;
     badgeText: string;
     badgeBorder: string;
