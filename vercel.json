@@ -6,7 +6,11 @@
       "destination": "/api"
     },
     {
-      "source": "/(.*)",
+      "source": "/graphql",
+      "destination": "/api"
+    },
+    {
+      "source": "/((?!api/|graphql(?:/|$)).*)",
       "destination": "/index.html"
     }
   ]

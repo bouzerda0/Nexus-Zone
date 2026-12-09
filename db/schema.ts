@@ -397,3 +397,27 @@ export const squadRequests = pgTable(
 export type SquadRequest = typeof squadRequests.$inferSelect;
 export type InsertSquadRequest = typeof squadRequests.$inferInsert;
 
+// ─── Module 8: Nexus Map (Live Campus Seating) ───────────────────────
+
+export const campusSeats = pgTable("campus_seats", {
+  seatId: varchar("seat_id", { length: 64 }).primaryKey(),
+  building: integer("building").notNull(),
+  row: varchar("row", { length: 16 }).notNull(),
+  position: integer("position").notNull(),
+  login: varchar("login", { length: 255 }).notNull(),
+  fullName: varchar("full_name", { length: 255 }).notNull(),
+  avatarUrl: text("avatar_url").notNull().default(""),
+  isAuditor: boolean("is_auditor").notNull().default(false),
+  updatedAt: timestamp("updated_at").defaultNow().notNull(),
+});
+
+export type CampusSeatRecord = typeof campusSeats.$inferSelect;
+export type InsertCampusSeatRecord = typeof campusSeats.$inferInsert;
+
+export const campusMapMeta = pgTable("campus_map_meta", {
+  id: integer("id").primaryKey().default(1),
+  lastSyncedAt: timestamp("last_synced_at").defaultNow().notNull(),
+});
+
+export type CampusMapMetaRecord = typeof campusMapMeta.$inferSelect;
+

@@ -36,7 +36,7 @@ export default function Header() {
     const token = localStorage.getItem("jwt");
     if (!token) return;
 
-    const controller = new AbortController();
+    let isActive = true;
     fetch("https://learn.zone01oujda.ma/api/graphql-engine/v1/graphql", {
       method: "POST",
       headers: {
@@ -44,10 +44,10 @@ export default function Header() {
         Authorization: `Bearer ${token}`,
       },
       body: JSON.stringify({ query: HEADER_QUERY }),
-      signal: controller.signal,
     })
       .then((res) => (res.ok ? res.json() : null))
       .then((response) => {
+        if (!isActive) return;
         if (response?.data?.user?.[0]) {
           const fetchedUsername = response.data.user[0].login;
           const fetchedAvatarUrl = response.data.user[0].avatarUrl;
@@ -59,8 +59,10 @@ export default function Header() {
         // Fallback to cached/JWT user data silently
       });
 
-    return () => controller.abort();
-  }, []);
+    return () => {
+      isActive = false;
+    };
+  }, [user?.login, user?.avatarUrl]);
 
   // Notifications placeholder
   const notifications: any[] = [];

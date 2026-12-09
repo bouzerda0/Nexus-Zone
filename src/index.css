@@ -240,3 +240,66 @@
   background-color: rgba(239, 68, 68, 0.12);
 }
 
+/* Scoped live syntax-highlighted editor tokens (VS Code Dark+ / Tokyo Night tones) */
+.nexus-code-textarea {
+  color: transparent;
+  -webkit-text-fill-color: transparent;
+  caret-color: #38bdf8;
+}
+
+.nexus-code-textarea::selection {
+  background: rgba(56, 189, 248, 0.24);
+  color: transparent;
+  -webkit-text-fill-color: transparent;
+}
+
+.nexus-code-editor .nexus-tok-comment {
+  color: #64748b;
+  font-style: italic;
+}
+
+.nexus-code-editor .nexus-tok-keyword {
+  color: #c084fc;
+  font-weight: 500;
+}
+
+.nexus-code-editor .nexus-tok-type {
+  color: #38bdf8;
+}
+
+.nexus-code-editor .nexus-tok-function {
+  color: #60a5fa;
+}
+
+.nexus-code-editor .nexus-tok-string {
+  color: #34d399;
+}
+
+.nexus-code-editor .nexus-tok-number {
+  color: #fbbf24;
+}
+
+.nexus-code-editor .nexus-tok-macro {
+  color: #f472b6;
+}
+
+.nexus-code-editor .nexus-tok-builtin {
+  color: #2dd4bf;
+}
+
+.nexus-code-editor .nexus-tok-attribute {
+  color: #fb923c;
+}
+
+.nexus-code-editor .nexus-tok-operator {
+  color: #7dd3fc;
+}
+
+.nexus-code-editor .nexus-tok-punctuation {
+  color: #94a3b8;
+}
+
+.nexus-code-editor .nexus-tok-plain {
+  color: #e2e8f0;
+}
+

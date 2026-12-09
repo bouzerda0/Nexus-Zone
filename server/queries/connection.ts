@@ -9,6 +9,7 @@ const fullSchema = { ...schema, ...relations };
 type DbInstance = ReturnType<typeof drizzle<typeof fullSchema>>;
 
 let instance: DbInstance | undefined;
+let startupSchemaPromise: Promise<void> | null = null;
 let mockIdCounter = 1;
 
 function createMockDb(): DbInstance {
@@ -119,7 +120,29 @@ export function getDb(): DbInstance {
       });
 
       // Run missing migrations on startup
-      (async () => {
+      startupSchemaPromise = (async () => {
+        try {
+          await client.unsafe(`
+            CREATE TABLE IF NOT EXISTS "campus_seats" (
+              "seat_id" varchar(64) PRIMARY KEY,
+              "building" integer NOT NULL,
+              "row" varchar(16) NOT NULL,
+              "position" integer NOT NULL,
+              "login" varchar(255) NOT NULL,
+              "full_name" varchar(255) NOT NULL,
+              "avatar_url" text NOT NULL DEFAULT '',
+              "is_auditor" boolean NOT NULL DEFAULT false,
+              "updated_at" timestamp NOT NULL DEFAULT now()
+            );
+            CREATE TABLE IF NOT EXISTS "campus_map_meta" (
+              "id" integer PRIMARY KEY DEFAULT 1,
+              "last_synced_at" timestamp NOT NULL DEFAULT now()
+            );
+          `);
+        } catch (err) {
+          console.error("[DB] Startup campus_seats migration error:", err);
+        }
+
         try {
           await client.unsafe(`
             ALTER TABLE "users" ADD COLUMN IF NOT EXISTS "total_xp" integer DEFAULT 0;
@@ -129,7 +152,7 @@ export function getDb(): DbInstance {
             ALTER TABLE "users" ADD COLUMN IF NOT EXISTS "projects_data" jsonb;
           `);
         } catch {
-          // Ignore startup migration failure when database is unreachable
+          // Ignore if users table has not been created yet
         }
       })();
 
@@ -141,4 +164,13 @@ export function getDb(): DbInstance {
     }
   }
   return instance;
+}
+
+export async function ensureStartupSchema(): Promise<void> {
+  getDb();
+  if (!startupSchemaPromise) return;
+  await Promise.race([
+    startupSchemaPromise,
+    new Promise<void>((resolve) => setTimeout(resolve, 2500)),
+  ]);
 }

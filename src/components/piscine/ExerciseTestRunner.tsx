@@ -6,7 +6,6 @@ import {
   useRef,
   useState,
   type FocusEvent as ReactFocusEvent,
-  type KeyboardEvent,
   type PointerEvent as ReactPointerEvent,
 } from "react";
 import {
@@ -34,6 +33,7 @@ import {
   PISCINE_SUBSURFACE,
   PiscineGlassCard,
 } from "./PiscineUI";
+import { CodeEditorSurface } from "./CodeEditorSurface";
 import type {
   ExecutionMode,
   ExecutionStatus,
@@ -184,8 +184,6 @@ export function ExerciseTestRunner({
 }: ExerciseTestRunnerProps) {
   const editorId = useId();
   const splitBodyRef = useRef<HTMLDivElement>(null);
-  const gutterRef = useRef<HTMLDivElement>(null);
-  const textareaRef = useRef<HTMLTextAreaElement>(null);
   const verifiedShownForJobRef = useRef<string | null>(null);
 
   const [sourceCode, setSourceCode] = useState("");
@@ -193,6 +191,7 @@ export function ExerciseTestRunner({
   const [activeFileTab, setActiveFileTab] = useState<EditorFileTab>("solution");
   const [cliArgsText, setCliArgsText] = useState("");
   const [initializedKey, setInitializedKey] = useState<string | null>(null);
+  const [cursorPos, setCursorPos] = useState({ line: 1, column: 1 });
 
   const [activeJobId, setActiveJobId] = useState<string | null>(null);
   const [lastTriggerMode, setLastTriggerMode] = useState<ExecutionMode | null>(null);
@@ -438,12 +437,6 @@ export function ExerciseTestRunner({
     [displayedCode]
   );
 
-  const handleEditorScroll = useCallback(() => {
-    if (gutterRef.current && textareaRef.current) {
-      gutterRef.current.scrollTop = textareaRef.current.scrollTop;
-    }
-  }, []);
-
   const startVerticalSplitDrag = useCallback(
     (e: ReactPointerEvent<HTMLDivElement>) => {
       if (!splitBodyRef.current) return;
@@ -574,31 +567,6 @@ export function ExerciseTestRunner({
     setSubmitError(null);
     setVerifiedModalData(null);
     setActiveOutputTab("output");
-  };
-
-  const handleEditorKeyDown = (e: KeyboardEvent<HTMLTextAreaElement>) => {
-    if (e.key === "Tab") {
-      e.preventDefault();
-      const target = e.currentTarget;
-      const start = target.selectionStart;
-      const end = target.selectionEnd;
-      const indent = language === "go" ? "\t" : "    ";
-      const next = displayedCode.slice(0, start) + indent + displayedCode.slice(end);
-      setDisplayedCode(next);
-      requestAnimationFrame(() => {
-        target.selectionStart = target.selectionEnd = start + indent.length;
-      });
-    } else if ((e.metaKey || e.ctrlKey) && e.shiftKey && e.key === "Enter") {
-      e.preventDefault();
-      if (!isBusy && sourceCode.trim().length > 0) {
-        triggerExecution("submit");
-      }
-    } else if ((e.metaKey || e.ctrlKey) && e.key === "Enter") {
-      e.preventDefault();
-      if (!isBusy && sourceCode.trim().length > 0) {
-        triggerExecution("run");
-      }
-    }
   };
 
   const handleContainerFocus = () => {
@@ -795,13 +763,19 @@ export function ExerciseTestRunner({
             <span className="hidden sm:inline" aria-hidden="true">
               ·
             </span>
-            <span>{languageLabel}</span>
-            <span aria-hidden="true">·</span>
-            <span>{lineCount} lines</span>
+            <span data-testid="editor-cursor-pos" className="hidden sm:inline font-mono">
+              Ln {cursorPos.line}, Col {cursorPos.column}
+            </span>
             <span className="hidden sm:inline" aria-hidden="true">
               ·
             </span>
-            <span className="hidden sm:inline">{byteSize} B</span>
+            <span>{languageLabel}</span>
+            <span aria-hidden="true">·</span>
+            <span>{lineCount} lines</span>
+            <span className="hidden md:inline" aria-hidden="true">
+              ·
+            </span>
+            <span className="hidden md:inline">{byteSize} B</span>
           </div>
         </div>
 
@@ -810,41 +784,36 @@ export function ExerciseTestRunner({
           ref={splitBodyRef}
           className="flex-1 min-h-0 flex flex-col overflow-hidden"
         >
-          {/* Line-Numbered Monospace Code Editor */}
+          {/* Line-Numbered Colorized Code Editor */}
           <div
             style={
               drawerCollapsed
                 ? { flex: "1 1 0%" }
                 : { height: `${editorPct}%` }
             }
-            className="min-h-[150px] flex bg-slate-950 text-slate-100 overflow-hidden"
+            className="min-h-[150px] flex bg-[#0b101b] text-slate-100 overflow-hidden"
           >
             <label htmlFor={editorId} className="sr-only">
               Source code for {activeFilePathLabel}
             </label>
-            <div
-              ref={gutterRef}
-              aria-hidden="true"
-              className="w-11 py-3.5 pr-2.5 text-right font-mono text-[12px] leading-6 text-slate-500 select-none border-r border-white/[0.06] bg-slate-950/80 overflow-hidden shrink-0 tabular-nums"
-            >
-              {Array.from({ length: lineCount }, (_, idx) => (
-                <div key={idx}>{idx + 1}</div>
-              ))}
-            </div>
-            <textarea
-              ref={textareaRef}
+            <CodeEditorSurface
               id={editorId}
               value={displayedCode}
-              onChange={(e) => setDisplayedCode(e.target.value)}
-              onScroll={handleEditorScroll}
-              onKeyDown={handleEditorKeyDown}
-              onFocus={() => setIsFocusedInside(true)}
-              spellCheck={false}
-              autoCapitalize="off"
-              autoComplete="off"
-              autoCorrect="off"
+              onChange={setDisplayedCode}
+              language={language}
               placeholder={`Write ${activeFilePathLabel} here...`}
-              className="flex-1 w-full h-full resize-none bg-transparent py-3.5 px-3.5 text-[13px] leading-6 font-mono text-slate-100 placeholder:text-slate-500 focus:outline-none overflow-auto"
+              onFocusInside={() => setIsFocusedInside(true)}
+              onCursorChange={setCursorPos}
+              onRunShortcut={() => {
+                if (!isBusy && sourceCode.trim().length > 0) {
+                  triggerExecution("run");
+                }
+              }}
+              onSubmitShortcut={() => {
+                if (!isBusy && sourceCode.trim().length > 0) {
+                  triggerExecution("submit");
+                }
+              }}
             />
           </div>
 

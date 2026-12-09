@@ -152,10 +152,6 @@ export function ResizableWorkspace({
     minRightPct,
     Math.min(maxRightPct, 100 - effectiveLeftPct - minCenterPct)
   );
-  const effectiveCenterPct = Math.max(
-    minCenterPct,
-    100 - effectiveLeftPct - effectiveRightPct
-  );
 
   const isCustomized =
     layout.leftCollapsed ||

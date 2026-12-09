@@ -13,7 +13,25 @@ export default defineConfig(({ command }) => ({
     drop: command === "build" ? ["console", "debugger"] : [],
   },
   plugins: [
-    devServer({ entry: "server/boot.ts", exclude: [/^\/(?!api\/).*$/] }),
+    {
+      name: "nexus-graphql-ws-dev",
+      configureServer(server) {
+        if (!server.httpServer) return;
+        void import("./server/graphql-ws.js")
+          .then(({ attachGraphqlWs }) => {
+            if (server.httpServer) {
+              attachGraphqlWs(
+                server.httpServer as unknown as import("node:http").Server,
+                "/graphql"
+              );
+            }
+          })
+          .catch((err) => {
+            console.warn("[vite] GraphQL WS dev attachment skipped:", err);
+          });
+      },
+    },
+    devServer({ entry: "server/boot.ts", exclude: [/^\/(?!api\/|graphql$).*/] }),
     inspectAttr(), react(), tsconfigPaths()],
   server: {
     host: "0.0.0.0",
