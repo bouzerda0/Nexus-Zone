@@ -20,8 +20,8 @@
     "db:migrate": "drizzle-kit migrate",
     "db:push": "drizzle-kit push",
     "map:sync": "tsx scripts/sync-map.ts",
-    "start:server": "NODE_ENV=production tsx server/boot.ts",
-    "ws:start": "tsx server/graphql-ws.ts"
+    "map:sync:headed": "tsx scripts/sync-map.ts --playwright --headed",
+    "start:server": "NODE_ENV=production tsx server/boot.ts"
   },
   "dependencies": {
     "@aws-sdk/client-s3": "^3.965.0",
@@ -60,7 +60,6 @@
     "@trpc/client": "^11.8.1",
     "@trpc/react-query": "^11.8.1",
     "@trpc/server": "^11.8.1",
-    "@types/ws": "^8.18.2",
     "adhan": "^4.4.3",
     "class-variance-authority": "^0.7.1",
     "clsx": "^2.1.1",
@@ -72,9 +71,6 @@
     "embla-carousel-react": "^8.6.0",
     "framer-motion": "^12.40.0",
     "geist": "^1.7.1",
-    "graphql": "^17.1.0",
-    "graphql-ws": "^6.5.0",
-    "graphql-yoga": "^6.2.0",
     "gsap": "^3.15.0",
     "highlight.js": "^11.12.0",
     "hono": "^4.12.26",
@@ -100,9 +96,9 @@
     "superjson": "^2.2.6",
     "tailwind-merge": "^3.4.0",
     "three": "^0.184.0",
+    "undici": "^8.14.1",
     "vaul": "^1.1.2",
     "web-push": "^3.6.7",
-    "ws": "^8.23.1",
     "zod": "^4.3.5"
   },
   "devDependencies": {

@@ -47,7 +47,7 @@ export function sanitizeAvatarUrl(raw: unknown): string {
 }
 
 function findClustersContainer(node: unknown, depth = 0): UnknownRecord | null {
-  if (depth > 5) return null;
+  if (depth > 6) return null;
   if (isRecord(node)) {
     if ("clusters" in node && isRecord(node.clusters)) {
       return node;
@@ -66,7 +66,131 @@ function findClustersContainer(node: unknown, depth = 0): UnknownRecord | null {
 }
 
 /**
- * Extracts the JSON object containing `clusters` from Next.js RSC Flight `text/x-component` text.
+ * Extracts Next.js App Router SSR Flight text chunks embedded inside
+ * `<script>self.__next_f.push([1,"..."])</script>` blocks.
+ */
+export function extractFlightStreamFromNextHtml(html: string): string {
+  const chunks: string[] = [];
+  const pushMarker = "self.__next_f.push(";
+  let searchFrom = 0;
+
+  while (searchFrom < html.length) {
+    const startIdx = html.indexOf(pushMarker, searchFrom);
+    if (startIdx === -1) break;
+
+    const openParenIdx = startIdx + pushMarker.length;
+    const arrayStart = html.indexOf("[", openParenIdx);
+    if (arrayStart === -1) break;
+
+    let inString = false;
+    let escaped = false;
+    let depth = 0;
+    let arrayEnd = -1;
+
+    for (let i = arrayStart; i < html.length; i++) {
+      const ch = html[i];
+      if (inString) {
+        if (escaped) {
+          escaped = false;
+        } else if (ch === "\\") {
+          escaped = true;
+        } else if (ch === '"') {
+          inString = false;
+        }
+        continue;
+      }
+
+      if (ch === '"') {
+        inString = true;
+      } else if (ch === "[") {
+        depth += 1;
+      } else if (ch === "]") {
+        depth -= 1;
+        if (depth === 0) {
+          arrayEnd = i;
+          break;
+        }
+      }
+    }
+
+    if (arrayEnd === -1) break;
+    searchFrom = arrayEnd + 1;
+
+    const literal = html.slice(arrayStart, arrayEnd + 1);
+    try {
+      const parsed = JSON.parse(literal) as unknown;
+      if (Array.isArray(parsed) && typeof parsed[1] === "string") {
+        chunks.push(parsed[1]);
+      }
+    } catch {
+      // Ignore non-JSON push payloads
+    }
+  }
+
+  return chunks.join("");
+}
+
+function parseFlightChunksMap(text: string): Map<string, unknown> {
+  const chunkMap = new Map<string, unknown>();
+  const lines = text.split(/\r?\n/);
+
+  for (const line of lines) {
+    const lineTrimmed = line.trim();
+    if (!lineTrimmed) continue;
+    const colonIdx = lineTrimmed.indexOf(":");
+    if (colonIdx <= 0) continue;
+
+    const chunkId = lineTrimmed.slice(0, colonIdx).trim();
+    if (!/^[a-zA-Z0-9_-]+$/.test(chunkId)) continue;
+
+    const payload = lineTrimmed.slice(colonIdx + 1).trim();
+    if (!payload.startsWith("{") && !payload.startsWith("[")) continue;
+
+    try {
+      chunkMap.set(chunkId, JSON.parse(payload) as unknown);
+    } catch {
+      // Ignore non-JSON Flight lines (e.g. I[...] / HL[...])
+    }
+  }
+
+  return chunkMap;
+}
+
+function resolveFlightRef(
+  value: unknown,
+  chunkMap: Map<string, unknown>,
+  depth = 0
+): unknown {
+  if (depth > 8) return value;
+
+  if (typeof value === "string") {
+    const refMatch = value.match(/^\$@?([a-zA-Z0-9_-]+)$/);
+    if (refMatch && chunkMap.has(refMatch[1])) {
+      return resolveFlightRef(chunkMap.get(refMatch[1]), chunkMap, depth + 1);
+    }
+    return value;
+  }
+
+  if (Array.isArray(value)) {
+    return value.map((item) => resolveFlightRef(item, chunkMap, depth + 1));
+  }
+
+  if (isRecord(value)) {
+    const resolved: UnknownRecord = {};
+    for (const [k, v] of Object.entries(value)) {
+      resolved[k] = resolveFlightRef(v, chunkMap, depth + 1);
+    }
+    return resolved;
+  }
+
+  return value;
+}
+
+/**
+ * Extracts the JSON object containing `clusters` from:
+ * 1) Direct JSON (`{ clusters }` or nested JSON)
+ * 2) Next.js RSC Flight `text/x-component` lines (including `$id` references)
+ * 3) Next.js App Router SSR HTML (`self.__next_f.push([1,"..."])`)
  */
 export function extractClustersFromRscText(rawText: string): unknown {
   const trimmed = rawText.trim();
@@ -84,7 +208,22 @@ export function extractClustersFromRscText(rawText: string): unknown {
     }
   }
 
-  const lines = trimmed.split(/\r?\n/);
+  const candidateStream = trimmed.includes("self.__next_f.push(")
+    ? `${extractFlightStreamFromNextHtml(trimmed)}\n${trimmed}`
+    : trimmed;
+
+  const chunkMap = parseFlightChunksMap(candidateStream);
+
+  for (const [, parsed] of chunkMap.entries()) {
+    const directFound = findClustersContainer(parsed);
+    if (directFound) return directFound;
+
+    const resolved = resolveFlightRef(parsed, chunkMap);
+    const resolvedFound = findClustersContainer(resolved);
+    if (resolvedFound) return resolvedFound;
+  }
+
+  const lines = candidateStream.split(/\r?\n/);
   for (const line of lines) {
     const lineTrimmed = line.trim();
     if (!lineTrimmed || !lineTrimmed.includes('"clusters"')) continue;
@@ -99,7 +238,7 @@ export function extractClustersFromRscText(rawText: string): unknown {
     if (!jsonCandidate.startsWith("{") && !jsonCandidate.startsWith("[")) continue;
     try {
       const parsed = JSON.parse(jsonCandidate) as unknown;
-      const found = findClustersContainer(parsed);
+      const found = findClustersContainer(resolveFlightRef(parsed, chunkMap));
       if (found) return found;
     } catch {
       // Try next matching line
@@ -165,7 +304,7 @@ function parseClusterBuildingKey(key: string): BuildingNumber | null {
   const match = key
     .trim()
     .toLowerCase()
-    .match(/^(?:building|cluster|[zb])?[-_]?([12])$/);
+    .match(/^(?:building|cluster|[zb])?[\s_-]*0?([12])$/);
   if (!match) return null;
   const num = Number(match[1]);
   return num === 1 || num === 2 ? num : null;

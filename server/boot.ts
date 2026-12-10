@@ -14,17 +14,9 @@ import { fetchRequestHandler } from "@trpc/server/adapters/fetch";
 import { appRouter } from "./router.js";
 import { createContext } from "./context.js";
 import { env } from "./lib/env.js";
-import {
-  getLiveMapForBuilding,
-  getMapHealthSummary,
-  parseZone01MapPayload,
-  syncCampusSeats,
-  verifyBearerSecret,
-} from "./lib/nexus-map.js";
-import { attachGraphqlWs, isAllowedOrigin, mapYoga } from "./graphql-ws.js";
+import { registerMapHttpRoutes } from "./routers/map.js";
 import {
   isBuiltinSyncEnabled,
-  isBuiltinSyncRunning,
   startBuiltinMapSync,
 } from "./lib/map-sync-worker.js";
 
@@ -50,6 +42,28 @@ if (isBootCliEntry) {
       reason instanceof Error ? reason.stack ?? reason.message : reason
     );
   });
+}
+
+const DEFAULT_ALLOWED_ORIGINS = ["https://www.nexus-01.xyz", "https://nexus-01.xyz"];
+
+export function isAllowedOrigin(origin: string | null | undefined): boolean {
+  if (!origin) return false;
+  try {
+    const parsed = new URL(origin);
+    const host = parsed.hostname;
+    if (parsed.protocol !== "https:" && parsed.protocol !== "http:") return false;
+    if (host === "localhost" || host === "127.0.0.1" || host === "0.0.0.0") return true;
+    if (DEFAULT_ALLOWED_ORIGINS.includes(parsed.origin)) return true;
+    const domainEnv = (process.env.DOMAIN ?? env.domain).replace(/\/$/, "");
+    if (domainEnv && domainEnv === parsed.origin) return true;
+    const extra = (process.env.ALLOWED_ORIGINS ?? "")
+      .split(",")
+      .map((o) => o.trim())
+      .filter(Boolean);
+    return extra.includes(parsed.origin);
+  } catch {
+    return false;
+  }
 }
 
 const app = new Hono<{ Bindings: HttpBindings }>();
@@ -156,106 +170,37 @@ app.get("/api/auth/callback", async (c) => {
 // ─── Security & CORS ─────────────────────────────────────────────────
 app.use("*", secureHeaders());
 
+const importCorsPolicy = cors({
+  origin: (origin) => {
+    if (!origin) return null;
+    if (origin === "https://profile.zone01oujda.ma") return origin;
+    return isAllowedOrigin(origin) ? origin : null;
+  },
+  credentials: true,
+  allowMethods: ["POST", "OPTIONS"],
+  allowHeaders: ["Content-Type", "Authorization", "x-map-sync-secret"],
+});
+
 const corsPolicy = cors({
   origin: (origin) => (isAllowedOrigin(origin) ? origin : null),
   credentials: true,
   allowMethods: ["GET", "POST", "OPTIONS"],
-  allowHeaders: ["Content-Type", "Authorization"],
+  allowHeaders: ["Content-Type", "Authorization", "x-map-sync-secret"],
 });
 
-app.use("/api/*", corsPolicy);
-app.use("/graphql", corsPolicy);
+app.use("/api/map/import", importCorsPolicy);
+app.use("/api/*", async (c, next) => {
+  if (c.req.path === "/api/map/import") {
+    return next();
+  }
+  return corsPolicy(c, next);
+});
 app.use("/health", corsPolicy);
 
 app.use(bodyLimit({ maxSize: 50 * 1024 * 1024 }));
 app.get("/api/hello", (c) => c.json({ hello: "world", ts: Date.now() }));
-app.get("/health", (c) => {
-  const summary = getMapHealthSummary();
-  return c.json(
-    {
-      ok: true,
-      seatsCount: summary.seatsCount,
-      lastSyncedAt: summary.lastSyncedAt,
-      syncRunning: isBuiltinSyncRunning(),
-    },
-    200
-  );
-});
 
-app.get("/api/map/live", async (c) => {
-  const authHeader = c.req.header("authorization");
-  if (!authHeader || !authHeader.startsWith("Bearer ") || !authHeader.slice(7).trim()) {
-    return c.json({ error: "Unauthorized" }, 401);
-  }
-  const buildingParam = c.req.query("building");
-  const building: 1 | 2 = buildingParam === "2" ? 2 : 1;
-  const payload = await getLiveMapForBuilding(building);
-  return c.json(payload, 200);
-});
-
-app.post("/api/map/sync", async (c) => {
-  const expectedSecret = process.env.MAP_SYNC_SECRET ?? env.mapSyncSecret;
-  if (!expectedSecret) {
-    return c.json({ error: "MAP_SYNC_SECRET is not configured." }, 500);
-  }
-
-  const authHeader = c.req.header("authorization");
-  if (!verifyBearerSecret(authHeader, expectedSecret)) {
-    return c.json({ error: "Unauthorized" }, 401);
-  }
-
-  let rawText = "";
-  try {
-    rawText = await c.req.text();
-  } catch {
-    return c.json({ error: "Unable to read request body." }, 400);
-  }
-
-  if (!rawText.trim()) {
-    return c.json({ error: "Empty request body." }, 400);
-  }
-
-  let parsedPayload: unknown = rawText;
-  const trimmed = rawText.trim();
-  if (trimmed.startsWith("{") || trimmed.startsWith("[")) {
-    try {
-      parsedPayload = JSON.parse(trimmed) as unknown;
-    } catch {
-      return c.json({ error: "Invalid JSON payload." }, 400);
-    }
-  }
-
-  let buildingScope: 1 | 2 | undefined;
-  const queryBuilding = c.req.query("building");
-  if (queryBuilding === "1" || queryBuilding === "2") {
-    buildingScope = Number(queryBuilding) as 1 | 2;
-  } else if (
-    typeof parsedPayload === "object" &&
-    parsedPayload !== null &&
-    !Array.isArray(parsedPayload) &&
-    "building" in parsedPayload
-  ) {
-    const bVal = (parsedPayload as { building?: unknown }).building;
-    if (bVal === 1 || bVal === 2) {
-      buildingScope = bVal;
-    }
-  }
-
-  const forceNotify = c.req.query("notify") === "1";
-
-  try {
-    const normalizedSeats = parseZone01MapPayload(parsedPayload);
-    const result = await syncCampusSeats(normalizedSeats, buildingScope, { forceNotify });
-    return c.json(result, 200);
-  } catch (err) {
-    return c.json(
-      { error: err instanceof Error ? err.message : "Invalid map sync payload." },
-      400
-    );
-  }
-});
-
-app.all("/graphql", (c) => mapYoga.fetch(c.req.raw));
+registerMapHttpRoutes(app);
 
 app.use("/api/trpc/*", async (c) => {
   return fetchRequestHandler({
@@ -267,8 +212,8 @@ app.use("/api/trpc/*", async (c) => {
 });
 app.all("/api/*", (c) => c.json({ error: "Not Found" }, 404));
 
-// In local Vite dev (`npm run dev`), start the built-in sync worker if opted in.
-if (!isBootCliEntry && !env.isProduction && isBuiltinSyncEnabled() && !process.env.VERCEL) {
+// Built-in sync worker stays disabled by default; only runs if explicitly opted in outside Vercel.
+if (!isBootCliEntry && !env.isProduction && isBuiltinSyncEnabled()) {
   void startBuiltinMapSync().catch((err) => {
     console.warn(
       "[map:sync:builtin] Dev worker warning:",
@@ -286,7 +231,7 @@ async function main(): Promise<void> {
   const hasFrontendAssets = !backendOnlyFlag && fs.existsSync(publicIndexPath);
 
   console.log(
-    `[boot] Starting Nexus Backend | node=${process.version} | pid=${process.pid} | cwd=${process.cwd()} | port=${port} | nodeEnv=${
+    `[boot] Starting Nexus Backend (HTTP API) | node=${process.version} | pid=${process.pid} | cwd=${process.cwd()} | port=${port} | nodeEnv=${
       process.env.NODE_ENV ?? "<unset>"
     } | backendOnly=${!hasFrontendAssets}`
   );
@@ -295,11 +240,6 @@ async function main(): Promise<void> {
       process.env.DATABASE_URL?.trim()
     )} | hasMapSyncSecret=${Boolean(
       process.env.MAP_SYNC_SECRET?.trim()
-    )} | hasZone01Cookie=${Boolean(
-      process.env.ZONE01_COOKIE?.trim()
-    )} | hasProfileCreds=${Boolean(
-      process.env.ZONE01_PROFILE_USERNAME?.trim() &&
-        process.env.ZONE01_PROFILE_PASSWORD?.trim()
     )} | builtinSync=${isBuiltinSyncEnabled()} | enableMapMock=${env.enableMapMock}`
   );
 
@@ -310,7 +250,7 @@ async function main(): Promise<void> {
   } else {
     app.notFound((c) => c.json({ error: "Not Found" }, 404));
     console.log(
-      "[boot] Pure backend-only mode active (serving /health, /graphql, and /api/*)."
+      "[boot] Pure backend-only mode active (serving /api/health and /api/*)."
     );
   }
 
@@ -321,9 +261,6 @@ async function main(): Promise<void> {
       console.log(`[boot] HTTP server listening on http://0.0.0.0:${port}`);
     }
   ) as unknown as HttpServer;
-
-  attachGraphqlWs(nodeServer, "/graphql");
-  console.log("[boot] GraphQL WebSocket server attached on /graphql");
 
   const shutdown = (signal: string) => {
     console.log(`[boot] Received ${signal}, shutting down HTTP server...`);
@@ -343,7 +280,7 @@ async function main(): Promise<void> {
       );
     });
   } else {
-    console.log("[boot] Built-in map sync disabled (ENABLE_BUILTIN_SYNC != true).");
+    console.log("[boot] Built-in map sync disabled (ENABLE_BUILTIN_SYNC=false).");
   }
 }
 

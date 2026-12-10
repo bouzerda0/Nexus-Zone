@@ -1,0 +1,741 @@
+import { ProxyAgent, fetch as undiciFetch } from "undici";
+import {
+  extractClustersFromRscText,
+  parseZone01MapPayload,
+} from "../../src/lib/parseZone01MapPayload.js";
+import type { BuildingNumber, SeatPresence } from "../../contracts/nexus-map.js";
+
+export const ZONE01_PROFILE_BASE_URL = "https://profile.zone01oujda.ma";
+export const ZONE01_MAP_URL = `${ZONE01_PROFILE_BASE_URL}/map`;
+export const ZONE01_LOGIN_URL = `${ZONE01_PROFILE_BASE_URL}/login`;
+export const DEFAULT_ZONE01_NEXT_ACTION = "7faf1d4d7905fd4eb07018460e5c94cddfd38d3846";
+export const DEFAULT_ZONE01_USER_AGENT =
+  "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36";
+
+export class Zone01AuthError extends Error {
+  status?: number;
+  constructor(message: string, status?: number) {
+    super(message);
+    this.name = "Zone01AuthError";
+    this.status = status;
+  }
+}
+
+export class CloudflareChallengeError extends Error {
+  status: number;
+  constructor(message: string, status = 403) {
+    super(message);
+    this.name = "CloudflareChallengeError";
+    this.status = status;
+  }
+}
+
+export interface Zone01FetchConfig {
+  zone01Cookie: string;
+  zone01NextAction?: string;
+  zone01UserAgent?: string;
+  proxyUrl?: string;
+  fetchImpl?: typeof fetch;
+}
+
+const proxyAgentCache = new Map<string, ProxyAgent>();
+
+export function createZone01Fetch(options?: {
+  proxyUrl?: string;
+  fetchImpl?: typeof fetch;
+}): typeof fetch {
+  if (options?.fetchImpl) {
+    return options.fetchImpl;
+  }
+
+  const resolvedProxyUrl =
+    options?.proxyUrl?.trim() || process.env.ZONE01_PROXY_URL?.trim() || "";
+  if (!resolvedProxyUrl) {
+    return globalThis.fetch;
+  }
+
+  let agent = proxyAgentCache.get(resolvedProxyUrl);
+  if (!agent) {
+    agent = new ProxyAgent(resolvedProxyUrl);
+    proxyAgentCache.set(resolvedProxyUrl, agent);
+  }
+
+  return ((input: RequestInfo | URL, init?: RequestInit) => {
+    const target = input instanceof Request ? input.url : input;
+    return undiciFetch(
+      target,
+      {
+        ...(init ?? {}),
+        dispatcher: agent,
+      } as Parameters<typeof undiciFetch>[1]
+    ) as unknown as Promise<Response>;
+  }) as typeof fetch;
+}
+
+let cachedDiscoveredNextAction: string | null = null;
+
+export function resetCachedNextActionForTesting(): void {
+  cachedDiscoveredNextAction = null;
+}
+
+export function previewBody(rawText: string, maxLen = 240): string {
+  const singleLine = rawText.replace(/\s+/g, " ").trim();
+  if (!singleLine) return "<empty>";
+  return singleLine.length > maxLen
+    ? `${singleLine.slice(0, maxLen)}...`
+    : singleLine;
+}
+
+export function isCloudflareChallengeBody(rawText: string): boolean {
+  const lower = rawText.toLowerCase();
+  return (
+    lower.includes("cf-browser-verification") ||
+    lower.includes("just a moment...") ||
+    lower.includes("challenge-platform") ||
+    lower.includes("cf-turnstile")
+  );
+}
+
+export function isCloudflareBlockedResponse(
+  status: number,
+  headers: Headers,
+  rawText: string
+): boolean {
+  if (status === 403) {
+    if (
+      headers.get("cf-mitigated") === "challenge" ||
+      isCloudflareChallengeBody(rawText) ||
+      /cloudflare|cf-ray/i.test(rawText)
+    ) {
+      return true;
+    }
+  }
+  return isCloudflareChallengeBody(rawText);
+}
+
+export function isZone01LoginHtml(rawText: string): boolean {
+  const lower = rawText.toLowerCase();
+  return (
+    (lower.includes("<!doctype") || lower.includes("<html")) &&
+    (lower.includes('type="password"') ||
+      lower.includes("type='password'") ||
+      lower.includes('action="/login"') ||
+      lower.includes("/login"))
+  );
+}
+
+export function parseRscOrThrowAuth(
+  rawText: string,
+  clusterArg: "1" | "2",
+  status: number,
+  contentType = ""
+): SeatPresence[] {
+  if (isCloudflareChallengeBody(rawText)) {
+    throw new CloudflareChallengeError(
+      `Cloudflare challenge blocked cluster ${clusterArg} (HTTP ${status}, content-type=${contentType || "unknown"}). Preview: ${previewBody(rawText)}`,
+      status
+    );
+  }
+
+  const trimmed = rawText.trim().toLowerCase();
+  if (trimmed.startsWith("<!doctype") || trimmed.startsWith("<html")) {
+    try {
+      const clustersObj = extractClustersFromRscText(rawText);
+      return parseZone01MapPayload(clustersObj);
+    } catch {
+      throw new Zone01AuthError(
+        `Zone01 returned HTML login/error page instead of RSC Flight text for cluster ${clusterArg} (HTTP ${status}, content-type=${contentType || "unknown"}; session expired). Preview: ${previewBody(rawText)}`,
+        status
+      );
+    }
+  }
+
+  try {
+    const clustersObj = extractClustersFromRscText(rawText);
+    return parseZone01MapPayload(clustersObj);
+  } catch (err) {
+    throw new Error(
+      `RSC parse failed for cluster ${clusterArg} (HTTP ${status}, content-type=${contentType || "unknown"}): ${
+        err instanceof Error ? err.message : String(err)
+      } | Preview: ${previewBody(rawText)}`
+    );
+  }
+}
+
+export async function fetchZone01ClusterSeats(
+  clusterArg: "1" | "2",
+  config: Zone01FetchConfig
+): Promise<{ seats: SeatPresence[]; status: number }> {
+  const fetchFn = createZone01Fetch({
+    proxyUrl: config.proxyUrl,
+    fetchImpl: config.fetchImpl,
+  });
+  const userAgent = config.zone01UserAgent?.trim() || DEFAULT_ZONE01_USER_AGENT;
+  const nextAction =
+    config.zone01NextAction?.trim() ||
+    cachedDiscoveredNextAction ||
+    DEFAULT_ZONE01_NEXT_ACTION;
+
+  const response = await fetchFn(ZONE01_MAP_URL, {
+    method: "POST",
+    redirect: "manual",
+    headers: {
+      accept: "text/x-component",
+      "content-type": "text/plain;charset=UTF-8",
+      "next-action": nextAction,
+      origin: ZONE01_PROFILE_BASE_URL,
+      referer: ZONE01_MAP_URL,
+      cookie: config.zone01Cookie,
+      "user-agent": userAgent,
+    },
+    body: JSON.stringify([clusterArg]),
+  });
+
+  const status = response.status;
+  const contentType = response.headers.get("content-type") ?? "";
+  const rawText = await response.text().catch(() => "");
+
+  if (isCloudflareBlockedResponse(status, response.headers, rawText)) {
+    throw new CloudflareChallengeError(
+      `Cloudflare blocked plain fetch with HTTP ${status} for cluster ${clusterArg}. Configure ZONE01_PROXY_URL or refresh cf_clearance.`,
+      status === 403 ? 403 : 502
+    );
+  }
+
+  if (status === 401 || status === 403 || (status >= 300 && status < 400)) {
+    const location = response.headers.get("location");
+    throw new Zone01AuthError(
+      `Zone01 session rejected or redirected (HTTP ${status}${location ? ` -> ${location}` : ""}) for cluster ${clusterArg}. Preview: ${previewBody(rawText)}`,
+      status
+    );
+  }
+
+  if (!response.ok) {
+    throw new Error(
+      `Zone01 map request failed for cluster ${clusterArg} (HTTP ${status}, content-type=${contentType || "unknown"}). Preview: ${previewBody(rawText)}`
+    );
+  }
+
+  const seats = parseRscOrThrowAuth(rawText, clusterArg, status, contentType);
+  return { seats, status };
+}
+
+function extractActionHashesFromText(text: string): string[] {
+  const matches = text.match(/\b[0-9a-f]{40,42}\b/g) ?? [];
+  return Array.from(new Set(matches));
+}
+
+function extractNextStaticScriptUrls(html: string): string[] {
+  const urls = new Set<string>();
+  const attrRegex = /src=["']([^"']*\/_next\/static\/[^"']+\.js[^"']*)["']/gi;
+  let match: RegExpExecArray | null;
+  while ((match = attrRegex.exec(html)) !== null) {
+    const rawUrl = match[1];
+    if (!rawUrl) continue;
+    try {
+      const resolved = new URL(rawUrl, ZONE01_PROFILE_BASE_URL).toString();
+      urls.add(resolved);
+    } catch {
+      // Ignore malformed script src
+    }
+  }
+  return Array.from(urls);
+}
+
+/**
+ * Fetches Zone01 Building 01 + 02 seats via HTTP using `ZONE01_COOKIE`,
+ * automatically falling back to `GET /map` SSR HTML + dynamic `next-action`
+ * discovery from `/_next/static/` chunks if the configured action ID rotated.
+ */
+export async function fetchAllZone01SeatsViaCookie(
+  config: Zone01FetchConfig
+): Promise<{
+  seats: SeatPresence[];
+  buildingScope?: BuildingNumber;
+  nextActionUsed: string;
+  source: "rsc-action" | "ssr-html";
+}> {
+  const fetchFn = createZone01Fetch({
+    proxyUrl: config.proxyUrl,
+    fetchImpl: config.fetchImpl,
+  });
+  const userAgent = config.zone01UserAgent?.trim() || DEFAULT_ZONE01_USER_AGENT;
+  const initialAction =
+    cachedDiscoveredNextAction ||
+    config.zone01NextAction?.trim() ||
+    DEFAULT_ZONE01_NEXT_ACTION;
+
+  const tryClusterPair = async (
+    actionId: string
+  ): Promise<{
+    seats: SeatPresence[];
+    buildingScope?: BuildingNumber;
+    nextActionUsed: string;
+  }> => {
+    const res1 = await fetchZone01ClusterSeats("1", {
+      ...config,
+      zone01NextAction: actionId,
+    });
+    const b1Seats = res1.seats;
+    let b2Seats: SeatPresence[] = [];
+    let b2Succeeded = false;
+
+    try {
+      const res2 = await fetchZone01ClusterSeats("2", {
+        ...config,
+        zone01NextAction: actionId,
+      });
+      b2Seats = res2.seats;
+      b2Succeeded = true;
+    } catch {
+      // Cluster 2 optional fallback
+    }
+
+    const bySeat = new Map<string, SeatPresence>();
+    for (const s of [...b1Seats, ...b2Seats]) {
+      bySeat.set(s.seatId.toLowerCase(), s);
+    }
+    const seats = Array.from(bySeat.values());
+    const cluster1ReturnedB2 = b1Seats.some((s) => s.building === 2);
+    const scopeToB1 = !b2Succeeded && !cluster1ReturnedB2;
+
+    return {
+      seats,
+      buildingScope: scopeToB1 ? 1 : undefined,
+      nextActionUsed: actionId,
+    };
+  };
+
+  try {
+    const result = await tryClusterPair(initialAction);
+    cachedDiscoveredNextAction = result.nextActionUsed;
+    return { ...result, source: "rsc-action" };
+  } catch (err) {
+    if (err instanceof CloudflareChallengeError || err instanceof Zone01AuthError) {
+      throw err;
+    }
+
+    const htmlRes = await fetchFn(ZONE01_MAP_URL, {
+      method: "GET",
+      redirect: "manual",
+      headers: {
+        accept: "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8",
+        cookie: config.zone01Cookie,
+        "user-agent": userAgent,
+      },
+    });
+
+    const htmlStatus = htmlRes.status;
+    const htmlBody = await htmlRes.text().catch(() => "");
+
+    if (isCloudflareBlockedResponse(htmlStatus, htmlRes.headers, htmlBody)) {
+      throw new CloudflareChallengeError(
+        `Cloudflare blocked GET /map with HTTP ${htmlStatus}. Preview: ${previewBody(htmlBody)}`,
+        htmlStatus === 403 ? 403 : 502
+      );
+    }
+
+    if (
+      htmlStatus === 401 ||
+      htmlStatus === 403 ||
+      (htmlStatus >= 300 && htmlStatus < 400) ||
+      isZone01LoginHtml(htmlBody)
+    ) {
+      const loc = htmlRes.headers.get("location");
+      throw new Zone01AuthError(
+        `Zone01 cookie session expired on GET /map (HTTP ${htmlStatus}${loc ? ` -> ${loc}` : ""}).`,
+        htmlStatus
+      );
+    }
+
+    const candidateActions = new Set<string>(extractActionHashesFromText(htmlBody));
+    const scriptUrls = extractNextStaticScriptUrls(htmlBody);
+    await Promise.all(
+      scriptUrls.slice(0, 10).map(async (scriptUrl) => {
+        try {
+          const jsRes = await fetchFn(scriptUrl, {
+            method: "GET",
+            headers: {
+              cookie: config.zone01Cookie,
+              "user-agent": userAgent,
+            },
+          });
+          if (!jsRes.ok) return;
+          const jsText = await jsRes.text();
+          if (!jsText.includes("clusters") && !jsText.includes("activeMachine")) return;
+          for (const hash of extractActionHashesFromText(jsText)) {
+            candidateActions.add(hash);
+          }
+        } catch {
+          // Ignore individual script fetch failure
+        }
+      })
+    );
+
+    for (const candidate of candidateActions) {
+      if (candidate === initialAction) continue;
+      try {
+        const retried = await tryClusterPair(candidate);
+        cachedDiscoveredNextAction = retried.nextActionUsed;
+        return { ...retried, source: "rsc-action" };
+      } catch (retryErr) {
+        if (
+          retryErr instanceof CloudflareChallengeError ||
+          retryErr instanceof Zone01AuthError
+        ) {
+          throw retryErr;
+        }
+      }
+    }
+
+    const ssrSeats = parseRscOrThrowAuth(
+      htmlBody,
+      "1",
+      htmlStatus,
+      htmlRes.headers.get("content-type") ?? ""
+    );
+    const hasB2 = ssrSeats.some((s) => s.building === 2);
+    return {
+      seats: ssrSeats,
+      buildingScope: hasB2 ? undefined : 1,
+      nextActionUsed: initialAction,
+      source: "ssr-html",
+    };
+  }
+}
+
+function getSetCookieHeaders(headers: Headers): string[] {
+  const maybeGetSetCookie = (headers as Headers & { getSetCookie?: () => string[] })
+    .getSetCookie;
+  if (typeof maybeGetSetCookie === "function") {
+    return maybeGetSetCookie.call(headers);
+  }
+  const combined = headers.get("set-cookie");
+  if (!combined) return [];
+  return combined.split(/,(?=[^;,=\s]+=[^;]+)/g);
+}
+
+export function mergeSetCookiesIntoJar(
+  jar: Map<string, string>,
+  headers: Headers
+): void {
+  for (const rawCookie of getSetCookieHeaders(headers)) {
+    const firstSegment = rawCookie.split(";")[0]?.trim();
+    if (!firstSegment) continue;
+    const eqIdx = firstSegment.indexOf("=");
+    if (eqIdx <= 0) continue;
+    const name = firstSegment.slice(0, eqIdx).trim();
+    const value = firstSegment.slice(eqIdx + 1).trim();
+    if (!name) continue;
+    if (!value) {
+      jar.delete(name);
+    } else {
+      jar.set(name, value);
+    }
+  }
+}
+
+export function serializeCookieJar(jar: Map<string, string>): string {
+  return Array.from(jar.entries())
+    .map(([k, v]) => `${k}=${v}`)
+    .join("; ");
+}
+
+function parseLoginHtmlMetadata(html: string): {
+  formAction: string | null;
+  hiddenInputs: Record<string, string>;
+  usernameFieldName: string;
+  passwordFieldName: string;
+  actionHashes: string[];
+  scriptUrls: string[];
+} {
+  const hiddenInputs: Record<string, string> = {};
+  const formMatch = html.match(/<form[^>]*action=["']([^"']*)["'][^>]*>/i);
+  const formAction = formMatch?.[1]?.trim() || null;
+
+  let usernameFieldName = "username";
+  let passwordFieldName = "password";
+
+  const inputRegex = /<input\b[^>]*>/gi;
+  let m: RegExpExecArray | null;
+  while ((m = inputRegex.exec(html)) !== null) {
+    const tag = m[0];
+    const typeMatch = tag.match(/type=["']([^"']+)["']/i);
+    const nameMatch = tag.match(/name=["']([^"']+)["']/i);
+    const valueMatch = tag.match(/value=["']([^"']*)["']/i);
+    const inputType = (typeMatch?.[1] || "text").toLowerCase();
+    const inputName = nameMatch?.[1]?.trim();
+    if (!inputName) continue;
+
+    if (inputType === "hidden") {
+      hiddenInputs[inputName] = valueMatch?.[1] ?? "";
+    } else if (inputType === "password") {
+      passwordFieldName = inputName;
+    } else if (
+      inputType === "text" ||
+      inputType === "email"
+    ) {
+      if (
+        /^(username|login|email|identifier)$/i.test(inputName) ||
+        usernameFieldName === "username"
+      ) {
+        usernameFieldName = inputName;
+      }
+    }
+  }
+
+  return {
+    formAction,
+    hiddenInputs,
+    usernameFieldName,
+    passwordFieldName,
+    actionHashes: extractActionHashesFromText(html),
+    scriptUrls: extractNextStaticScriptUrls(html),
+  };
+}
+
+function responseIndicatesInvalidCredentials(status: number, body: string): boolean {
+  if (status === 401) return true;
+  return /invalid\s+(username|credentials|password|login)|incorrect\s+(username|password|credentials)|wrong\s+password|authentication\s+failed|unauthorized/i.test(
+    body
+  );
+}
+
+/**
+ * Programmatically authenticates against `https://profile.zone01oujda.ma/login`,
+ * collects the resulting `talent_session_token` / session cookies, and fetches
+ * live Building 01 + Building 02 campus seat occupancy.
+ *
+ * Security: `password` is forwarded only in the outbound auth request and is
+ * never logged, cached, or returned.
+ */
+export async function loginToZone01ProfileHttp(params: {
+  username: string;
+  password: string;
+  proxyUrl?: string;
+  zone01NextAction?: string;
+  zone01UserAgent?: string;
+  fetchImpl?: typeof fetch;
+}): Promise<{
+  seats: SeatPresence[];
+  buildingScope?: BuildingNumber;
+  cookieHeader: string;
+  talentSessionToken: string;
+  source: "rsc-action" | "ssr-html";
+}> {
+  const fetchFn = createZone01Fetch({
+    proxyUrl: params.proxyUrl,
+    fetchImpl: params.fetchImpl,
+  });
+  const userAgent = params.zone01UserAgent?.trim() || DEFAULT_ZONE01_USER_AGENT;
+  const cookieJar = new Map<string, string>();
+
+  // 1. GET /login to collect initial cookies, hidden/CSRF inputs, and Next.js action hashes
+  const loginPageRes = await fetchFn(ZONE01_LOGIN_URL, {
+    method: "GET",
+    redirect: "manual",
+    headers: {
+      accept: "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8",
+      "user-agent": userAgent,
+    },
+  });
+
+  mergeSetCookiesIntoJar(cookieJar, loginPageRes.headers);
+  const loginHtml = await loginPageRes.text().catch(() => "");
+
+  if (
+    isCloudflareBlockedResponse(loginPageRes.status, loginPageRes.headers, loginHtml)
+  ) {
+    throw new CloudflareChallengeError(
+      `Cloudflare Turnstile blocked ${ZONE01_LOGIN_URL} (HTTP ${loginPageRes.status}). Configure ZONE01_PROXY_URL or use the fallback sync.`,
+      loginPageRes.status === 403 ? 403 : 502
+    );
+  }
+
+  const meta = parseLoginHtmlMetadata(loginHtml);
+  const candidateLoginActions = new Set<string>(meta.actionHashes);
+
+  if (meta.scriptUrls.length > 0) {
+    await Promise.all(
+      meta.scriptUrls.slice(0, 10).map(async (scriptUrl) => {
+        try {
+          const jsRes = await fetchFn(scriptUrl, {
+            method: "GET",
+            headers: {
+              cookie: serializeCookieJar(cookieJar),
+              "user-agent": userAgent,
+            },
+          });
+          if (!jsRes.ok) return;
+          const jsText = await jsRes.text();
+          if (
+            !jsText.includes("password") &&
+            !jsText.includes("login") &&
+            !jsText.includes("signin") &&
+            !jsText.includes("talent_session")
+          ) {
+            return;
+          }
+          for (const hash of extractActionHashesFromText(jsText)) {
+            candidateLoginActions.add(hash);
+          }
+        } catch {
+          // Ignore individual script fetch failure
+        }
+      })
+    );
+  }
+
+  const hasAuthenticatedSession = (res: Response): boolean => {
+    if (cookieJar.has("talent_session_token")) return true;
+    const loc = res.headers.get("location") ?? "";
+    const redirectedOffLogin =
+      res.status >= 300 &&
+      res.status < 400 &&
+      Boolean(loc) &&
+      !loc.toLowerCase().includes("/login") &&
+      !loc.toLowerCase().includes("/signin");
+    return redirectedOffLogin && cookieJar.size > 0;
+  };
+
+  let authenticated = cookieJar.has("talent_session_token");
+
+  const handleLoginResponse = async (res: Response): Promise<"authed" | "continue"> => {
+    mergeSetCookiesIntoJar(cookieJar, res.headers);
+    const body = await res.text().catch(() => "");
+
+    if (isCloudflareBlockedResponse(res.status, res.headers, body)) {
+      throw new CloudflareChallengeError(
+        `Cloudflare Turnstile blocked ${ZONE01_LOGIN_URL} (HTTP ${res.status}). Configure ZONE01_PROXY_URL or use the fallback sync.`,
+        res.status === 403 ? 403 : 502
+      );
+    }
+
+    if (hasAuthenticatedSession(res)) {
+      return "authed";
+    }
+
+    if (responseIndicatesInvalidCredentials(res.status, body)) {
+      throw new Zone01AuthError("Invalid Zone01 profile username or password.", 401);
+    }
+
+    return "continue";
+  };
+
+  // 2. Try discovered Next.js Server Action hashes on POST /login
+  for (const actionHash of Array.from(candidateLoginActions).slice(0, 6)) {
+    if (authenticated) break;
+    const rscRes = await fetchFn(ZONE01_LOGIN_URL, {
+      method: "POST",
+      redirect: "manual",
+      headers: {
+        accept: "text/x-component",
+        "content-type": "text/plain;charset=UTF-8",
+        "next-action": actionHash,
+        origin: ZONE01_PROFILE_BASE_URL,
+        referer: ZONE01_LOGIN_URL,
+        cookie: serializeCookieJar(cookieJar),
+        "user-agent": userAgent,
+      },
+      body: JSON.stringify([
+        {
+          [meta.usernameFieldName]: params.username,
+          [meta.passwordFieldName]: params.password,
+        },
+      ]),
+    });
+
+    if ((await handleLoginResponse(rscRes)) === "authed") {
+      authenticated = true;
+      break;
+    }
+  }
+
+  // 3. Try HTML <form action="..."> URL-encoded POST if present
+  if (!authenticated && meta.formAction !== null) {
+    const targetUrl = meta.formAction
+      ? new URL(meta.formAction, ZONE01_LOGIN_URL).toString()
+      : ZONE01_LOGIN_URL;
+    const formParams = new URLSearchParams();
+    for (const [k, v] of Object.entries(meta.hiddenInputs)) {
+      formParams.set(k, v);
+    }
+    formParams.set(meta.usernameFieldName, params.username);
+    formParams.set(meta.passwordFieldName, params.password);
+
+    const formRes = await fetchFn(targetUrl, {
+      method: "POST",
+      redirect: "manual",
+      headers: {
+        accept: "text/html,application/json,text/x-component",
+        "content-type": "application/x-www-form-urlencoded",
+        origin: ZONE01_PROFILE_BASE_URL,
+        referer: ZONE01_LOGIN_URL,
+        cookie: serializeCookieJar(cookieJar),
+        "user-agent": userAgent,
+      },
+      body: formParams.toString(),
+    });
+
+    if ((await handleLoginResponse(formRes)) === "authed") {
+      authenticated = true;
+    }
+  }
+
+  // 4. Fallback JSON API auth endpoints used by Next.js apps
+  if (!authenticated) {
+    for (const authPath of ["/api/auth/login", "/api/login"]) {
+      const apiRes = await fetchFn(`${ZONE01_PROFILE_BASE_URL}${authPath}`, {
+        method: "POST",
+        redirect: "manual",
+        headers: {
+          accept: "application/json",
+          "content-type": "application/json",
+          origin: ZONE01_PROFILE_BASE_URL,
+          referer: ZONE01_LOGIN_URL,
+          cookie: serializeCookieJar(cookieJar),
+          "user-agent": userAgent,
+        },
+        body: JSON.stringify({
+          username: params.username,
+          password: params.password,
+        }),
+      });
+
+      if (apiRes.status === 404 || apiRes.status === 405) {
+        continue;
+      }
+
+      if ((await handleLoginResponse(apiRes)) === "authed") {
+        authenticated = true;
+        break;
+      }
+    }
+  }
+
+  if (!authenticated || cookieJar.size === 0) {
+    throw new Zone01AuthError(
+      "Authentication failed on profile.zone01oujda.ma. Verify your credentials or use the fallback sync.",
+      401
+    );
+  }
+
+  const cookieHeader = serializeCookieJar(cookieJar);
+  const talentSessionToken = cookieJar.get("talent_session_token") ?? "";
+
+  const mapResult = await fetchAllZone01SeatsViaCookie({
+    zone01Cookie: cookieHeader,
+    zone01NextAction: params.zone01NextAction,
+    zone01UserAgent: userAgent,
+    proxyUrl: params.proxyUrl,
+    fetchImpl: params.fetchImpl,
+  });
+
+  return {
+    seats: mapResult.seats,
+    buildingScope: mapResult.buildingScope,
+    cookieHeader,
+    talentSessionToken,
+    source: mapResult.source,
+  };
+}

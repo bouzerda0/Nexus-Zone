@@ -1,398 +1,214 @@
-import { useEffect, useState } from "react";
-import { createClient, type Client } from "graphql-ws";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { getTotalSeatsForBuilding } from "@/config/campusLayout";
-import type { BuildingNumber, LiveMapResponse } from "@contracts/nexus-map";
+import {
+  deriveMapConnectionStatus,
+  MAP_STALE_THRESHOLD_MS,
+  type BuildingNumber,
+  type CampusMapStateResponse,
+  type LiveMapConnectionStatus,
+  type SeatPresence,
+} from "@contracts/nexus-map";
 
-export type LiveMapConnectionStatus = "connecting" | "live" | "reconnecting";
-
-const LIVE_MAP_QUERY = /* GraphQL */ `
-  query LiveMap($building: Int!) {
-    liveMap(building: $building) {
-      building
-      totalSeats
-      onlineCount
-      auditorCount
-      lastSyncedAt
-      seats {
-        seatId
-        building
-        row
-        position
-        login
-        fullName
-        avatarUrl
-        isAuditor
-        updatedAt
-      }
-    }
-  }
-`;
-
-const LIVE_MAP_SUBSCRIPTION = /* GraphQL */ `
-  subscription LiveMapUpdated($building: Int!) {
-    liveMapUpdated(building: $building) {
-      building
-      totalSeats
-      onlineCount
-      auditorCount
-      lastSyncedAt
-      seats {
-        seatId
-        building
-        row
-        position
-        login
-        fullName
-        avatarUrl
-        isAuditor
-        updatedAt
-      }
-    }
-  }
-`;
-
-export function resolveGraphqlWsUrl(): string {
-  const configured = import.meta.env.VITE_GRAPHQL_WS_URL?.trim();
-  if (configured) {
-    let wsCandidate = configured;
-    if (wsCandidate.startsWith("https://")) {
-      wsCandidate = `wss://${wsCandidate.slice("https://".length)}`;
-    } else if (wsCandidate.startsWith("http://")) {
-      wsCandidate = `ws://${wsCandidate.slice("http://".length)}`;
-    }
-    try {
-      const parsed = new URL(wsCandidate);
-      if (!parsed.pathname || parsed.pathname === "/") {
-        parsed.pathname = "/graphql";
-      }
-      return parsed.toString();
-    } catch {
-      return wsCandidate;
-    }
-  }
-
-  if (typeof window !== "undefined") {
-    const host = window.location.hostname;
-    const isHostedFrontend =
-      host.endsWith(".vercel.app") ||
-      host === "nexus-01.xyz" ||
-      host.endsWith(".nexus-01.xyz");
-    if (isHostedFrontend && !import.meta.env.DEV) {
-      // Vercel serverless cannot terminate WebSocket upgrades on same-origin;
-      // without an explicit backend URL the client would loop on Reconnecting
-      // forever, so surface a loud, actionable error instead.
-      console.error(
-        "[useLiveMap] VITE_GRAPHQL_WS_URL is not set. On Vercel, same-origin " +
-          "WebSockets are not supported, so the live map cannot connect. Set " +
-          "VITE_GRAPHQL_WS_URL=wss://nexus-zone.fly.dev/graphql in your Vercel " +
-          "environment variables and redeploy."
-      );
-    }
-    const wsProtocol = window.location.protocol === "https:" ? "wss:" : "ws:";
-    return `${wsProtocol}//${window.location.host}/graphql`;
-  }
-
-  return "ws://localhost:4000/graphql";
-}
-
-export function resolveGraphqlHttpUrl(wsUrl: string): string {
-  if (wsUrl.startsWith("wss://")) {
-    return `https://${wsUrl.slice("wss://".length)}`;
-  }
-  if (wsUrl.startsWith("ws://")) {
-    return `http://${wsUrl.slice("ws://".length)}`;
-  }
-  return wsUrl;
-}
-
-async function fetchLiveMapViaHttp(
-  building: BuildingNumber,
-  wsUrl: string,
-  signal?: AbortSignal
-): Promise<LiveMapResponse | null> {
-  const token =
-    typeof localStorage !== "undefined" ? localStorage.getItem("jwt") || "" : "";
-  const graphqlHttpUrl = resolveGraphqlHttpUrl(wsUrl);
-  const sameOriginFallbackUrl =
-    typeof window !== "undefined"
-      ? `${window.location.origin}/api/map/live?building=${building}`
-      : null;
-
-  const tryGraphqlHttp = async (): Promise<LiveMapResponse | null> => {
-    const res = await fetch(graphqlHttpUrl, {
-      method: "POST",
-      signal,
-      headers: {
-        "content-type": "application/json",
-        ...(token ? { authorization: `Bearer ${token}` } : {}),
-      },
-      body: JSON.stringify({
-        query: LIVE_MAP_QUERY,
-        variables: { building },
-      }),
-    });
-    if (!res.ok) return null;
-    const json = (await res.json()) as { data?: { liveMap?: LiveMapResponse } };
-    return json.data?.liveMap ?? null;
-  };
-
-  const trySameOriginRest = async (): Promise<LiveMapResponse | null> => {
-    if (!sameOriginFallbackUrl || !token) return null;
-    const res = await fetch(sameOriginFallbackUrl, {
-      method: "GET",
-      signal,
-      headers: {
-        authorization: `Bearer ${token}`,
-      },
-    });
-    if (!res.ok) return null;
-    return (await res.json()) as LiveMapResponse;
-  };
-
-  const [gqlPayload, restPayload] = await Promise.all([
-    tryGraphqlHttp().catch(() => null),
-    trySameOriginRest().catch(() => null),
-  ]);
-
-  if (gqlPayload && restPayload) {
-    const gqlTs = gqlPayload.lastSyncedAt ? Date.parse(gqlPayload.lastSyncedAt) : 0;
-    const restTs = restPayload.lastSyncedAt ? Date.parse(restPayload.lastSyncedAt) : 0;
-    if (restPayload.onlineCount > 0 && gqlPayload.onlineCount === 0) return restPayload;
-    if (gqlPayload.onlineCount > 0 && restPayload.onlineCount === 0) return gqlPayload;
-    return restTs > gqlTs ? restPayload : gqlPayload;
-  }
-
-  return gqlPayload ?? restPayload;
-}
+export const MAP_POLL_INTERVAL_MS = 15_000;
+export {
+  deriveMapConnectionStatus,
+  MAP_STALE_THRESHOLD_MS,
+  type LiveMapConnectionStatus,
+};
 
 export function formatSecondsAgo(seconds: number | null, isLoading = false): string {
   if (seconds === null || seconds < 0) {
-    return isLoading ? "Connecting..." : "Awaiting first sync";
+    return isLoading ? "Fetching map..." : "Awaiting first sync";
   }
   if (seconds < 5) return "Last synced just now";
   if (seconds < 60) return `Last synced ${seconds}s ago`;
   const mins = Math.floor(seconds / 60);
-  return `Last synced ${mins}m ago`;
+  if (mins < 60) return `Last synced ${mins}m ago`;
+  const hours = Math.floor(mins / 60);
+  return `Last synced ${hours}h ago`;
 }
 
-export function useLiveMap(building: BuildingNumber) {
-  const [data, setData] = useState<LiveMapResponse | null>(null);
-  const [connectionStatus, setConnectionStatus] =
-    useState<LiveMapConnectionStatus>("connecting");
+export interface UseLiveMapOptions {
+  pollIntervalMs?: number;
+  staleThresholdMs?: number;
+}
+
+export function useLiveMap(
+  building: BuildingNumber,
+  options?: UseLiveMapOptions
+) {
+  const pollIntervalMs = options?.pollIntervalMs ?? MAP_POLL_INTERVAL_MS;
+  const staleThresholdMs = options?.staleThresholdMs ?? MAP_STALE_THRESHOLD_MS;
+
+  const [state, setState] = useState<CampusMapStateResponse | null>(null);
+  const [hasFetchedOnce, setHasFetchedOnce] = useState(false);
   const [isLoading, setIsLoading] = useState(true);
+  const [isRefreshing, setIsRefreshing] = useState(false);
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
-  const [secondsAgo, setSecondsAgo] = useState<number | null>(null);
+  const [nowMs, setNowMs] = useState(() => Date.now());
+
+  const activeControllerRef = useRef<AbortController | null>(null);
+  const disposedRef = useRef(false);
+
+  const fetchMapState = useCallback(async (manual = false) => {
+    if (disposedRef.current) return;
+
+    activeControllerRef.current?.abort();
+    const controller = new AbortController();
+    activeControllerRef.current = controller;
+
+    if (manual) {
+      setIsRefreshing(true);
+    }
+
+    try {
+      const endpoint = manual ? "/api/map?refresh=1" : "/api/map";
+      const response = await fetch(endpoint, {
+        method: "GET",
+        cache: "no-store",
+        credentials: "same-origin",
+        signal: controller.signal,
+        headers: {
+          Accept: "application/json",
+        },
+      });
+
+      if (!response.ok) {
+        throw new Error(`Map API returned HTTP ${response.status}`);
+      }
+
+      const payload = (await response.json()) as CampusMapStateResponse;
+      if (disposedRef.current || controller.signal.aborted) return;
+
+      setState(payload);
+      setErrorMessage(null);
+      setHasFetchedOnce(true);
+      setIsLoading(false);
+      setIsRefreshing(false);
+      setNowMs(Date.now());
+    } catch (err) {
+      if (
+        controller.signal.aborted ||
+        (err instanceof DOMException && err.name === "AbortError")
+      ) {
+        return;
+      }
+      if (disposedRef.current) return;
+
+      setErrorMessage(
+        err instanceof Error ? err.message : "Unable to fetch campus map."
+      );
+      setHasFetchedOnce(true);
+      setIsLoading(false);
+      setIsRefreshing(false);
+      setNowMs(Date.now());
+    }
+  }, []);
+
+  const refresh = useCallback(() => {
+    void fetchMapState(true);
+  }, [fetchMapState]);
 
   useEffect(() => {
-    let disposed = false;
-    let client: Client | null = null;
-    let unsubscribeQuery: (() => void) | null = null;
-    let unsubscribeSub: (() => void) | null = null;
-    let fallbackTimer: number | null = null;
-    let isWsLive = false;
+    disposedRef.current = false;
+    let pollTimer: number | null = null;
 
-    setIsLoading(true);
-    setErrorMessage(null);
-    setConnectionStatus("connecting");
-
-    const wsUrl = resolveGraphqlWsUrl();
-
-    const hydrateViaHttp = async () => {
-      if (disposed) return;
-      const payload = await fetchLiveMapViaHttp(building, wsUrl);
-      if (disposed || !payload) return;
-      setData((prev) => {
-        if (!prev) return payload;
-        const prevTs = prev.lastSyncedAt ? Date.parse(prev.lastSyncedAt) : 0;
-        const nextTs = payload.lastSyncedAt ? Date.parse(payload.lastSyncedAt) : 0;
-        if (nextTs >= prevTs || payload.onlineCount !== prev.onlineCount) {
-          return payload;
-        }
-        return prev;
-      });
-      setIsLoading(false);
-      setErrorMessage(null);
+    const stopPolling = () => {
+      if (pollTimer !== null) {
+        window.clearInterval(pollTimer);
+        pollTimer = null;
+      }
     };
 
-    // Immediately hydrate over HTTP so /map never gets stuck on skeleton or empty state if WS is slow or offline
-    void hydrateViaHttp();
-
-    // Keep lightweight HTTP sync only while WS is NOT live
-    fallbackTimer = window.setInterval(() => {
-      if (!isWsLive && !disposed) {
-        void hydrateViaHttp();
-      }
-    }, 15_000);
-
-    const runInitialQuery = () => {
-      if (!client || disposed) return;
-      unsubscribeQuery?.();
-      unsubscribeQuery = client.subscribe<{ liveMap: LiveMapResponse }>(
-        {
-          query: LIVE_MAP_QUERY,
-          variables: { building },
-        },
-        {
-          next: (result) => {
-            if (disposed) return;
-            if (result.data?.liveMap) {
-              setData(result.data.liveMap);
-              setIsLoading(false);
-              setErrorMessage(null);
-            } else if (result.errors?.length) {
-              setErrorMessage(result.errors[0]?.message || "GraphQL query failed.");
-              setIsLoading(false);
-            }
-          },
-          error: (err) => {
-            if (disposed) return;
-            setErrorMessage(
-              err instanceof Error ? err.message : "Unable to fetch live map."
-            );
-            setIsLoading(false);
-          },
-          complete: () => {
-            // Query stream completed cleanly
-          },
+    const startPolling = () => {
+      stopPolling();
+      pollTimer = window.setInterval(() => {
+        if (document.visibilityState === "visible") {
+          void fetchMapState(false);
         }
-      );
+      }, pollIntervalMs);
     };
 
-    client = createClient({
-      url: wsUrl,
-      lazy: false,
-      retryAttempts: Infinity,
-      shouldRetry: () => true,
-      keepAlive: 15_000,
-      onNonLazyError: () => {
-        if (disposed) return;
-        isWsLive = false;
-        setConnectionStatus("reconnecting");
-      },
-      connectionParams: () => ({
-        token:
-          typeof localStorage !== "undefined"
-            ? localStorage.getItem("jwt") || ""
-            : "",
-      }),
-      on: {
-        connecting: (isRetry) => {
-          if (disposed) return;
-          isWsLive = false;
-          if (import.meta.env.DEV) {
-            console.log(
-              `[useLiveMap] WS ${isRetry ? "re" : ""}connecting -> ${wsUrl}`
-            );
-          }
-          setConnectionStatus(isRetry ? "reconnecting" : "connecting");
-        },
-        connected: () => {
-          if (disposed) return;
-          isWsLive = true;
-          setConnectionStatus("live");
-          setErrorMessage(null);
-          if (import.meta.env.DEV) {
-            console.log(`[useLiveMap] WS connected -> ${wsUrl}`);
-          }
-          // Re-sync initial snapshot on every (re)connect
-          runInitialQuery();
-        },
-        closed: (event: unknown) => {
-          if (disposed) return;
-          isWsLive = false;
-          if (import.meta.env.DEV) {
-            const closeInfo = event as { code?: number; reason?: string } | null;
-            console.warn(
-              `[useLiveMap] WS closed code=${closeInfo?.code ?? "?"} reason=${
-                closeInfo?.reason || "<none>"
-              }`
-            );
-          }
-          setConnectionStatus("reconnecting");
-        },
-        error: (err: unknown) => {
-          if (disposed) return;
-          isWsLive = false;
-          if (import.meta.env.DEV) {
-            console.error("[useLiveMap] WS error:", err);
-          }
-          setConnectionStatus("reconnecting");
-        },
-      },
-    });
-
-    unsubscribeSub = client.subscribe<{ liveMapUpdated: LiveMapResponse }>(
-      {
-        query: LIVE_MAP_SUBSCRIPTION,
-        variables: { building },
-      },
-      {
-        next: (result) => {
-          if (disposed) return;
-          if (result.data?.liveMapUpdated) {
-            setData(result.data.liveMapUpdated);
-            setIsLoading(false);
-            setErrorMessage(null);
-          }
-        },
-        error: () => {
-          if (disposed) return;
-          isWsLive = false;
-          setConnectionStatus("reconnecting");
-        },
-        complete: () => {
-          // Subscription ended
-        },
+    const handleVisibilityChange = () => {
+      if (document.visibilityState === "hidden") {
+        stopPolling();
+        activeControllerRef.current?.abort();
+      } else if (document.visibilityState === "visible") {
+        void fetchMapState(false);
+        startPolling();
       }
-    );
+    };
+
+    if (typeof document === "undefined" || document.visibilityState === "visible") {
+      void fetchMapState(false);
+      startPolling();
+    }
+
+    document.addEventListener("visibilitychange", handleVisibilityChange);
 
     return () => {
-      disposed = true;
-      isWsLive = false;
-      if (fallbackTimer !== null) {
-        window.clearInterval(fallbackTimer);
-      }
-      unsubscribeQuery?.();
-      unsubscribeSub?.();
-      void client?.dispose();
+      disposedRef.current = true;
+      stopPolling();
+      document.removeEventListener("visibilitychange", handleVisibilityChange);
+      activeControllerRef.current?.abort();
     };
-  }, [building]);
+  }, [fetchMapState, pollIntervalMs]);
 
-  // Live "Last synced X seconds ago" clock based on real backend sync timestamp
+  // Keep relative sync timestamp and stale threshold badge updating every second
   useEffect(() => {
-    const computeSeconds = () => {
-      const syncedIso = data?.lastSyncedAt;
-      if (!syncedIso) {
-        setSecondsAgo(null);
-        return;
+    const timer = window.setInterval(() => {
+      if (typeof document === "undefined" || document.visibilityState === "visible") {
+        setNowMs(Date.now());
       }
-      const refTs = Date.parse(syncedIso);
-      if (!refTs || Number.isNaN(refTs)) {
-        setSecondsAgo(null);
-        return;
-      }
-      setSecondsAgo(Math.max(0, Math.floor((Date.now() - refTs) / 1000)));
-    };
-
-    computeSeconds();
-    const timer = window.setInterval(computeSeconds, 1000);
+    }, 1000);
     return () => window.clearInterval(timer);
-  }, [data?.lastSyncedAt]);
+  }, []);
+
+  const allSeats = state?.seats;
+  const buildingSeats: SeatPresence[] = useMemo(() => {
+    if (!allSeats) return [];
+    return allSeats.filter((seat) => seat.building === building);
+  }, [allSeats, building]);
 
   const fallbackTotal = getTotalSeatsForBuilding(building);
+  const buildingMeta = state?.buildings?.[building];
+  const totalSeats = buildingMeta?.totalSeats ?? fallbackTotal;
+  const onlineCount = buildingMeta?.onlineCount ?? buildingSeats.length;
+  const auditorCount =
+    buildingMeta?.auditorCount ?? buildingSeats.filter((s) => s.isAuditor).length;
+
+  const updatedAt = state?.updatedAt ?? state?.lastSyncedAt ?? null;
+  const secondsAgo = useMemo(() => {
+    if (!updatedAt) return null;
+    const parsedTs = Date.parse(updatedAt);
+    if (Number.isNaN(parsedTs)) return null;
+    return Math.max(0, Math.floor((nowMs - parsedTs) / 1000));
+  }, [updatedAt, nowMs]);
+
+  const connectionStatus = deriveMapConnectionStatus({
+    hasFetchedOnce,
+    hasError: Boolean(errorMessage),
+    updatedAt,
+    nowMs,
+    staleThresholdMs,
+  });
 
   return {
-    data,
-    seats: data?.seats ?? [],
-    totalSeats: data?.totalSeats ?? fallbackTotal,
-    onlineCount: data?.onlineCount ?? 0,
-    auditorCount: data?.auditorCount ?? 0,
-    lastSyncedAt: data?.lastSyncedAt ?? null,
+    data: state,
+    seats: buildingSeats,
+    totalSeats,
+    onlineCount,
+    auditorCount,
+    lastSyncedAt: updatedAt,
+    updatedAt,
     connectionStatus,
     isLoading,
-    isError: Boolean(errorMessage && !data),
+    isRefreshing,
+    isError: Boolean(errorMessage && !state),
     errorMessage,
     secondsAgo,
     lastUpdatedLabel: formatSecondsAgo(secondsAgo, isLoading),
+    hasZone01Session: Boolean(state?.hasZone01Session),
+    refresh,
   };
 }

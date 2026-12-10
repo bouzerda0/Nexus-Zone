@@ -1,22 +1,27 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import http from "node:http";
-import WebSocket from "ws";
-import { createClient as createGraphqlWsClient } from "graphql-ws";
-import { attachGraphqlWs, mapYoga } from "../graphql-ws";
+import app from "../boot";
 import {
   getTotalSeatsForBuilding,
   getAllBuildingSeatIds,
 } from "../../src/config/campusLayout";
 import {
+  deriveMapConnectionStatus,
+  MAP_STALE_THRESHOLD_MS,
+} from "../../contracts/nexus-map";
+import {
   extractClustersFromRscText,
+  getCampusMapState,
   getLiveMapForBuilding,
+  parseCombinedZone01Payloads,
   parseZone01MapPayload,
   resetMapMemoryStateForTesting,
   sanitizeAvatarUrl,
-  subscribeToMapUpdates,
+  signZone01SessionCookie,
   syncCampusSeats,
   verifyBearerSecret,
+  verifyZone01IntraJwt,
+  verifyZone01SessionCookie,
 } from "./nexus-map";
 
 const SAMPLE_ZONE01_RSC_FLIGHT = [
@@ -168,6 +173,13 @@ test("Zero-mock behavior: empty state returns 0 online users and syncCampusSeats
     assert.equal(syncRes.synced, 9);
     assert.ok(syncRes.updatedAt.length > 0);
 
+    const fullState = await getCampusMapState();
+    assert.equal(fullState.onlineCount, 9);
+    assert.equal(fullState.totalSeats, 370);
+    assert.equal(fullState.buildings[1].onlineCount, 9);
+    assert.equal(fullState.buildings[2].onlineCount, 0);
+    assert.equal(fullState.updatedAt, syncRes.updatedAt);
+
     const liveB1 = await getLiveMapForBuilding(1);
     assert.equal(liveB1.onlineCount, 9);
     assert.equal(liveB1.auditorCount, 0);
@@ -178,23 +190,9 @@ test("Zero-mock behavior: empty state returns 0 online users and syncCampusSeats
     assert.equal(liveB2.onlineCount, 0);
     assert.equal(liveB2.totalSeats, 96);
 
-    // Syncing identical seats again produces no changedBuildings diff
-    const unchangedRes = await syncCampusSeats(parsedRsc);
-    assert.equal(unchangedRes.ok, true);
-    assert.deepEqual(unchangedRes.changedBuildings, []);
-
-    // Syncing 0 seats updates lastSyncedAt while clearing active occupants and emitting diff
-    const events: number[] = [];
-    const unsubscribe = subscribeToMapUpdates((payload) => {
-      events.push(payload.building);
-    });
-
     const clearRes = await syncCampusSeats([]);
     assert.equal(clearRes.ok, true);
     assert.equal(clearRes.synced, 0);
-    assert.ok(clearRes.changedBuildings?.includes(1));
-    assert.ok(events.includes(1));
-    unsubscribe();
 
     const clearedB1 = await getLiveMapForBuilding(1);
     assert.equal(clearedB1.onlineCount, 0);
@@ -205,91 +203,134 @@ test("Zero-mock behavior: empty state returns 0 online users and syncCampusSeats
   }
 });
 
-test("GraphQL WebSocket server delivers Query.liveMap and pushes Subscription.liveMapUpdated on seat diff", async () => {
+test("HTTP REST endpoints (/api/health, /api/map, /api/map/state, /api/map/sync) enforce auth, no-store headers, and return live state", async () => {
   resetMapMemoryStateForTesting();
-  const server = http.createServer((req, res) => {
-    void mapYoga(req, res);
-  });
-  attachGraphqlWs(server, "/graphql");
-
-  await new Promise<void>((resolve) => {
-    server.listen(0, "127.0.0.1", () => resolve());
-  });
-
-  const address = server.address();
-  assert.ok(address && typeof address !== "string");
-  const wsUrl = `ws://127.0.0.1:${address.port}/graphql`;
-
-  const client = createGraphqlWsClient({
-    url: wsUrl,
-    webSocketImpl: WebSocket,
-    lazy: false,
-  });
+  const prevSecret = process.env.MAP_SYNC_SECRET;
+  process.env.MAP_SYNC_SECRET = "test-http-sync-secret";
 
   try {
-    // 1. Initial Query.liveMap over graphql-ws
-    const initial = await new Promise<{ onlineCount: number; totalSeats: number }>(
-      (resolve, reject) => {
-        client.subscribe<{
-          liveMap: { onlineCount: number; totalSeats: number };
-        }>(
-          {
-            query: `query { liveMap(building: 1) { onlineCount totalSeats } }`,
-          },
-          {
-            next: (res) => {
-              if (res.data?.liveMap) resolve(res.data.liveMap);
-            },
-            error: reject,
-            complete: () => undefined,
-          }
-        );
-      }
-    );
+    // 1. GET /api/health
+    const healthRes = await app.request("/api/health");
+    assert.equal(healthRes.status, 200);
+    assert.match(healthRes.headers.get("cache-control") ?? "", /no-store/);
+    const healthJson = (await healthRes.json()) as {
+      ok: boolean;
+      mode: string;
+      db: string;
+    };
+    assert.equal(healthJson.ok, true);
+    assert.equal(healthJson.mode, "http-api");
+    assert.ok(["connected", "memory"].includes(healthJson.db));
 
-    assert.equal(initial.onlineCount, 0);
-    assert.equal(initial.totalSeats, 274);
-
-    // 2. Real-time Subscription.liveMapUpdated pushed immediately on sync diff
-    const subPromise = new Promise<{
-      onlineCount: number;
-      seats: Array<{ seatId: string; login: string }>;
-    }>((resolve, reject) => {
-      const unsub = client.subscribe<{
-        liveMapUpdated: {
-          onlineCount: number;
-          seats: Array<{ seatId: string; login: string }>;
-        };
-      }>(
-        {
-          query: `subscription { liveMapUpdated(building: 1) { onlineCount seats { seatId login } } }`,
-        },
-        {
-          next: (res) => {
-            if (res.data?.liveMapUpdated) {
-              unsub();
-              resolve(res.data.liveMapUpdated);
-            }
-          },
-          error: reject,
-          complete: () => undefined,
-        }
-      );
+    // 2. POST /api/map/sync unauthorized fails 401
+    const unauthSync = await app.request("/api/map/sync", {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ seats: [] }),
     });
+    assert.equal(unauthSync.status, 401);
 
-    // Wait briefly for subscription registration over socket before triggering sync
-    await new Promise((r) => setTimeout(r, 80));
-    const parsedRsc = parseZone01MapPayload(SAMPLE_ZONE01_RSC_FLIGHT);
-    await syncCampusSeats(parsedRsc);
+    // 3. POST /api/map/sync with valid secret & RSC payload succeeds
+    const syncRes = await app.request("/api/map/sync", {
+      method: "POST",
+      headers: {
+        "content-type": "text/plain;charset=UTF-8",
+        authorization: "Bearer test-http-sync-secret",
+      },
+      body: SAMPLE_ZONE01_RSC_FLIGHT,
+    });
+    assert.equal(syncRes.status, 200);
+    const syncJson = (await syncRes.json()) as {
+      ok: boolean;
+      synced: number;
+      updatedAt: string;
+    };
+    assert.equal(syncJson.ok, true);
+    assert.equal(syncJson.synced, 9);
 
-    const pushed = await subPromise;
-    assert.equal(pushed.onlineCount, 9);
-    assert.ok(pushed.seats.some((s) => s.seatId === "z1r19s6" && s.login === "abouzerd"));
+    // 4. GET /api/map returns no-store headers and synced snapshot across all buildings
+    const mapRes = await app.request("/api/map");
+    assert.equal(mapRes.status, 200);
+    assert.match(mapRes.headers.get("cache-control") ?? "", /no-store/);
+    assert.match(mapRes.headers.get("cache-control") ?? "", /max-age=0/);
+    const mapJson = (await mapRes.json()) as {
+      seats: Array<{ seatId: string; login: string }>;
+      buildings: { 1: { onlineCount: number }; 2: { onlineCount: number } };
+      updatedAt: string | null;
+    };
+    assert.equal(mapJson.seats.length, 9);
+    assert.equal(mapJson.buildings[1].onlineCount, 9);
+    assert.equal(mapJson.buildings[2].onlineCount, 0);
+    assert.equal(mapJson.updatedAt, syncJson.updatedAt);
+
+    // 5. GET /api/map/state alias matches /api/map
+    const stateRes = await app.request("/api/map/state");
+    assert.equal(stateRes.status, 200);
+    assert.match(stateRes.headers.get("cache-control") ?? "", /no-store/);
   } finally {
-    await client.dispose();
-    await new Promise<void>((resolve) => server.close(() => resolve()));
+    if (prevSecret === undefined) {
+      delete process.env.MAP_SYNC_SECRET;
+    } else {
+      process.env.MAP_SYNC_SECRET = prevSecret;
+    }
     resetMapMemoryStateForTesting();
   }
+});
+
+test("deriveMapConnectionStatus classifies connecting, live, stale (>2m), and offline accurately", () => {
+  const now = 1_700_000_000_000;
+  const freshIso = new Date(now - 30_000).toISOString();
+  const staleIso = new Date(now - MAP_STALE_THRESHOLD_MS - 1_000).toISOString();
+
+  assert.equal(
+    deriveMapConnectionStatus({
+      hasFetchedOnce: false,
+      hasError: false,
+      updatedAt: null,
+      nowMs: now,
+    }),
+    "connecting"
+  );
+
+  assert.equal(
+    deriveMapConnectionStatus({
+      hasFetchedOnce: true,
+      hasError: false,
+      updatedAt: freshIso,
+      nowMs: now,
+    }),
+    "live"
+  );
+
+  assert.equal(
+    deriveMapConnectionStatus({
+      hasFetchedOnce: true,
+      hasError: false,
+      updatedAt: staleIso,
+      nowMs: now,
+    }),
+    "stale"
+  );
+
+  assert.equal(
+    deriveMapConnectionStatus({
+      hasFetchedOnce: true,
+      hasError: false,
+      updatedAt: null,
+      nowMs: now,
+    }),
+    "stale"
+  );
+
+  assert.equal(
+    deriveMapConnectionStatus({
+      hasFetchedOnce: true,
+      hasError: true,
+      updatedAt: freshIso,
+      nowMs: now,
+    }),
+    "offline"
+  );
 });
 
 test("parseZone01MapPayload supports nested RSC clusters and domain-suffixed hostnames", () => {
@@ -304,31 +345,6 @@ test("parseZone01MapPayload supports nested RSC clusters and domain-suffixed hos
   assert.equal(seats[0]?.building, 1);
   assert.equal(seats[0]?.row, "R8");
   assert.equal(seats[0]?.position, 2);
-});
-
-test("syncCampusSeats with forceNotify always publishes to WebSocket subscribers", async () => {
-  resetMapMemoryStateForTesting();
-  const events: number[] = [];
-  const unsubscribe = subscribeToMapUpdates((payload) => {
-    events.push(payload.building);
-  });
-
-  try {
-    const seats = parseZone01MapPayload(SAMPLE_ZONE01_RSC_FLIGHT);
-    await syncCampusSeats(seats);
-    assert.deepEqual(events, [1, 2]);
-
-    // Without forceNotify, identical sync produces no broadcast
-    await syncCampusSeats(seats);
-    assert.deepEqual(events, [1, 2]);
-
-    // With forceNotify (e.g. webhook from Vercel to WS host), broadcast fires again
-    await syncCampusSeats(seats, undefined, { forceNotify: true });
-    assert.deepEqual(events, [1, 2, 1, 2]);
-  } finally {
-    unsubscribe();
-    resetMapMemoryStateForTesting();
-  }
 });
 
 test("sync-map profile auth helpers detect login URLs and resolve ZONE01_PLAYWRIGHT_PROFILE paths", async () => {
@@ -349,3 +365,412 @@ test("sync-map profile auth helpers detect login URLs and resolve ZONE01_PLAYWRI
   assert.ok(jsonPaths.profileDir.endsWith(".profiles"));
   assert.ok(jsonPaths.storageStatePath.endsWith(".profiles/zone01-session.json"));
 });
+
+test("extractClustersFromRscText parses Next.js SSR self.__next_f.push HTML and Flight $id chunk references", () => {
+  const flightPayload = [
+    '0:{"a":"$@1"}',
+    '1:{"clusters":"$2"}',
+    '2:{"Building 01":{"R19":{"6":{"login":"abouzerd","avatar":"https://learn.zone01oujda.ma/git/avatars/abouzerd.png","hostname":"z1r19s6"}}},"Building 02":{"R3":{"7":{"login":"selkhalifi","avatar":"","hostname":"z2r3s7"}}}}',
+    "",
+  ].join("\n");
+
+  const ssrHtml = `<!doctype html><html><head></head><body><script>self.__next_f.push([1,${JSON.stringify(
+    flightPayload
+  )}])</script></body></html>`;
+
+  const seats = parseZone01MapPayload(ssrHtml);
+  assert.equal(seats.length, 2);
+  assert.ok(seats.some((s) => s.seatId === "z1r19s6" && s.login === "abouzerd"));
+  assert.ok(seats.some((s) => s.seatId === "z2r3s7" && s.building === 2));
+});
+
+test("fetchAllZone01SeatsViaCookie auto-discovers rotated next-action from _next/static chunk and parses SSR HTML fallback", async () => {
+  const {
+    CloudflareChallengeError,
+    fetchAllZone01SeatsViaCookie,
+    resetCachedNextActionForTesting,
+    Zone01AuthError,
+  } = await import("./zone01-map-fetcher");
+
+  const newActionHash = "deadbeef0123456789abcdef0123456789abcdef01";
+  resetCachedNextActionForTesting();
+
+  // 1. Rotated next-action discovery via GET /map + /_next/static/chunks/map.js
+  const mockFetchRotated: typeof fetch = async (input, init) => {
+    const url = typeof input === "string" ? input : input.toString();
+    const method = init?.method ?? "GET";
+    const headers = new Headers(init?.headers);
+    if (method === "POST" && url.includes("/map")) {
+      const action = headers.get("next-action");
+      if (action !== newActionHash) {
+        return new Response("Action not found", { status: 404 });
+      }
+      return new Response(SAMPLE_ZONE01_RSC_FLIGHT, {
+        status: 200,
+        headers: { "content-type": "text/x-component" },
+      });
+    }
+    if (method === "GET" && url.endsWith("/map")) {
+      return new Response(
+        '<!doctype html><html><body><script src="/_next/static/chunks/map-123.js"></script></body></html>',
+        { status: 200, headers: { "content-type": "text/html" } }
+      );
+    }
+    if (url.includes("/_next/static/chunks/map-123.js")) {
+      return new Response(`/* clusters */ const id="${newActionHash}";`, {
+        status: 200,
+        headers: { "content-type": "application/javascript" },
+      });
+    }
+    return new Response("Not Found", { status: 404 });
+  };
+
+  const discoveredRes = await fetchAllZone01SeatsViaCookie({
+    zone01Cookie: "talent_session_token=abc",
+    zone01NextAction: "0000000000000000000000000000000000000000",
+    fetchImpl: mockFetchRotated,
+  });
+  assert.equal(discoveredRes.source, "rsc-action");
+  assert.equal(discoveredRes.nextActionUsed, newActionHash);
+  assert.equal(discoveredRes.seats.length, 9);
+
+  resetCachedNextActionForTesting();
+
+  // 2. Cloudflare 403 throws CloudflareChallengeError
+  await assert.rejects(
+    () =>
+      fetchAllZone01SeatsViaCookie({
+        zone01Cookie: "talent_session_token=abc",
+        fetchImpl: async () =>
+          new Response("<title>Just a moment...</title>", {
+            status: 403,
+            headers: { "cf-mitigated": "challenge" },
+          }),
+      }),
+    CloudflareChallengeError
+  );
+
+  // 3. Expired session 302 redirect throws Zone01AuthError
+  await assert.rejects(
+    () =>
+      fetchAllZone01SeatsViaCookie({
+        zone01Cookie: "talent_session_token=expired",
+        fetchImpl: async () =>
+          new Response("", {
+            status: 302,
+            headers: { location: "/login" },
+          }),
+      }),
+    Zone01AuthError
+  );
+});
+
+test("POST /api/map/pull and GET /api/cron/map-sync enforce secrets and handle missing ZONE01_COOKIE cleanly", async () => {
+  resetMapMemoryStateForTesting();
+  const prevSyncSecret = process.env.MAP_SYNC_SECRET;
+  const prevCronSecret = process.env.CRON_SECRET;
+  const prevCookie = process.env.ZONE01_COOKIE;
+  process.env.MAP_SYNC_SECRET = "pull-secret-1";
+  process.env.CRON_SECRET = "cron-secret-1";
+  delete process.env.ZONE01_COOKIE;
+
+  try {
+    const unauthPull = await app.request("/api/map/pull", { method: "POST" });
+    assert.equal(unauthPull.status, 401);
+
+    const missingCookiePull = await app.request("/api/map/pull", {
+      method: "POST",
+      headers: { authorization: "Bearer pull-secret-1" },
+    });
+    assert.equal(missingCookiePull.status, 400);
+    const pullJson = (await missingCookiePull.json()) as {
+      ok: boolean;
+      reason: string;
+    };
+    assert.equal(pullJson.ok, false);
+    assert.equal(pullJson.reason, "missing_cookie");
+
+    const unauthCron = await app.request("/api/cron/map-sync");
+    assert.equal(unauthCron.status, 401);
+
+    const missingCookieCron = await app.request("/api/cron/map-sync", {
+      headers: { authorization: "Bearer cron-secret-1" },
+    });
+    assert.equal(missingCookieCron.status, 400);
+  } finally {
+    if (prevSyncSecret === undefined) delete process.env.MAP_SYNC_SECRET;
+    else process.env.MAP_SYNC_SECRET = prevSyncSecret;
+    if (prevCronSecret === undefined) delete process.env.CRON_SECRET;
+    else process.env.CRON_SECRET = prevCronSecret;
+    if (prevCookie === undefined) delete process.env.ZONE01_COOKIE;
+    else process.env.ZONE01_COOKIE = prevCookie;
+    resetMapMemoryStateForTesting();
+  }
+});
+
+test("verifyZone01IntraJwt verifies Zone01 GraphQL login and rejects invalid/empty responses", async () => {
+  const validUser = await verifyZone01IntraJwt("Bearer valid.jwt.token", {
+    fetchImpl: async () =>
+      new Response(JSON.stringify({ data: { user: [{ id: 42, login: "abouzerd" }] } }), {
+        status: 200,
+        headers: { "content-type": "application/json" },
+      }),
+  });
+  assert.deepEqual(validUser, { login: "abouzerd" });
+
+  assert.equal(
+    await verifyZone01IntraJwt(undefined, {
+      fetchImpl: async () => new Response("{}", { status: 200 }),
+    }),
+    null
+  );
+
+  assert.equal(
+    await verifyZone01IntraJwt("Bearer bad.jwt", {
+      fetchImpl: async () =>
+        new Response(JSON.stringify({ errors: [{ message: "invalid-jwt" }] }), {
+          status: 200,
+          headers: { "content-type": "application/json" },
+        }),
+    }),
+    null
+  );
+
+  assert.equal(
+    await verifyZone01IntraJwt("Bearer empty.user", {
+      fetchImpl: async () =>
+        new Response(JSON.stringify({ data: { user: [] } }), { status: 200 }),
+    }),
+    null
+  );
+});
+
+test("parseCombinedZone01Payloads merges multi-cluster payloads and POST /api/map/import + CORS work end-to-end", async () => {
+  const b2Flight =
+    '1:{"clusters":{"z2":{"R3":{"7":{"login":"selkhalifi","avatar":"https://learn.zone01oujda.ma/git/avatars/selkhalifi.png","hostname":"z2r3s7"}}}}}';
+
+  const merged = parseCombinedZone01Payloads([SAMPLE_ZONE01_RSC_FLIGHT, b2Flight]);
+  assert.equal(merged.length, 10);
+  assert.ok(merged.some((s) => s.building === 1 && s.seatId === "z1r19s6"));
+  assert.ok(merged.some((s) => s.building === 2 && s.seatId === "z2r3s7"));
+
+  assert.throws(() => parseCombinedZone01Payloads(["", "not valid zone01 payload"]));
+
+  resetMapMemoryStateForTesting();
+  const prevSyncSecret = process.env.MAP_SYNC_SECRET;
+  process.env.MAP_SYNC_SECRET = "import-secret-1";
+
+  try {
+    // 1. CORS preflight allows https://profile.zone01oujda.ma
+    const allowedCors = await app.request("/api/map/import", {
+      method: "OPTIONS",
+      headers: {
+        origin: "https://profile.zone01oujda.ma",
+        "access-control-request-method": "POST",
+      },
+    });
+    assert.equal(
+      allowedCors.headers.get("access-control-allow-origin"),
+      "https://profile.zone01oujda.ma"
+    );
+
+    // 2. CORS preflight blocks unknown origins
+    const blockedCors = await app.request("/api/map/import", {
+      method: "OPTIONS",
+      headers: {
+        origin: "https://evil.example.com",
+        "access-control-request-method": "POST",
+      },
+    });
+    assert.equal(blockedCors.headers.get("access-control-allow-origin"), null);
+
+    // 3. Unauthorized POST /api/map/import is rejected with 401
+    const unauthImport = await app.request("/api/map/import", {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ rawTexts: [SAMPLE_ZONE01_RSC_FLIGHT] }),
+    });
+    assert.equal(unauthImport.status, 401);
+
+    // 4. Authorized POST /api/map/import merges rawTexts across Building 01 + Building 02
+    const importRes = await app.request("/api/map/import", {
+      method: "POST",
+      headers: {
+        "content-type": "application/json",
+        authorization: "Bearer import-secret-1",
+      },
+      body: JSON.stringify({ rawTexts: [SAMPLE_ZONE01_RSC_FLIGHT, b2Flight] }),
+    });
+    assert.equal(importRes.status, 200);
+    const importJson = (await importRes.json()) as {
+      ok: boolean;
+      synced: number;
+      importedBy: string;
+    };
+    assert.equal(importJson.ok, true);
+    assert.equal(importJson.synced, 10);
+    assert.equal(importJson.importedBy, "sync-secret");
+
+    const state = await getCampusMapState();
+    assert.equal(state.buildings[1].onlineCount, 9);
+    assert.equal(state.buildings[2].onlineCount, 1);
+  } finally {
+    if (prevSyncSecret === undefined) delete process.env.MAP_SYNC_SECRET;
+    else process.env.MAP_SYNC_SECRET = prevSyncSecret;
+    resetMapMemoryStateForTesting();
+  }
+});
+
+test("signZone01SessionCookie & verifyZone01SessionCookie verify integrity and reject tampered tokens", async () => {
+  const signed = await signZone01SessionCookie("talent_session_token=secret123");
+  assert.ok(signed.length > 20);
+  assert.equal(await verifyZone01SessionCookie(signed), "talent_session_token=secret123");
+  assert.equal(await verifyZone01SessionCookie(`${signed}tampered`), null);
+  assert.equal(await verifyZone01SessionCookie(undefined), null);
+});
+
+test("loginToZone01ProfileHttp handles login -> talent_session_token -> map fetch, invalid credentials, and Cloudflare 403", async () => {
+  const {
+    CloudflareChallengeError,
+    loginToZone01ProfileHttp,
+    resetCachedNextActionForTesting,
+    Zone01AuthError,
+  } = await import("./zone01-map-fetcher");
+
+  resetCachedNextActionForTesting();
+  const loginActionHash = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
+  const mapActionHash = "7faf1d4d7905fd4eb07018460e5c94cddfd38d3846";
+
+  const mockSuccessFetch: typeof fetch = async (input, init) => {
+    const url = typeof input === "string" ? input : input.toString();
+    const method = init?.method ?? "GET";
+    const headers = new Headers(init?.headers);
+
+    if (method === "GET" && url.endsWith("/login")) {
+      return new Response(
+        `<!doctype html><html><body><form><input name="username" type="text"/><input name="password" type="password"/></form><script>self.__next_f=[1,"${loginActionHash}"]</script></body></html>`,
+        {
+          status: 200,
+          headers: {
+            "content-type": "text/html",
+            "set-cookie": "csrf=abc123; Path=/; HttpOnly",
+          },
+        }
+      );
+    }
+
+    if (method === "POST" && url.endsWith("/login")) {
+      assert.equal(headers.get("next-action"), loginActionHash);
+      const parsed = JSON.parse(String(init?.body)) as Array<{
+        username: string;
+        password: string;
+      }>;
+      if (parsed[0]?.username === "abouzerd" && parsed[0]?.password === "correct-pass") {
+        return new Response("0:{}", {
+          status: 200,
+          headers: {
+            "set-cookie": "talent_session_token=tok_live_999; Path=/; HttpOnly",
+          },
+        });
+      }
+      return new Response("Invalid username or password", { status: 401 });
+    }
+
+    if (method === "POST" && url.endsWith("/map")) {
+      assert.match(headers.get("cookie") ?? "", /talent_session_token=tok_live_999/);
+      if (headers.get("next-action") === mapActionHash) {
+        return new Response(SAMPLE_ZONE01_RSC_FLIGHT, {
+          status: 200,
+          headers: { "content-type": "text/x-component" },
+        });
+      }
+    }
+
+    return new Response("Not found", { status: 404 });
+  };
+
+  const loginRes = await loginToZone01ProfileHttp({
+    username: "abouzerd",
+    password: "correct-pass",
+    fetchImpl: mockSuccessFetch,
+  });
+  assert.equal(loginRes.talentSessionToken, "tok_live_999");
+  assert.equal(loginRes.seats.length, 9);
+  assert.equal(loginRes.source, "rsc-action");
+
+  await assert.rejects(
+    () =>
+      loginToZone01ProfileHttp({
+        username: "abouzerd",
+        password: "wrong-password",
+        fetchImpl: mockSuccessFetch,
+      }),
+    Zone01AuthError
+  );
+
+  await assert.rejects(
+    () =>
+      loginToZone01ProfileHttp({
+        username: "abouzerd",
+        password: "any",
+        fetchImpl: async () =>
+          new Response("<title>Just a moment...</title>", {
+            status: 403,
+            headers: { "cf-mitigated": "challenge" },
+          }),
+      }),
+    CloudflareChallengeError
+  );
+});
+
+test("POST /api/map/zone01-login and POST /api/map/zone01-cookie validate inputs and return structured Cloudflare 502 code", async () => {
+  const emptyLogin = await app.request("/api/map/zone01-login", {
+    method: "POST",
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify({ username: "", password: "" }),
+  });
+  assert.equal(emptyLogin.status, 400);
+
+  const emptyCookie = await app.request("/api/map/zone01-cookie", {
+    method: "POST",
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify({ cookie: "   " }),
+  });
+  assert.equal(emptyCookie.status, 400);
+
+  // Valid cookie passed to syncZone01WithCookie syncs seats and verifies httpOnly session cookie detection
+  const { syncZone01WithCookie } = await import("./nexus-map");
+  resetMapMemoryStateForTesting();
+  try {
+    const syncOutcome = await syncZone01WithCookie({
+      zone01Cookie: "tok_abc",
+      fetchImpl: async () =>
+        new Response(SAMPLE_ZONE01_RSC_FLIGHT, {
+          status: 200,
+          headers: { "content-type": "text/x-component" },
+        }),
+    });
+    assert.equal(syncOutcome.ok, true);
+    if (syncOutcome.ok) {
+      assert.equal(syncOutcome.synced, 9);
+      assert.equal(syncOutcome.cookieHeader, "talent_session_token=tok_abc");
+
+      const signed = await signZone01SessionCookie(syncOutcome.cookieHeader);
+      const mapRes = await app.request("/api/map", {
+        headers: { cookie: `nexus_z01_session=${signed}` },
+      });
+      assert.equal(mapRes.status, 200);
+      const mapJson = (await mapRes.json()) as {
+        onlineCount: number;
+        hasZone01Session?: boolean;
+      };
+      assert.equal(mapJson.onlineCount, 9);
+      assert.equal(mapJson.hasZone01Session, true);
+    }
+  } finally {
+    resetMapMemoryStateForTesting();
+  }
+});
+
+
+

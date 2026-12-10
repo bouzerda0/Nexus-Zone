@@ -16,6 +16,7 @@ let playwrightHandle: PlaywrightBrowserHandle | null = null;
 let shutdownRegistered = false;
 
 export function isBuiltinSyncEnabled(): boolean {
+  if (process.env.VERCEL) return false;
   return process.env.ENABLE_BUILTIN_SYNC === "true";
 }
 
