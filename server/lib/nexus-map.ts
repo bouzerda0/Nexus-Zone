@@ -92,6 +92,7 @@ export function getMapHealthSummary(): {
 }
 
 export const ZONE01_SESSION_COOKIE_NAME = "nexus_z01_session";
+export const MAP_SESSION_COOKIE_NAME = "nexus_map_session";
 
 function getSessionSigningKey(): Uint8Array {
   const secret = process.env.JWT_SECRET?.trim() || env.jwtSecret;
@@ -115,6 +116,84 @@ export async function verifyZone01SessionCookie(
     const cookieVal =
       typeof payload.z01Cookie === "string" ? payload.z01Cookie.trim() : "";
     return cookieVal || null;
+  } catch {
+    return null;
+  }
+}
+
+export async function signMapSessionCookie(login: string): Promise<string> {
+  return new SignJWT({ login })
+    .setProtectedHeader({ alg: "HS256" })
+    .setIssuedAt()
+    .setExpirationTime("12h")
+    .sign(getSessionSigningKey());
+}
+
+export async function verifyMapSessionCookie(
+  signedToken: string | undefined
+): Promise<{ login: string } | null> {
+  if (!signedToken) return null;
+  try {
+    const { payload } = await jwtVerify(signedToken, getSessionSigningKey());
+    const login = typeof payload.login === "string" ? payload.login.trim() : "";
+    return login ? { login } : null;
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * Verifies username/password directly against the Zone01 Oujda Intra
+ * (learn.zone01oujda.ma) Basic-auth signin endpoint. The raw password is never
+ * logged or persisted — it is used once to build the Authorization header and
+ * then discarded.
+ */
+export async function verifyZone01IntraCredentials(
+  username: string,
+  password: string,
+  options?: { fetchImpl?: typeof fetch; intraBase?: string }
+): Promise<{ login: string; token: string } | null> {
+  const intraBase = (
+    options?.intraBase ??
+    (process.env.INTRA_DOMAIN || env.intraDomain)
+  ).replace(/\/$/, "");
+  const basicToken = Buffer.from(`${username}:${password}`).toString("base64");
+  const fetchFn = options?.fetchImpl ?? globalThis.fetch;
+
+  try {
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), 10_000);
+    const res = await fetchFn(`${intraBase}/api/auth/signin`, {
+      method: "POST",
+      signal: controller.signal,
+      headers: {
+        authorization: `Basic ${basicToken}`,
+      },
+      body: undefined,
+    }).finally(() => clearTimeout(timer));
+
+    if (!res.ok) return null;
+    const rawBody = (await res.text()).trim();
+    if (!rawBody) return null;
+
+    let token = rawBody;
+    try {
+      const parsed = JSON.parse(rawBody) as unknown;
+      if (typeof parsed === "string") token = parsed.trim();
+      else if (
+        parsed &&
+        typeof parsed === "object" &&
+        typeof (parsed as { token?: unknown }).token === "string"
+      ) {
+        token = ((parsed as { token?: string }).token ?? "").trim();
+      }
+    } catch {
+      // Raw body is the token itself (common Intra behavior)
+    }
+
+    const cleaned = token.replace(/^"|"$/g, "").trim();
+    if (!cleaned || cleaned.split(".").length !== 3) return null;
+    return { login: username.trim(), token: cleaned };
   } catch {
     return null;
   }

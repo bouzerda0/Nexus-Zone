@@ -8,17 +8,20 @@ import {
   ensureOpportunisticMapPull,
   getCampusMapState,
   getLiveMapForBuilding,
-  loginAndSyncZone01Map,
   parseCombinedZone01Payloads,
   parseZone01MapPayload,
   pullZone01CampusMap,
   signZone01SessionCookie,
+  signMapSessionCookie,
   syncCampusSeats,
   syncZone01WithCookie,
   verifyBearerSecret,
+  verifyMapSessionCookie,
   verifySecretToken,
+  verifyZone01IntraCredentials,
   verifyZone01IntraJwt,
   verifyZone01SessionCookie,
+  MAP_SESSION_COOKIE_NAME,
   ZONE01_SESSION_COOKIE_NAME,
 } from "../lib/nexus-map.js";
 import { env } from "../lib/env.js";
@@ -71,17 +74,43 @@ async function attachZone01SessionCookie(
   });
 }
 
+async function attachMapSessionCookie(
+  c: Context,
+  login: string
+): Promise<void> {
+  const signedToken = await signMapSessionCookie(login);
+  setCookie(c, MAP_SESSION_COOKIE_NAME, signedToken, {
+    path: "/",
+    httpOnly: true,
+    secure: shouldUseSecureCookie(c),
+    sameSite: "Lax",
+    maxAge: 60 * 60 * 12,
+  });
+}
+
+async function hasMapSession(c: Context): Promise<{ login: string } | null> {
+  const mapSession = await verifyMapSessionCookie(
+    getCookie(c, MAP_SESSION_COOKIE_NAME)
+  );
+  if (mapSession) return mapSession;
+
+  // Signed-in Nexus users (existing app auth) may read the map too
+  const intraJwtUser = await verifyZone01IntraJwt(c.req.header("authorization"));
+  return intraJwtUser;
+}
+
 export async function handleGetMapState(c: Context) {
   applyNoStoreHeaders(c);
   const buildingFilter = parseOptionalBuilding(c.req.query("building"));
   const forceRefresh = c.req.query("refresh") === "1";
 
+  const session = await hasMapSession(c);
+  if (!session) {
+    return c.json({ ok: false, code: "AUTH_REQUIRED" }, 401);
+  }
+
   const rawSessionCookie = getCookie(c, ZONE01_SESSION_COOKIE_NAME);
   const sessionZone01Cookie = await verifyZone01SessionCookie(rawSessionCookie);
-  let hasActiveSession = Boolean(
-    sessionZone01Cookie || process.env.ZONE01_COOKIE?.trim()
-  );
-
   const pullOutcome = await ensureOpportunisticMapPull({
     forceRefresh,
     zone01CookieOverride: sessionZone01Cookie ?? undefined,
@@ -89,11 +118,10 @@ export async function handleGetMapState(c: Context) {
 
   if (pullOutcome.sessionExpired && rawSessionCookie) {
     deleteCookie(c, ZONE01_SESSION_COOKIE_NAME, { path: "/" });
-    hasActiveSession = Boolean(process.env.ZONE01_COOKIE?.trim());
   }
 
   const state = await getCampusMapState(buildingFilter);
-  return c.json({ ...state, hasZone01Session: hasActiveSession }, 200);
+  return c.json({ ...state, hasZone01Session: true }, 200);
 }
 
 export async function handleGetMapLive(c: Context) {
@@ -314,9 +342,42 @@ export async function handlePostMapImport(c: Context) {
   }
 }
 
-export async function handlePostZone01Login(c: Context) {
+export async function handlePostMapRefresh(c: Context) {
   applyNoStoreHeaders(c);
 
+  const session = await hasMapSession(c);
+  if (!session) {
+    return c.json({ ok: false, code: "AUTH_REQUIRED" }, 401);
+  }
+
+  const rawSessionCookie = getCookie(c, ZONE01_SESSION_COOKIE_NAME);
+  const sessionZone01Cookie = await verifyZone01SessionCookie(rawSessionCookie);
+  const hasUpstreamAccess = Boolean(
+    sessionZone01Cookie ||
+      process.env.ZONE01_COOKIE?.trim() ||
+      process.env.ZONE01_PROXY_URL?.trim()
+  );
+
+  if (hasUpstreamAccess) {
+    const result = await pullZone01CampusMap({
+      zone01CookieOverride: sessionZone01Cookie ?? undefined,
+    });
+    if (result.ok) {
+      const state = await getCampusMapState();
+      return c.json({ ok: true, ...state }, 200);
+    }
+    if (result.reason === "auth_expired" && rawSessionCookie) {
+      deleteCookie(c, ZONE01_SESSION_COOKIE_NAME, { path: "/" });
+    }
+    // Fall through to cached snapshot on Cloudflare/network failures
+  }
+
+  const state = await getCampusMapState();
+  return c.json({ ok: true, source: "cache", ...state }, 200);
+}
+
+export async function handlePostIntraLogin(c: Context) {
+  applyNoStoreHeaders(c);
   let body: unknown;
   try {
     body = await c.req.json();
@@ -345,33 +406,38 @@ export async function handlePostZone01Login(c: Context) {
     );
   }
 
-  const result = await loginAndSyncZone01Map({
-    username: parsed.data.username,
-    password: parsed.data.password,
-  });
+  // Credentials are verified against Intra and then discarded — never logged,
+  // never persisted.
+  const verified = await verifyZone01IntraCredentials(
+    parsed.data.username,
+    parsed.data.password
+  );
 
-  if (!result.ok) {
+  if (!verified) {
     return c.json(
       {
         ok: false,
-        code: result.code,
-        message: result.message,
+        code: "INVALID_CREDENTIALS",
+        message: "Invalid Zone01 Intra credentials.",
       },
-      result.status
+      401
     );
   }
 
-  await attachZone01SessionCookie(c, result.cookieHeader);
+  await attachMapSessionCookie(c, verified.login);
 
-  return c.json(
-    {
-      ok: true,
-      synced: result.synced,
-      updatedAt: result.updatedAt,
-      source: result.source,
-    },
-    200
-  );
+  // Opportunistic seat sync when upstream Zone01 access is configured
+  const rawSessionCookie = getCookie(c, ZONE01_SESSION_COOKIE_NAME);
+  const sessionZone01Cookie = await verifyZone01SessionCookie(rawSessionCookie);
+  if (sessionZone01Cookie || process.env.ZONE01_COOKIE?.trim()) {
+    void pullZone01CampusMap({
+      zone01CookieOverride: sessionZone01Cookie ?? undefined,
+    }).catch(() => undefined);
+  }
+
+  const state = await getCampusMapState();
+
+  return c.json({ ok: true, user: verified.login, ...state }, 200);
 }
 
 export async function handlePostZone01Cookie(c: Context) {
@@ -446,8 +512,9 @@ export function registerMapHttpRoutes(app: Hono<{ Bindings: HttpBindings }>): vo
   app.get("/api/map/live", handleGetMapLive);
   app.post("/api/map/sync", handlePostMapSync);
   app.post("/api/map/pull", handlePostMapPull);
+  app.post("/api/map/refresh", handlePostMapRefresh);
   app.post("/api/map/import", handlePostMapImport);
-  app.post("/api/map/zone01-login", handlePostZone01Login);
+  app.post("/api/map/intra-login", handlePostIntraLogin);
   app.post("/api/map/zone01-cookie", handlePostZone01Cookie);
   app.get("/api/cron/map-sync", handleCronMapSync);
 }
