@@ -72,15 +72,19 @@ export function resolveGraphqlWsUrl(): string {
   }
 
   if (typeof window !== "undefined") {
-    const isVercelHost = window.location.hostname.endsWith(".vercel.app");
-    if (isVercelHost && !import.meta.env.DEV) {
+    const host = window.location.hostname;
+    const isHostedFrontend =
+      host.endsWith(".vercel.app") ||
+      host === "nexus-01.xyz" ||
+      host.endsWith(".nexus-01.xyz");
+    if (isHostedFrontend && !import.meta.env.DEV) {
       // Vercel serverless cannot terminate WebSocket upgrades on same-origin;
       // without an explicit backend URL the client would loop on Reconnecting
       // forever, so surface a loud, actionable error instead.
       console.error(
         "[useLiveMap] VITE_GRAPHQL_WS_URL is not set. On Vercel, same-origin " +
           "WebSockets are not supported, so the live map cannot connect. Set " +
-          "VITE_GRAPHQL_WS_URL=wss://<your-zeabur-domain>/graphql in your Vercel " +
+          "VITE_GRAPHQL_WS_URL=wss://nexus-zone.fly.dev/graphql in your Vercel " +
           "environment variables and redeploy."
       );
     }

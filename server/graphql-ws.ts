@@ -1,5 +1,6 @@
 import "dotenv/config";
 import http, { type IncomingMessage, type Server as HttpServer, type ServerResponse } from "node:http";
+import path from "node:path";
 import { pathToFileURL } from "node:url";
 import { createPubSub, createSchema, createYoga } from "graphql-yoga";
 import { useServer as initGraphqlWsServer } from "graphql-ws/use/ws";
@@ -7,11 +8,13 @@ import { WebSocketServer } from "ws";
 import { decodeJwt } from "jose";
 import {
   getLiveMapForBuilding,
+  getMapHealthSummary,
   parseZone01MapPayload,
   subscribeToMapUpdates,
   syncCampusSeats,
   verifyBearerSecret,
 } from "./lib/nexus-map.js";
+import { isBuiltinSyncRunning } from "./lib/map-sync-worker.js";
 import { env } from "./lib/env.js";
 import type { BuildingNumber, LiveMapResponse } from "../contracts/nexus-map.js";
 
@@ -187,16 +190,15 @@ export function attachGraphqlWs(
       // Non-graphql paths (Vite HMR @ /?token=... etc.) pass through untouched
       if (normalizedPath !== normalizedEndpoint) return;
 
-      // Cross-origin (Vercel frontend -> Zeabur backend) WS upgrade must present
-      // an allowed Origin; websocket requests carry no CORS preflight, so this
-      // is the only enforcement point.
+      // Browser WS upgrades always include an Origin header; enforce the allowlist
+      // whenever Origin is present (while permitting non-browser Node/CLI WS clients).
       const origin = request.headers.origin;
       const host = request.headers.host ?? "";
       const isSameHost =
         !!origin && new URL(origin, `http://${host}`).host === host;
-      if (!isAllowedOrigin(origin) && !isSameHost) {
+      if (origin && !isAllowedOrigin(origin) && !isSameHost) {
         console.warn(
-          `[graphql-ws] Rejected WS upgrade from disallowed origin: ${origin ?? "<none>"}`
+          `[graphql-ws] Rejected WS upgrade from disallowed origin: ${origin}`
         );
         socket.write("HTTP/1.1 403 Forbidden\r\n\r\n");
         socket.destroy();
@@ -287,7 +289,13 @@ async function handleStandaloneHttp(
   }
 
   if (req.method === "GET" && url.pathname === "/health") {
-    writeJson(res, 200, { ok: true, service: "nexus-map-graphql-ws" });
+    const summary = getMapHealthSummary();
+    writeJson(res, 200, {
+      ok: true,
+      seatsCount: summary.seatsCount,
+      lastSyncedAt: summary.lastSyncedAt,
+      syncRunning: isBuiltinSyncRunning(),
+    });
     return;
   }
 
@@ -366,12 +374,15 @@ async function handleStandaloneHttp(
   await mapYoga(req, res);
 }
 
+const entryScriptName =
+  typeof process.argv[1] === "string" ? path.basename(process.argv[1]) : "";
 const isMainEntry =
   typeof process.argv[1] === "string" &&
-  import.meta.url === pathToFileURL(process.argv[1]).href;
+  import.meta.url === pathToFileURL(process.argv[1]).href &&
+  /^graphql-ws\.(ts|js|mjs|cjs)$/i.test(entryScriptName);
 
 if (isMainEntry) {
-  const port = Number.parseInt(process.env.PORT || "4000", 10) || 4000;
+  const port = Number.parseInt(process.env.PORT || "8080", 10) || 8080;
   const server = http.createServer((req, res) => {
     void handleStandaloneHttp(req, res).catch((err) => {
       console.error("[graphql-ws] HTTP error:", err);

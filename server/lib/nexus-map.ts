@@ -77,6 +77,16 @@ export function resetMapMemoryStateForTesting(): void {
   lastBroadcastedByBuilding.clear();
 }
 
+export function getMapHealthSummary(): {
+  seatsCount: number;
+  lastSyncedAt: string | null;
+} {
+  return {
+    seatsCount: memorySeats.size,
+    lastSyncedAt: lastSyncedAtIso,
+  };
+}
+
 export async function syncCampusSeats(
   seats: SeatPresence[],
   buildingScope?: BuildingNumber,
@@ -338,6 +348,9 @@ export async function getLiveMapForBuilding(
           const iso = r.updatedAt.toISOString();
           return iso > latest ? iso : latest;
         }, rows[0].updatedAt.toISOString());
+      }
+      if (lastSyncedAt && (!lastSyncedAtIso || lastSyncedAt > lastSyncedAtIso)) {
+        lastSyncedAtIso = lastSyncedAt;
       }
     } catch (err) {
       console.error("[NexusMap] Database read fallback to memory:", err);

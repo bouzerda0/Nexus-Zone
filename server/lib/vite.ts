@@ -17,6 +17,9 @@ export function serveStaticFiles(app: App) {
       return c.json({ error: "Not Found" }, 404);
     }
     const indexPath = path.resolve(distPath, "index.html");
+    if (!fs.existsSync(indexPath)) {
+      return c.json({ error: "Not Found" }, 404);
+    }
     const content = fs.readFileSync(indexPath, "utf-8");
     return c.html(content);
   });

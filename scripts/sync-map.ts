@@ -74,13 +74,15 @@ export function resolvePlaywrightProfilePaths(rawProfileEnv?: string): {
  * profile credentials are present so expired Zone01 sessions re-authenticate
  * automatically.
  */
-export function loadWorkerConfigForServer(): WorkerConfig {
+export function loadWorkerConfigForServer(options?: {
+  allowMissingPushSecret?: boolean;
+}): WorkerConfig {
   const zone01ProfileUsername = process.env.ZONE01_PROFILE_USERNAME?.trim() ?? "";
   const zone01ProfilePassword = process.env.ZONE01_PROFILE_PASSWORD?.trim() ?? "";
   const zone01Cookie = process.env.ZONE01_COOKIE?.trim() ?? "";
   const mapSyncSecret = process.env.MAP_SYNC_SECRET?.trim() ?? "";
 
-  if (!mapSyncSecret) {
+  if (!options?.allowMissingPushSecret && !mapSyncSecret) {
     throw new Error("Missing MAP_SYNC_SECRET in environment.");
   }
 
@@ -850,7 +852,13 @@ export function resetSyncWorkerHashForTesting(): void {
 export async function syncOnce(
   config: WorkerConfig = loadWorkerConfig(),
   playwrightHandle?: PlaywrightBrowserHandle | null,
-  options?: { forcePush?: boolean }
+  options?: {
+    forcePush?: boolean;
+    onSeatsFetched?: (args: {
+      seats: SeatPresence[];
+      buildingScope?: 1 | 2;
+    }) => Promise<SyncMapResponse>;
+  }
 ): Promise<SyncMapResponse | null> {
   const fetchCluster = playwrightHandle
     ? (c: "1" | "2") => playwrightHandle.fetchCluster(c)
@@ -912,6 +920,18 @@ export async function syncOnce(
       updatedAt: new Date().toISOString(),
       changedBuildings: [],
     };
+  }
+
+  if (options?.onSeatsFetched) {
+    const payload = await options.onSeatsFetched({
+      seats,
+      buildingScope: scopeToBuilding1 ? 1 : undefined,
+    });
+    lastPushedHash = nextHash;
+    console.log(
+      `[map:sync] In-process sync | synced=${payload.synced} | updatedAt=${payload.updatedAt} | changedBuildings=${JSON.stringify(payload.changedBuildings ?? [])}`
+    );
+    return payload;
   }
 
   const pushUrl = scopeToBuilding1
@@ -1000,9 +1020,12 @@ async function runWorker(): Promise<void> {
   process.on("SIGTERM", () => void shutdown());
 }
 
+const entryScriptName =
+  typeof process.argv[1] === "string" ? path.basename(process.argv[1]) : "";
 const isMainEntry =
   typeof process.argv[1] === "string" &&
-  import.meta.url === pathToFileURL(process.argv[1]).href;
+  import.meta.url === pathToFileURL(process.argv[1]).href &&
+  /^sync-map\.(ts|js|mjs|cjs)$/i.test(entryScriptName);
 
 if (isMainEntry) {
   runWorker().catch((err) => {
