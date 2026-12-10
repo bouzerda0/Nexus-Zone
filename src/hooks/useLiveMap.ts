@@ -45,6 +45,7 @@ export function useLiveMap(
   const [isLoading, setIsLoading] = useState(true);
   const [isRefreshing, setIsRefreshing] = useState(false);
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
+  const [authRequired, setAuthRequired] = useState(false);
   const [nowMs, setNowMs] = useState(() => Date.now());
 
   const activeControllerRef = useRef<AbortController | null>(null);
@@ -73,6 +74,15 @@ export function useLiveMap(
         },
       });
 
+      if (response.status === 401) {
+        setAuthRequired(true);
+        setHasFetchedOnce(true);
+        setIsLoading(false);
+        setIsRefreshing(false);
+        setErrorMessage(null);
+        return;
+      }
+
       if (!response.ok) {
         throw new Error(`Map API returned HTTP ${response.status}`);
       }
@@ -81,6 +91,7 @@ export function useLiveMap(
       if (disposedRef.current || controller.signal.aborted) return;
 
       setState(payload);
+      setAuthRequired(false);
       setErrorMessage(null);
       setHasFetchedOnce(true);
       setIsLoading(false);
@@ -104,6 +115,11 @@ export function useLiveMap(
       setNowMs(Date.now());
     }
   }, []);
+
+  const markAuthenticated = useCallback(() => {
+    setAuthRequired(false);
+    void fetchMapState(true);
+  }, [fetchMapState]);
 
   const refresh = useCallback(() => {
     void fetchMapState(true);
@@ -209,6 +225,8 @@ export function useLiveMap(
     secondsAgo,
     lastUpdatedLabel: formatSecondsAgo(secondsAgo, isLoading),
     hasZone01Session: Boolean(state?.hasZone01Session),
+    authRequired,
+    markAuthenticated,
     refresh,
   };
 }

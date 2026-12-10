@@ -248,8 +248,20 @@ test("HTTP REST endpoints (/api/health, /api/map, /api/map/state, /api/map/sync)
     assert.equal(syncJson.ok, true);
     assert.equal(syncJson.synced, 9);
 
-    // 4. GET /api/map returns no-store headers and synced snapshot across all buildings
-    const mapRes = await app.request("/api/map");
+    // 4. GET /api/map without session returns 401 AUTH_REQUIRED
+    const unauthMap = await app.request("/api/map");
+    assert.equal(unauthMap.status, 401);
+    const unauthMapJson = (await unauthMap.json()) as { code?: string };
+    assert.equal(unauthMapJson.code, "AUTH_REQUIRED");
+
+    // 5. GET /api/map with valid map session returns no-store snapshot
+    const { signMapSessionCookie, MAP_SESSION_COOKIE_NAME } = await import(
+      "./nexus-map"
+    );
+    const sessionToken = await signMapSessionCookie("abouzerd");
+    const mapRes = await app.request("/api/map", {
+      headers: { cookie: `${MAP_SESSION_COOKIE_NAME}=${sessionToken}` },
+    });
     assert.equal(mapRes.status, 200);
     assert.match(mapRes.headers.get("cache-control") ?? "", /no-store/);
     assert.match(mapRes.headers.get("cache-control") ?? "", /max-age=0/);
@@ -263,8 +275,10 @@ test("HTTP REST endpoints (/api/health, /api/map, /api/map/state, /api/map/sync)
     assert.equal(mapJson.buildings[2].onlineCount, 0);
     assert.equal(mapJson.updatedAt, syncJson.updatedAt);
 
-    // 5. GET /api/map/state alias matches /api/map
-    const stateRes = await app.request("/api/map/state");
+    // 6. GET /api/map/state alias matches /api/map with session
+    const stateRes = await app.request("/api/map/state", {
+      headers: { cookie: `${MAP_SESSION_COOKIE_NAME}=${sessionToken}` },
+    });
     assert.equal(stateRes.status, 200);
     assert.match(stateRes.headers.get("cache-control") ?? "", /no-store/);
   } finally {
@@ -723,13 +737,23 @@ test("loginToZone01ProfileHttp handles login -> talent_session_token -> map fetc
   );
 });
 
-test("POST /api/map/zone01-login and POST /api/map/zone01-cookie validate inputs and return structured Cloudflare 502 code", async () => {
-  const emptyLogin = await app.request("/api/map/zone01-login", {
+test("POST /api/map/intra-login validates inputs, rejects bad credentials, and POST /api/map/zone01-cookie validates cookie", async () => {
+  const emptyLogin = await app.request("/api/map/intra-login", {
     method: "POST",
     headers: { "content-type": "application/json" },
     body: JSON.stringify({ username: "", password: "" }),
   });
   assert.equal(emptyLogin.status, 400);
+
+  const badLogin = await app.request("/api/map/intra-login", {
+    method: "POST",
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify({ username: "ghost", password: "wrong" }),
+  });
+  assert.equal(badLogin.status, 401);
+  const badLoginJson = (await badLogin.json()) as { ok?: boolean; message?: string };
+  assert.equal(badLoginJson.ok, false);
+  assert.equal(badLoginJson.message, "Invalid Zone01 Intra credentials.");
 
   const emptyCookie = await app.request("/api/map/zone01-cookie", {
     method: "POST",
@@ -755,9 +779,9 @@ test("POST /api/map/zone01-login and POST /api/map/zone01-cookie validate inputs
       assert.equal(syncOutcome.synced, 9);
       assert.equal(syncOutcome.cookieHeader, "talent_session_token=tok_abc");
 
-      const signed = await signZone01SessionCookie(syncOutcome.cookieHeader);
+      const signed = await signMapSessionCookie("abouzerd");
       const mapRes = await app.request("/api/map", {
-        headers: { cookie: `nexus_z01_session=${signed}` },
+        headers: { cookie: `nexus_map_session=${signed}` },
       });
       assert.equal(mapRes.status, 200);
       const mapJson = (await mapRes.json()) as {

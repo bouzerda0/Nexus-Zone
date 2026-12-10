@@ -9,8 +9,12 @@ import {
   fetchAllZone01SeatsViaCookie,
   fetchZone01ClusterSeats,
   parseRscOrThrowAuth,
-  parseZone01MapPayload as parseZone01MapPayloadLib,
   previewBody,
+  ZONE01_LOGIN_URL,
+  ZONE01_MAP_URL,
+  Zone01AuthError,
+} from "../server/lib/zone01-map-fetcher.js";
+import { parseZone01MapPayload } from "../src/lib/parseZone01MapPayload.js";
 import type { SeatPresence, SyncMapResponse } from "../contracts/nexus-map.js";
 
 export {

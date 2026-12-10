@@ -1,5 +1,5 @@
 import { useMemo, useState } from "react";
-import { Lock, RefreshCw, Search, ShieldCheck, X } from "lucide-react";
+import { LogOut, RefreshCw, Search, ShieldCheck, X } from "lucide-react";
 import {
   PiscineGlassCard,
   PiscinePageShell,
@@ -10,21 +10,10 @@ import { CampusFloorplan } from "@/components/map/CampusFloorplan";
 import { Zone01AuthModal } from "@/components/map/Zone01AuthModal";
 import type { BuildingNumber } from "@contracts/nexus-map";
 
-const ZONE01_CLIENT_SESSION_KEY = "nexus_z01_session_active";
-
 export default function CampusMap() {
   const [building, setBuilding] = useState<BuildingNumber>(1);
   const [searchQuery, setSearchQuery] = useState("");
   const [auditorsOnly, setAuditorsOnly] = useState(false);
-  const [explicitAuthOpen, setExplicitAuthOpen] = useState(false);
-  const [modalDismissed, setModalDismissed] = useState(false);
-  const [clientAuthed, setClientAuthed] = useState(() => {
-    try {
-      return sessionStorage.getItem(ZONE01_CLIENT_SESSION_KEY) === "1";
-    } catch {
-      return false;
-    }
-  });
 
   const {
     seats,
@@ -37,15 +26,12 @@ export default function CampusMap() {
     isError,
     errorMessage,
     lastUpdatedLabel,
-    hasZone01Session,
+    authRequired,
+    markAuthenticated,
     refresh,
   } = useLiveMap(building);
 
-  const hasFreshLiveData = connectionStatus === "live";
-  const hasSession = hasZone01Session || clientAuthed;
-  const shouldPromptAuth =
-    !isLoading && !isError && !hasFreshLiveData && !hasSession && !modalDismissed;
-  const authModalOpen = explicitAuthOpen || shouldPromptAuth;
+  const authModalOpen = authRequired;
 
   const layout = getBuildingLayout(building);
 
@@ -117,13 +103,7 @@ export default function CampusMap() {
           </span>
           <button
             type="button"
-            onClick={() => {
-              if (!hasFreshLiveData && !hasSession) {
-                setModalDismissed(false);
-                setExplicitAuthOpen(true);
-              }
-              refresh();
-            }}
+            onClick={refresh}
             disabled={isRefreshing}
             aria-label="Refresh campus map"
             data-testid="map-manual-refresh"
@@ -136,18 +116,25 @@ export default function CampusMap() {
             />
             <span>Refresh</span>
           </button>
-          <button
-            type="button"
-            onClick={() => {
-              setModalDismissed(false);
-              setExplicitAuthOpen(true);
-            }}
-            data-testid="open-zone01-auth-modal"
-            className="inline-flex items-center gap-1.5 h-8 px-3 rounded-full border border-cyan-500/35 bg-cyan-500/10 text-cyan-700 dark:text-cyan-300 hover:bg-cyan-500/20 text-xs font-medium transition-colors cursor-pointer whitespace-nowrap shrink-0"
-          >
-            <Lock size={12} aria-hidden="true" />
-            <span>Sync / Sign In</span>
-          </button>
+          {authRequired ? (
+            <span
+              data-testid="map-lock-indicator"
+              className="inline-flex items-center gap-1.5 h-8 px-3 rounded-full border border-amber-500/35 bg-amber-500/10 text-amber-700 dark:text-amber-300 text-xs font-medium whitespace-nowrap shrink-0"
+            >
+              <RefreshCw size={12} aria-hidden="true" />
+              <span>Locked</span>
+            </span>
+          ) : (
+            <button
+              type="button"
+              onClick={refresh}
+              data-testid="map-sign-out"
+              className="inline-flex items-center gap-1.5 h-8 px-3 rounded-full border border-slate-200/80 dark:border-white/10 bg-white/75 dark:bg-slate-900/60 text-slate-600 dark:text-slate-300 hover:border-rose-500/45 hover:text-rose-600 dark:hover:text-rose-400 text-xs font-medium transition-colors cursor-pointer whitespace-nowrap shrink-0"
+            >
+              <LogOut size={12} aria-hidden="true" />
+              <span>Sign Out</span>
+            </button>
+          )}
         </div>
       </div>
 
@@ -292,23 +279,6 @@ export default function CampusMap() {
           </div>
         )}
 
-        {/* Quiet inline prompt when user dismissed the modal on an empty map */}
-        {!isLoading && !isError && !hasFreshLiveData && modalDismissed && !authModalOpen && (
-          <div className="mb-4 px-4 py-2.5 rounded-xl bg-slate-100/80 dark:bg-slate-950/60 border border-slate-200/80 dark:border-white/10 flex flex-wrap items-center justify-between gap-2 text-xs text-slate-600 dark:text-slate-300">
-            <span>No fresh seat map data loaded. Authenticate with your 01 profile to sync live seats.</span>
-            <button
-              type="button"
-              onClick={() => {
-                setModalDismissed(false);
-                setExplicitAuthOpen(true);
-              }}
-              className="font-medium text-cyan-600 dark:text-cyan-400 hover:underline cursor-pointer whitespace-nowrap shrink-0"
-            >
-              Sign in to Sync
-            </button>
-          </div>
-        )}
-
         {/* Loading / Error / Floorplan Content */}
         {isLoading ? (
           <div
@@ -348,21 +318,7 @@ export default function CampusMap() {
 
       <Zone01AuthModal
         open={authModalOpen}
-        onClose={() => {
-          setExplicitAuthOpen(false);
-          setModalDismissed(true);
-        }}
-        onAuthenticated={() => {
-          try {
-            sessionStorage.setItem(ZONE01_CLIENT_SESSION_KEY, "1");
-          } catch {
-            // ignore storage errors
-          }
-          setClientAuthed(true);
-          setExplicitAuthOpen(false);
-          setModalDismissed(false);
-          refresh();
-        }}
+        onAuthenticated={markAuthenticated}
       />
     </PiscinePageShell>
   );
