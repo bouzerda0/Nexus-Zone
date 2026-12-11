@@ -1,4 +1,5 @@
 import type {
+  ExecutionHistoryEntry,
   ExecutionMode,
   ExecutionSecurityProfile,
   ExecutionStatus,
@@ -7,10 +8,16 @@ import type {
   ExerciseRunnerDescriptor,
   RunnerLanguage,
   RunnerRuntimeMode,
+  SuiteExecutionResult,
+  SuiteExerciseOutcomeStatus,
+  SuiteExerciseResult,
+  SuiteScope,
   TestCaseResult,
+  WorkspaceSnapshot,
 } from "../../../contracts/piscine-runner.js";
 
 export type {
+  ExecutionHistoryEntry,
   ExecutionMode,
   ExecutionSecurityProfile,
   ExecutionStatus,
@@ -19,7 +26,12 @@ export type {
   ExerciseRunnerDescriptor,
   RunnerLanguage,
   RunnerRuntimeMode,
+  SuiteExecutionResult,
+  SuiteExerciseOutcomeStatus,
+  SuiteExerciseResult,
+  SuiteScope,
   TestCaseResult,
+  WorkspaceSnapshot,
 };
 
 export interface LanguageRuntimeSpec {
@@ -51,8 +63,10 @@ export interface ResolvedExerciseTarget {
   isBinaryRust: boolean;
   isMainGoPackage: boolean;
   starterCode: string;
+  starterFiles?: Record<string, string>;
   mainFile: string | null;
   mainStarterCode: string;
+  supportsMultiFile?: boolean;
   runtime: LanguageRuntimeSpec | null;
 }
 
@@ -64,6 +78,7 @@ export interface RunExecutionInput {
   language: RunnerLanguage;
   mode?: ExecutionMode;
   sourceCode: string;
+  files?: Record<string, string>;
   mainCode?: string;
   runArgs?: string[];
   expectedFiles?: string[];

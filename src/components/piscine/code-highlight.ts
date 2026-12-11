@@ -77,6 +77,34 @@ const JS_BUILTINS = new Set([
   "parseInt", "parseFloat", "isNaN", "isFinite", "globalThis", "process",
 ]);
 
+const JAVA_KEYWORDS = new Set([
+  "abstract", "assert", "break", "case", "catch", "class", "const", "continue",
+  "default", "do", "else", "enum", "extends", "final", "finally", "for", "goto",
+  "if", "implements", "import", "instanceof", "interface", "native", "new",
+  "non-sealed", "package", "permits", "private", "protected", "public", "record",
+  "return", "sealed", "static", "strictfp", "super", "switch", "synchronized",
+  "this", "throw", "throws", "transient", "try", "var", "void", "volatile",
+  "while", "yield",
+]);
+
+const JAVA_TYPES = new Set([
+  "boolean", "byte", "char", "double", "float", "int", "long", "short",
+  "String", "Object", "Class", "Integer", "Long", "Double", "Float",
+  "Boolean", "Character", "Byte", "Short", "Math", "System", "StringBuilder",
+  "StringBuffer", "List", "ArrayList", "LinkedList", "Map", "HashMap",
+  "TreeMap", "LinkedHashMap", "Set", "HashSet", "TreeSet", "Optional",
+  "Stream", "Collectors", "Arrays", "Collections", "Collection", "Iterable",
+  "Iterator", "Comparable", "Comparator", "Exception", "RuntimeException",
+  "IOException", "Throwable", "File", "Path", "Paths", "Files", "LocalDate",
+  "LocalTime", "LocalDateTime", "Duration", "Period", "Pattern", "Matcher",
+  "BigInteger", "BigDecimal", "Scanner", "PrintStream",
+]);
+
+const JAVA_BUILTINS = new Set([
+  "true", "false", "null", "out", "err", "in", "length", "equals",
+  "hashCode", "toString",
+]);
+
 function getLanguageSets(language: RunnerLanguage) {
   switch (language) {
     case "rust":
@@ -85,6 +113,8 @@ function getLanguageSets(language: RunnerLanguage) {
       return { keywords: GO_KEYWORDS, types: GO_TYPES, builtins: GO_BUILTINS };
     case "javascript":
       return { keywords: JS_KEYWORDS, types: JS_TYPES, builtins: JS_BUILTINS };
+    case "java":
+      return { keywords: JAVA_KEYWORDS, types: JAVA_TYPES, builtins: JAVA_BUILTINS };
   }
 }
 
@@ -111,7 +141,7 @@ function pushToken(line: CodeToken[], kind: CodeTokenKind, text: string) {
 }
 
 /**
- * Pure line-by-line tokenizer supporting Rust, Go, and JavaScript.
+ * Pure line-by-line tokenizer supporting Rust, Go, JavaScript, and Java.
  * Guarantees exact character round-trip (`lines.map(l => l.map(t => t.text).join("")).join("\n") === normalized`).
  */
 export function tokenizeCode(code: string, language: RunnerLanguage): CodeToken[][] {
@@ -235,6 +265,38 @@ export function tokenizeCode(code: string, language: RunnerLanguage): CodeToken[
         expectFuncName = false;
         continue;
       }
+    }
+
+    // Java annotation @Override, @Test, etc.
+    if (language === "java" && ch === "@" && normalized[i + 1] && isIdentStart(normalized[i + 1])) {
+      let end = i + 2;
+      while (end < len && isIdentPart(normalized[end])) {
+        end += 1;
+      }
+      pushToken(currentLine(), "attribute", normalized.slice(i, end));
+      i = end;
+      expectFuncName = false;
+      continue;
+    }
+
+    // Java multi-line text block """..."""
+    if (language === "java" && ch === '"' && normalized.slice(i, i + 3) === '"""') {
+      let j = i + 3;
+      while (j < len) {
+        if (normalized[j] === "\\") {
+          j += 2;
+          continue;
+        }
+        if (normalized.slice(j, j + 3) === '"""') {
+          j += 3;
+          break;
+        }
+        j += 1;
+      }
+      emitTextWithNewlines("string", normalized.slice(i, j));
+      i = j;
+      expectFuncName = false;
+      continue;
     }
 
     // Strings: ", ', `
@@ -460,4 +522,156 @@ export function toggleLineComments(
   const nextEnd = Math.max(nextStart, selectionEnd + totalDelta);
 
   return { nextCode, nextStart, nextEnd };
+}
+
+/**
+ * Pure, deterministic Java source code indentation and blank-line formatter (4 spaces).
+ * Respects block comments, single-line comments, char literals, strings, and text blocks.
+ */
+export function formatJavaCode(code: string): string {
+  const normalized = code.replace(/\r\n/g, "\n");
+  if (!normalized.trim()) return normalized;
+
+  const rawLines = normalized.split("\n");
+  const out: string[] = [];
+  let indentDepth = 0;
+  let inBlockComment = false;
+  let inTextBlock = false;
+  let blankStreak = 0;
+
+  for (let lineIdx = 0; lineIdx < rawLines.length; lineIdx++) {
+    const line = rawLines[lineIdx];
+
+    if (inTextBlock) {
+      out.push(line.replace(/[ \t]+$/, ""));
+      let pos = 0;
+      while (pos < line.length) {
+        if (line[pos] === "\\") {
+          pos += 2;
+          continue;
+        }
+        if (line.slice(pos, pos + 3) === '"""') {
+          inTextBlock = false;
+          break;
+        }
+        pos += 1;
+      }
+      blankStreak = 0;
+      continue;
+    }
+
+    if (inBlockComment) {
+      const trimmedRight = line.replace(/[ \t]+$/, "");
+      const trimmed = trimmedRight.trim();
+      if (trimmed.startsWith("*")) {
+        out.push(`${"    ".repeat(indentDepth)} ${trimmed}`);
+      } else {
+        out.push(trimmedRight);
+      }
+      if (trimmedRight.includes("*/")) {
+        inBlockComment = false;
+      }
+      blankStreak = 0;
+      continue;
+    }
+
+    const trimmed = line.trim();
+    if (trimmed.length === 0) {
+      if (out.length > 0 && blankStreak === 0) {
+        out.push("");
+        blankStreak = 1;
+      }
+      continue;
+    }
+    blankStreak = 0;
+
+    // Count leading closing braces on this line (e.g. `}`, `} else {`, `} catch (...) {`)
+    let leadingCloses = 0;
+    while (leadingCloses < trimmed.length && trimmed[leadingCloses] === "}") {
+      leadingCloses += 1;
+    }
+
+    // Count braces on this line outside strings, char literals, and comments
+    let opens = 0;
+    let closes = 0;
+    let inString = false;
+    let inChar = false;
+    let j = 0;
+
+    while (j < trimmed.length) {
+      const ch = trimmed[j];
+      const next = trimmed[j + 1];
+
+      if (inString) {
+        if (ch === "\\") {
+          j += 2;
+          continue;
+        }
+        if (ch === '"') inString = false;
+        j += 1;
+        continue;
+      }
+
+      if (inChar) {
+        if (ch === "\\") {
+          j += 2;
+          continue;
+        }
+        if (ch === "'") inChar = false;
+        j += 1;
+        continue;
+      }
+
+      if (ch === "/" && next === "/") {
+        break;
+      }
+
+      if (ch === "/" && next === "*") {
+        const endComment = trimmed.indexOf("*/", j + 2);
+        if (endComment === -1) {
+          inBlockComment = true;
+          break;
+        }
+        j = endComment + 2;
+        continue;
+      }
+
+      if (trimmed.slice(j, j + 3) === '"""') {
+        const endText = trimmed.indexOf('"""', j + 3);
+        if (endText === -1) {
+          inTextBlock = true;
+          break;
+        }
+        j = endText + 3;
+        continue;
+      }
+
+      if (ch === '"') {
+        inString = true;
+        j += 1;
+        continue;
+      }
+
+      if (ch === "'") {
+        inChar = true;
+        j += 1;
+        continue;
+      }
+
+      if (ch === "{") opens += 1;
+      else if (ch === "}") closes += 1;
+
+      j += 1;
+    }
+
+    const lineIndent = Math.max(0, indentDepth - leadingCloses);
+    out.push(`${"    ".repeat(lineIndent)}${trimmed}`);
+    indentDepth = Math.max(0, indentDepth + opens - closes);
+  }
+
+  while (out.length > 0 && out[out.length - 1] === "") {
+    out.pop();
+  }
+
+  return `${out.join("\n")}\n`;
 }

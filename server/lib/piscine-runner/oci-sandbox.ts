@@ -10,7 +10,7 @@ import type { LanguageRuntimeSpec, RawProcessResult } from "./types.js";
 const execFileAsync = promisify(execFile);
 
 const MAX_STREAM_BYTES = 128 * 1024;
-const SAFE_SLUG_RE = /^[a-z0-9][a-z0-9_-]{0,63}$/;
+const SAFE_SLUG_RE = /^[a-zA-Z0-9][a-zA-Z0-9_-]{0,63}$/;
 const SAFE_ENV_PAIR_RE = /^[A-Z0-9_]+=[a-zA-Z0-9._/:, -]{1,512}$/;
 const SAFE_MOUNT_ENTRY_RE = /^[a-zA-Z0-9._-]+$/;
 const SAFE_MOUNT_FLAGS_RE = /^[a-z0-9,=_-]+$/;

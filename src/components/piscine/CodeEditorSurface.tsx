@@ -21,6 +21,7 @@ interface CodeEditorSurfaceProps {
   placeholder: string;
   onRunShortcut?: () => void;
   onSubmitShortcut?: () => void;
+  onSaveShortcut?: () => void;
   onFocusInside?: () => void;
   onCursorChange?: (cursor: { line: number; column: number }) => void;
   disabled?: boolean;
@@ -49,6 +50,7 @@ export function CodeEditorSurface({
   placeholder,
   onRunShortcut,
   onSubmitShortcut,
+  onSaveShortcut,
   onFocusInside,
   onCursorChange,
   disabled = false,
@@ -82,6 +84,12 @@ export function CodeEditorSurface({
   const handleKeyDown = (e: KeyboardEvent<HTMLTextAreaElement>) => {
     const target = e.currentTarget;
     const indentUnit = language === "go" ? "\t" : "    ";
+
+    if ((e.metaKey || e.ctrlKey) && !e.shiftKey && e.key.toLowerCase() === "s") {
+      e.preventDefault();
+      onSaveShortcut?.();
+      return;
+    }
 
     if ((e.metaKey || e.ctrlKey) && e.shiftKey && e.key === "Enter") {
       e.preventDefault();

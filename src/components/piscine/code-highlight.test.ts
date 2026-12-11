@@ -1,12 +1,13 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import {
+  formatJavaCode,
   getCursorLineColumn,
   toggleLineComments,
   tokenizeCode,
 } from "./code-highlight";
 
-function roundTrip(code: string, language: "rust" | "go" | "javascript"): string {
+function roundTrip(code: string, language: "rust" | "go" | "javascript" | "java"): string {
   return tokenizeCode(code, language)
     .map((line) => line.map((token) => token.text).join(""))
     .join("\n");
@@ -80,6 +81,66 @@ test("tokenizeCode recognizes Go types, backtick strings, and JS builtins", () =
   assert.ok(jsLines[0].some((t) => t.kind === "builtin" && t.text === "console"));
   assert.ok(jsLines[0].some((t) => t.kind === "number" && t.text === "42"));
   assert.ok(jsLines[0].some((t) => t.kind === "builtin" && t.text === "true"));
+});
+
+test("tokenizeCode handles Java keywords, JDK types, @Annotations, text blocks, and round-trip", () => {
+  const javaSample = [
+    "import java.util.List;",
+    "",
+    "public class HelloWorld {",
+    "    @Override",
+    "    public String toString() {",
+    '        String block = """',
+    "        hello",
+    '        """;',
+    "        return block;",
+    "    }",
+    "}",
+  ].join("\n");
+
+  assert.equal(roundTrip(javaSample, "java"), javaSample);
+
+  const tokens = tokenizeCode('@Override public List<String> solve(int n) { return null; }', "java")[0];
+  assert.ok(tokens.some((t) => t.kind === "attribute" && t.text === "@Override"));
+  assert.ok(tokens.some((t) => t.kind === "keyword" && t.text === "public"));
+  assert.ok(tokens.some((t) => t.kind === "type" && t.text === "List"));
+  assert.ok(tokens.some((t) => t.kind === "type" && t.text === "String"));
+  assert.ok(tokens.some((t) => t.kind === "type" && t.text === "int"));
+  assert.ok(tokens.some((t) => t.kind === "builtin" && t.text === "null"));
+});
+
+test("formatJavaCode normalizes 4-space indentation, blank lines, and is idempotent", () => {
+  const messy = [
+    "public class Demo {",
+    "public static void main(String[] args) {",
+    'if (args.length > 0) {',
+    'System.out.println("{not a brace}");',
+    "} else {",
+    'System.out.println("none");',
+    "}",
+    "",
+    "",
+    "}",
+    "}",
+  ].join("\n");
+
+  const expected = [
+    "public class Demo {",
+    "    public static void main(String[] args) {",
+    "        if (args.length > 0) {",
+    '            System.out.println("{not a brace}");',
+    "        } else {",
+    '            System.out.println("none");',
+    "        }",
+    "",
+    "    }",
+    "}",
+    "",
+  ].join("\n");
+
+  const formatted = formatJavaCode(messy);
+  assert.equal(formatted, expected);
+  assert.equal(formatJavaCode(formatted), expected);
 });
 
 test("getCursorLineColumn computes 1-based line and column accurately", () => {

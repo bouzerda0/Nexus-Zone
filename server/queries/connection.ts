@@ -145,6 +145,42 @@ export function getDb(): DbInstance {
 
         try {
           await client.unsafe(`
+            CREATE TABLE IF NOT EXISTS "piscine_workspaces" (
+              "id" serial PRIMARY KEY,
+              "user_key" varchar(128) NOT NULL,
+              "track_key" varchar(32) NOT NULL,
+              "exercise_slug" varchar(128) NOT NULL,
+              "object_id" integer,
+              "files" jsonb NOT NULL,
+              "active_file" varchar(160) NOT NULL,
+              "created_at" timestamp NOT NULL DEFAULT now(),
+              "updated_at" timestamp NOT NULL DEFAULT now()
+            );
+            CREATE UNIQUE INDEX IF NOT EXISTS "piscine_workspace_user_track_ex_idx"
+              ON "piscine_workspaces" ("user_key", "track_key", "exercise_slug");
+            CREATE TABLE IF NOT EXISTS "piscine_execution_history" (
+              "id" serial PRIMARY KEY,
+              "user_key" varchar(128) NOT NULL,
+              "track_key" varchar(32) NOT NULL,
+              "exercise_slug" varchar(128) NOT NULL,
+              "scope" varchar(24) NOT NULL DEFAULT 'exercise',
+              "job_id" varchar(128) NOT NULL,
+              "mode" varchar(16) NOT NULL,
+              "status" varchar(32) NOT NULL,
+              "passed_count" integer NOT NULL DEFAULT 0,
+              "failed_count" integer NOT NULL DEFAULT 0,
+              "total_count" integer NOT NULL DEFAULT 0,
+              "duration_ms" integer,
+              "error_summary" text,
+              "created_at" timestamp NOT NULL DEFAULT now()
+            );
+          `);
+        } catch (err) {
+          console.error("[DB] Startup piscine_workspaces migration error:", err);
+        }
+
+        try {
+          await client.unsafe(`
             ALTER TABLE "users" ADD COLUMN IF NOT EXISTS "total_xp" integer DEFAULT 0;
             ALTER TABLE "users" ADD COLUMN IF NOT EXISTS "level" numeric(5, 2) DEFAULT '0';
             ALTER TABLE "users" ADD COLUMN IF NOT EXISTS "cohort" varchar(50);

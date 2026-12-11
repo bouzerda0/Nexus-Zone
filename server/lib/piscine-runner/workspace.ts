@@ -5,8 +5,11 @@ import crypto from "node:crypto";
 import { MAX_SOURCE_CODE_BYTES } from "./runtime-registry.js";
 import type { ExecutionMode, ResolvedExerciseTarget } from "./types.js";
 
-const SAFE_EXERCISE_SLUG_RE = /^[a-z0-9][a-z0-9_-]{0,63}$/;
+const SAFE_EXERCISE_SLUG_RE = /^[a-zA-Z0-9][a-zA-Z0-9_-]{0,63}$/;
 const SAFE_RELATIVE_PATH_RE = /^[a-zA-Z0-9][a-zA-Z0-9._/-]{0,127}$/;
+
+export const MAX_WORKSPACE_FILES = 25;
+export const MAX_WORKSPACE_TOTAL_BYTES = 256 * 1024;
 
 export class WorkspaceValidationError extends Error {
   constructor(message: string) {
@@ -48,6 +51,58 @@ export function validateOptionalMainCode(mainCode?: string): void {
   }
 }
 
+export function validateWorkspaceFiles(
+  files?: Record<string, string>,
+  requireNonEmpty = false
+): Record<string, string> {
+  if (!files) return {};
+  const entries = Object.entries(files);
+  if (entries.length > MAX_WORKSPACE_FILES) {
+    throw new WorkspaceValidationError(
+      `Workspace cannot exceed ${MAX_WORKSPACE_FILES} files.`
+    );
+  }
+
+  let totalBytes = 0;
+  let hasNonEmpty = false;
+  const clean: Record<string, string> = {};
+
+  for (const [rawPath, content] of entries) {
+    const rel = rawPath.trim().replace(/^\/+/, "");
+    if (!SAFE_RELATIVE_PATH_RE.test(rel) || rel.includes("..") || rel.endsWith("/")) {
+      throw new WorkspaceValidationError(`Invalid workspace file name: "${rawPath}".`);
+    }
+    if (typeof content !== "string") {
+      throw new WorkspaceValidationError(`File "${rel}" content must be text.`);
+    }
+    if (content.includes("\0")) {
+      throw new WorkspaceValidationError(`File "${rel}" contains invalid null bytes.`);
+    }
+    const bytes = Buffer.byteLength(content, "utf8");
+    if (bytes > MAX_SOURCE_CODE_BYTES) {
+      throw new WorkspaceValidationError(
+        `File "${rel}" exceeds maximum size of ${MAX_SOURCE_CODE_BYTES / 1024} KB.`
+      );
+    }
+    totalBytes += bytes;
+    if (totalBytes > MAX_WORKSPACE_TOTAL_BYTES) {
+      throw new WorkspaceValidationError(
+        `Total workspace size exceeds ${MAX_WORKSPACE_TOTAL_BYTES / 1024} KB limit.`
+      );
+    }
+    if (content.trim().length > 0) {
+      hasNonEmpty = true;
+    }
+    clean[rel] = content;
+  }
+
+  if (requireNonEmpty && !hasNonEmpty) {
+    throw new WorkspaceValidationError("Please enter code before running tests.");
+  }
+
+  return clean;
+}
+
 export function validateRunArgs(args?: string[]): string[] {
   if (!args || args.length === 0) return [];
   if (args.length > 16) {
@@ -69,7 +124,7 @@ export function validateRunArgs(args?: string[]): string[] {
 export function validateExerciseSlug(slug: string): string {
   if (!SAFE_EXERCISE_SLUG_RE.test(slug)) {
     throw new WorkspaceValidationError(
-      "Invalid exercise identifier. Only lowercase letters, digits, '-' and '_' are allowed."
+      "Invalid exercise identifier. Only letters, digits, '-' and '_' are allowed."
     );
   }
   return slug;
@@ -104,17 +159,24 @@ export interface PreparedWorkspace {
 export async function prepareIsolatedWorkspace(params: {
   target: ResolvedExerciseTarget;
   sourceCode: string;
+  files?: Record<string, string>;
   mode?: ExecutionMode;
   mainCode?: string;
 }): Promise<PreparedWorkspace> {
-  const { target, sourceCode, mode = "submit", mainCode } = params;
+  const { target, sourceCode, files, mode = "submit", mainCode } = params;
 
   if (!target.supported || !target.language || !target.targetFile) {
     throw new WorkspaceValidationError("Unsupported exercise language or target.");
   }
 
   const safeSlug = validateExerciseSlug(target.exerciseSlug);
-  validateSourceCode(sourceCode);
+  const validatedFiles =
+    target.language === "java" && files && Object.keys(files).length > 0
+      ? validateWorkspaceFiles(files, true)
+      : {};
+  if (Object.keys(validatedFiles).length === 0) {
+    validateSourceCode(sourceCode);
+  }
   validateOptionalMainCode(mainCode);
 
   const rootBase = path.join(os.tmpdir(), "nexus-piscine-exec");
@@ -160,6 +222,47 @@ export async function prepareIsolatedWorkspace(params: {
         await fs.mkdir(path.dirname(mainPath), { recursive: true, mode: 0o755 });
         await fs.writeFile(mainPath, mainCode, { encoding: "utf8", mode: 0o644 });
         createdFiles.push(target.mainFile);
+      }
+    } else if (target.language === "java") {
+      // Official ghcr.io/01-edu/test-java:
+      // - Submit mode reads `/jail/student/${EXERCISE}/*.java`
+      // - Run mode (`CODE_EDITOR_RUN_ONLY=true`) reads `/jail/student/*.java` and runs `ExerciseRunner`
+      const filesToWrite: Record<string, string> =
+        Object.keys(validatedFiles).length > 0
+          ? { ...validatedFiles }
+          : { [target.targetFile]: sourceCode };
+
+      if (mainCode && mainCode.trim().length > 0 && !filesToWrite["ExerciseRunner.java"]) {
+        filesToWrite["ExerciseRunner.java"] = mainCode;
+      }
+
+      for (const [relPath, content] of Object.entries(filesToWrite)) {
+        const cleanRel = relPath.replace(/^\/+/, "");
+        const isRunner = cleanRel.toLowerCase() === "exerciserunner.java";
+
+        if (!isRunner) {
+          const submitRel = `${safeSlug}/${cleanRel}`;
+          const submitPath = resolveSafeWorkspacePath(workspaceDir, submitRel);
+          await fs.mkdir(path.dirname(submitPath), { recursive: true, mode: 0o755 });
+          await fs.writeFile(submitPath, content, { encoding: "utf8", mode: 0o644 });
+          createdFiles.push(submitRel);
+        }
+
+        if (mode === "run") {
+          const runPath = resolveSafeWorkspacePath(workspaceDir, cleanRel);
+          await fs.mkdir(path.dirname(runPath), { recursive: true, mode: 0o755 });
+          await fs.writeFile(runPath, content, { encoding: "utf8", mode: 0o644 });
+          createdFiles.push(cleanRel);
+        }
+      }
+
+      if (mode === "run" && !filesToWrite["ExerciseRunner.java"]) {
+        const fallbackRunner =
+          target.mainStarterCode ||
+          `public class ExerciseRunner {\n    public static void main(String[] args) {\n        System.out.println("Running ${safeSlug}...");\n    }\n}\n`;
+        const runnerPath = resolveSafeWorkspacePath(workspaceDir, "ExerciseRunner.java");
+        await fs.writeFile(runnerPath, fallbackRunner, { encoding: "utf8", mode: 0o644 });
+        createdFiles.push("ExerciseRunner.java");
       }
     } else {
       // Official ghcr.io/01-edu/test-js reads /jail/student/<exercise>.js

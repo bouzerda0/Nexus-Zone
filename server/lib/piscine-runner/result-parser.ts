@@ -363,6 +363,147 @@ export function parseJsOutput(raw: RawProcessResult): ParsedExecutionOutput {
   };
 }
 
+export function parseJavaOutput(raw: RawProcessResult): ParsedExecutionOutput {
+  if (raw.spawnError) {
+    return {
+      status: "Internal Error",
+      summary: emptySummary(),
+      tests: [],
+      compilationError: null,
+      runtimeError: null,
+      internalMessage: raw.spawnError,
+    };
+  }
+
+  if (raw.timedOut) {
+    return {
+      status: "Timeout",
+      summary: emptySummary(),
+      tests: [],
+      compilationError: null,
+      runtimeError: "Execution exceeded the maximum allowed time limit and was terminated.",
+      internalMessage: null,
+    };
+  }
+
+  const combined = combineOutput(raw.stdout, raw.stderr);
+
+  if (
+    /\/app\/tests\/[^\s]+_test/.test(combined) &&
+    /(No such file or directory|cannot stat)/i.test(combined)
+  ) {
+    return {
+      status: "Internal Error",
+      summary: emptySummary(),
+      tests: [],
+      compilationError: null,
+      runtimeError: null,
+      internalMessage: combined,
+    };
+  }
+
+  const hasJUnitSummary = /Test run finished after|== JUnit Platform Test Run ==/.test(combined);
+  const isCompileFailure =
+    raw.exitCode !== 0 &&
+    !hasJUnitSummary &&
+    (/COMPILATION ERROR|maven-compiler-plugin|Compilation failure/i.test(combined) ||
+      /\.java:\[\d+,\d+\]|\.java:\d+:\s*error:|cannot find symbol|should be declared in a file named/i.test(
+        combined
+      ));
+
+  if (isCompileFailure) {
+    return {
+      status: "Compilation Error",
+      summary: emptySummary(),
+      tests: [],
+      compilationError: combined || "Java compilation failed.",
+      runtimeError: null,
+      internalMessage: null,
+    };
+  }
+
+  const readJUnitCount = (label: string): number => {
+    const match = combined.match(new RegExp(`\\[\\s*(\\d+)\\s+${label}\\s*\\]`));
+    return match ? Number(match[1]) : 0;
+  };
+
+  const found = readJUnitCount("tests found");
+  const skipped = readJUnitCount("tests skipped");
+  const aborted = readJUnitCount("tests aborted");
+  const successful = readJUnitCount("tests successful");
+  const failed = readJUnitCount("tests failed");
+
+  const tests: TestCaseResult[] = [];
+  const cleanStdout = stripAnsi(raw.stdout);
+  const failuresSource = cleanStdout.includes("Failures:\n") ? cleanStdout : combined;
+  const failuresIdx = failuresSource.indexOf("Failures:\n");
+  if (failuresIdx !== -1) {
+    const failuresBlock = failuresSource.slice(failuresIdx + "Failures:\n".length);
+    const entryRegex = /^\s*\d+\)\s+([^\n]+?)\s+->\s+([\s\S]*?)(?=\n\s*\d+\)\s+|$(?!\n))/gm;
+    let match: RegExpExecArray | null;
+    while ((match = entryRegex.exec(failuresBlock)) !== null) {
+      const testName = match[1].replace(/\(\)$/, "").trim();
+      const detail = match[2].trim();
+      tests.push({
+        name: testName || "JUnit Test Case",
+        status: "failed",
+        message: detail,
+      });
+    }
+  }
+
+  const totalCount = found > 0 ? found : successful + failed + skipped + aborted;
+  const ignoredCount = skipped + aborted;
+
+  if (raw.exitCode === 0) {
+    const passedCount = successful > 0 ? successful : Math.max(1, totalCount - failed - ignoredCount);
+    if (tests.length === 0) {
+      tests.push({
+        name: `Official JUnit test suite (${passedCount} checks)`,
+        status: "passed",
+      });
+    }
+    return {
+      status: "Passed",
+      summary: {
+        total: totalCount > 0 ? totalCount : passedCount,
+        passed: passedCount,
+        failed: 0,
+        ignored: ignoredCount,
+      },
+      tests,
+      compilationError: null,
+      runtimeError: null,
+      internalMessage: null,
+    };
+  }
+
+  if (tests.length === 0) {
+    tests.push({
+      name: "Official JUnit test suite",
+      status: "failed",
+      message: combined || "Java test execution failed.",
+    });
+  }
+
+  const resolvedFailed = Math.max(failed, tests.filter((t) => t.status === "failed").length);
+  const resolvedTotal = Math.max(totalCount, successful + resolvedFailed + ignoredCount);
+
+  return {
+    status: "Failed",
+    summary: {
+      total: resolvedTotal,
+      passed: successful,
+      failed: resolvedFailed,
+      ignored: ignoredCount,
+    },
+    tests,
+    compilationError: null,
+    runtimeError: !hasJUnitSummary && combined ? combined : null,
+    internalMessage: null,
+  };
+}
+
 export function parseDirectRunOutput(
   language: RunnerLanguage,
   raw: RawProcessResult
@@ -408,6 +549,11 @@ export function parseDirectRunOutput(
         /syntax error:|undefined:|cannot use |too many arguments|not enough arguments|declared and not used|imported and not used|cannot find package/i.test(
           combined
         ))) ||
+    (language === "java" &&
+      (/\.java:\d+:\s*error:|cannot find symbol|should be declared in a file named|COMPILATION ERROR/i.test(
+        combined
+      ) ||
+        /^\d+\s+errors?$/m.test(combined))) ||
     (language === "javascript" && /\bSyntaxError:/m.test(combined));
 
   if (isCompileErr) {
@@ -447,6 +593,8 @@ export function parseExecutionOutput(
       return parseGoOutput(raw);
     case "javascript":
       return parseJsOutput(raw);
+    case "java":
+      return parseJavaOutput(raw);
     default: {
       const _exhaustive: never = language;
       return {

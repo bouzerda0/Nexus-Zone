@@ -421,3 +421,52 @@ export const campusMapMeta = pgTable("campus_map_meta", {
 
 export type CampusMapMetaRecord = typeof campusMapMeta.$inferSelect;
 
+// ─── Module 9: Piscine IDE Workspaces & Execution History ────────────
+
+export const piscineWorkspaces = pgTable(
+  "piscine_workspaces",
+  {
+    id: serial("id").primaryKey(),
+    userKey: varchar("user_key", { length: 128 }).notNull(),
+    trackKey: varchar("track_key", { length: 32 }).notNull(),
+    exerciseSlug: varchar("exercise_slug", { length: 128 }).notNull(),
+    objectId: integer("object_id"),
+    files: jsonb("files").$type<Record<string, string>>().notNull(),
+    activeFile: varchar("active_file", { length: 160 }).notNull(),
+    createdAt: timestamp("created_at").defaultNow().notNull(),
+    updatedAt: timestamp("updated_at")
+      .defaultNow()
+      .notNull()
+      .$onUpdate(() => new Date()),
+  },
+  (table) => [
+    uniqueIndex("piscine_workspace_user_track_ex_idx").on(
+      table.userKey,
+      table.trackKey,
+      table.exerciseSlug
+    ),
+  ]
+);
+
+export type PiscineWorkspaceRecord = typeof piscineWorkspaces.$inferSelect;
+export type InsertPiscineWorkspaceRecord = typeof piscineWorkspaces.$inferInsert;
+
+export const piscineExecutionHistory = pgTable("piscine_execution_history", {
+  id: serial("id").primaryKey(),
+  userKey: varchar("user_key", { length: 128 }).notNull(),
+  trackKey: varchar("track_key", { length: 32 }).notNull(),
+  exerciseSlug: varchar("exercise_slug", { length: 128 }).notNull(),
+  scope: varchar("scope", { length: 24 }).notNull().default("exercise"),
+  jobId: varchar("job_id", { length: 128 }).notNull(),
+  mode: varchar("mode", { length: 16 }).notNull(),
+  status: varchar("status", { length: 32 }).notNull(),
+  passedCount: integer("passed_count").notNull().default(0),
+  failedCount: integer("failed_count").notNull().default(0),
+  totalCount: integer("total_count").notNull().default(0),
+  durationMs: integer("duration_ms"),
+  errorSummary: text("error_summary"),
+  createdAt: timestamp("created_at").defaultNow().notNull(),
+});
+
+export type PiscineExecutionHistoryRecord = typeof piscineExecutionHistory.$inferSelect;
+export type InsertPiscineExecutionHistoryRecord = typeof piscineExecutionHistory.$inferInsert;

@@ -16,6 +16,11 @@ import {
   runDockerInvocation,
 } from "./docker-executor.js";
 import { probeOciSandbox, runInOciSandbox } from "./oci-sandbox.js";
+import {
+  isRemoteWorkerConfigured,
+  probeRemoteWorker,
+  runViaRemoteWorker,
+} from "./remote-worker.js";
 import { parseExecutionOutput } from "./result-parser.js";
 import { ExecutionQueue, globalExecutionQueue } from "./queue.js";
 import type {
@@ -35,6 +40,49 @@ export interface EngineDependencies {
   runDocker?: typeof runDockerInvocation;
   probeOci?: typeof probeOciSandbox;
   runOci?: typeof runInOciSandbox;
+  probeRemote?: typeof probeRemoteWorker;
+  runRemote?: typeof runViaRemoteWorker;
+  isRemoteConfigured?: typeof isRemoteWorkerConfigured;
+}
+
+async function resolveAvailableRuntime(deps: EngineDependencies = {}): Promise<{
+  runtimeMode: RunnerRuntimeMode;
+  statusMessage: string | null;
+}> {
+  const probeDocker = deps.probeDocker ?? probeDockerEngine;
+  const probeOci = deps.probeOci ?? probeOciSandbox;
+  const probeRemote = deps.probeRemote ?? probeRemoteWorker;
+  const checkRemoteConfigured = deps.isRemoteConfigured ?? isRemoteWorkerConfigured;
+
+  const docker = await probeDocker();
+  if (docker.available) {
+    return { runtimeMode: "docker", statusMessage: null };
+  }
+
+  if (checkRemoteConfigured()) {
+    const remote = await probeRemote();
+    if (remote.available) {
+      return { runtimeMode: "remote-worker", statusMessage: null };
+    }
+    const oci = await probeOci();
+    if (oci.available) {
+      return { runtimeMode: "oci-sandbox", statusMessage: null };
+    }
+    return {
+      runtimeMode: "unavailable",
+      statusMessage: remote.reason || oci.reason || docker.reason,
+    };
+  }
+
+  const oci = await probeOci();
+  if (oci.available) {
+    return { runtimeMode: "oci-sandbox", statusMessage: null };
+  }
+
+  return {
+    runtimeMode: "unavailable",
+    statusMessage: oci.reason || docker.reason,
+  };
 }
 
 export async function getExerciseRunnerDescriptor(params: {
@@ -45,19 +93,7 @@ export async function getExerciseRunnerDescriptor(params: {
   languageOverride?: RunnerLanguage | null;
 }): Promise<ExerciseRunnerDescriptor> {
   const target = resolveExerciseTarget(params);
-  const docker = await probeDockerEngine();
-  let runtimeMode: RunnerRuntimeMode = docker.available ? "docker" : "unavailable";
-  let statusMessage: string | null = docker.reason;
-
-  if (!docker.available) {
-    const oci = await probeOciSandbox();
-    if (oci.available) {
-      runtimeMode = "oci-sandbox";
-      statusMessage = null;
-    } else {
-      statusMessage = oci.reason || docker.reason;
-    }
-  }
+  const { runtimeMode, statusMessage } = await resolveAvailableRuntime();
 
   return {
     supported: target.supported,
@@ -66,8 +102,10 @@ export async function getExerciseRunnerDescriptor(params: {
     exerciseSlug: target.exerciseSlug,
     targetFile: target.targetFile,
     starterCode: target.starterCode,
+    starterFiles: target.starterFiles,
     mainFile: target.mainFile,
     mainStarterCode: target.mainStarterCode,
+    supportsMultiFile: target.supportsMultiFile ?? false,
     dockerImage: target.runtime?.dockerImage ?? null,
     timeoutMs: target.runtime?.timeoutMs ?? null,
     dockerAvailable: runtimeMode !== "unavailable",
@@ -122,28 +160,22 @@ export async function executeExerciseSubmission(
   }
 
   validateExerciseSlug(target.exerciseSlug);
-  validateSourceCode(input.sourceCode);
+  const hasMultiFiles =
+    target.language === "java" &&
+    input.files &&
+    Object.keys(input.files).length > 0;
+  if (!hasMultiFiles) {
+    validateSourceCode(input.sourceCode);
+  }
   validateOptionalMainCode(input.mainCode);
   const safeRunArgs = validateRunArgs(input.runArgs);
 
-  const probeDocker = deps.probeDocker ?? probeDockerEngine;
   const runDocker = deps.runDocker ?? runDockerInvocation;
-  const probeOci = deps.probeOci ?? probeOciSandbox;
   const runOci = deps.runOci ?? runInOciSandbox;
+  const runRemote = deps.runRemote ?? runViaRemoteWorker;
 
-  const dockerStatus = await probeDocker();
-  let runtimeMode: RunnerRuntimeMode = dockerStatus.available ? "docker" : "unavailable";
-  let unavailableReason: string | null = dockerStatus.reason;
-
-  if (!dockerStatus.available) {
-    const ociStatus = await probeOci();
-    if (ociStatus.available) {
-      runtimeMode = "oci-sandbox";
-      unavailableReason = null;
-    } else {
-      unavailableReason = ociStatus.reason || dockerStatus.reason;
-    }
-  }
+  const { runtimeMode, statusMessage: unavailableReason } =
+    await resolveAvailableRuntime(deps);
 
   if (runtimeMode === "unavailable") {
     return {
@@ -173,6 +205,20 @@ export async function executeExerciseSubmission(
     };
   }
 
+  if (runtimeMode === "remote-worker") {
+    return runRemote({
+      language: target.language,
+      exerciseSlug: target.exerciseSlug,
+      targetFile: target.targetFile,
+      mode,
+      sourceCode: input.sourceCode,
+      files: input.files,
+      mainCode: input.mainCode,
+      runArgs: safeRunArgs,
+      allowedFunctions: input.allowedFunctions,
+    });
+  }
+
   let workspace: Awaited<ReturnType<typeof prepareIsolatedWorkspace>> | null = null;
   const startedAt = new Date().toISOString();
   const hasMainFile = Boolean(
@@ -183,6 +229,7 @@ export async function executeExerciseSubmission(
     workspace = await prepareIsolatedWorkspace({
       target,
       sourceCode: input.sourceCode,
+      files: input.files,
       mode,
       mainCode: input.mainCode,
     });
@@ -251,7 +298,8 @@ export async function executeExerciseSubmission(
 
 export function enqueueExerciseSubmission(
   input: RunExecutionInput,
-  deps: EngineDependencies = {}
+  deps: EngineDependencies = {},
+  onCompleted?: (result: ExerciseExecutionResult) => Promise<void> | void
 ): ExerciseExecutionResult {
   const queue = deps.queue ?? globalExecutionQueue;
   const mode: ExecutionMode = input.mode ?? "submit";
@@ -268,13 +316,25 @@ export function enqueueExerciseSubmission(
   }
 
   validateExerciseSlug(target.exerciseSlug);
-  validateSourceCode(input.sourceCode);
+  const hasMultiFiles =
+    target.language === "java" &&
+    input.files &&
+    Object.keys(input.files).length > 0;
+  if (!hasMultiFiles) {
+    validateSourceCode(input.sourceCode);
+  }
   validateOptionalMainCode(input.mainCode);
   validateRunArgs(input.runArgs);
 
   const initialTemplate = buildInitialResultTemplate(target, mode);
 
-  return queue.enqueue(initialTemplate, input.userKey, () =>
-    executeExerciseSubmission(input, deps)
-  );
+  return queue.enqueue(initialTemplate, input.userKey, async () => {
+    const res = await executeExerciseSubmission(input, deps);
+    if (onCompleted) {
+      await Promise.resolve(onCompleted(res)).catch((err) => {
+        console.warn("[piscine-runner] History record hook error:", err);
+      });
+    }
+    return res;
+  });
 }

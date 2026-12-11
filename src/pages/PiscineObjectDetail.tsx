@@ -60,6 +60,7 @@ import {
 } from "@/components/piscine/PiscineUI";
 import { SubjectMarkdownViewer } from "@/components/piscine/SubjectMarkdownViewer";
 import { ExerciseTestRunner } from "@/components/piscine/ExerciseTestRunner";
+import { SuiteTestRunner } from "@/components/piscine/SuiteTestRunner";
 import { ResizableWorkspace } from "@/components/piscine/ResizableSplitPane";
 import {
   isCheckpointNodeType,
@@ -1065,6 +1066,34 @@ function PiscineObjectDetailView({ mode }: { mode: "subject" | "exercise" }) {
           </PiscineGlassCard>
           )}
 
+          {/* Java Checkpoint / Quest Suite Test Runner */}
+          {!isExercise &&
+            children.length > 0 &&
+            (() => {
+              const tk = (catalogItem?.techKey || piscineSlug || "").toLowerCase();
+              const isJavaTrack =
+                (tk.includes("java") && !tk.includes("javascript")) ||
+                children.some((c) => {
+                  const files = Array.isArray(c.attrs?.expectedFiles)
+                    ? c.attrs.expectedFiles
+                    : [];
+                  return files.some(
+                    (f: unknown) => typeof f === "string" && f.endsWith(".java")
+                  );
+                });
+              if (!isJavaTrack) return null;
+              return (
+                <SuiteTestRunner
+                  scope={isCheckpointSubject ? "checkpoint" : "quest"}
+                  suiteName={object.name}
+                  trackKey={catalogItem?.techKey || piscineSlug}
+                  piscineSlug={piscineSlug}
+                  parentObjectId={object.id}
+                  childrenNodes={children}
+                />
+              );
+            })()}
+
           {/* Child Exercises / Checkpoint Levels */}
           {children.length > 0 && (
             <PiscineGlassCard className="overflow-hidden" index={2}>
@@ -1294,6 +1323,7 @@ function PiscineObjectDetailView({ mode }: { mode: "subject" | "exercise" }) {
                 trackKey={catalogItem?.techKey || piscineSlug}
                 expectedFiles={metadata.expectedFiles}
                 allowedFunctions={metadata.allowedFunctions}
+                objectId={object.id}
               />
             </aside>
           ) : (

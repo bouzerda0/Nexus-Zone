@@ -3,7 +3,7 @@ import { trpc } from "@/providers/trpc";
 import { useNavigate, Link } from "react-router";
 import { useAuth } from "@/hooks/useAuth";
 import { motion } from "framer-motion";
-import { Home, Activity, Loader2, UserPlus, Waves } from "lucide-react";
+import { Home, Activity, Loader2, Map as MapIcon, UserPlus, Users, Waves } from "lucide-react";
 import { EmptyState } from "@/components/EmptyState";
 
 const modules = [
@@ -14,6 +14,30 @@ const modules = [
     icon: Waves,
     accent: "#00B4D8",
     path: "/piscine",
+  },
+  {
+    id: "map",
+    name: "Nexus Map",
+    description: "Live campus seats & clusters",
+    icon: MapIcon,
+    accent: "#38BDF8",
+    path: "/map",
+  },
+  {
+    id: "talents",
+    name: "Nexus Talent",
+    description: "Directory, levels & profiles",
+    icon: Users,
+    accent: "#A29BFE",
+    path: "/Talents",
+  },
+  {
+    id: "squads",
+    name: "Nexus Squads",
+    description: "Team matchmaking & slots",
+    icon: UserPlus,
+    accent: "#EF4444",
+    path: "/squads",
   },
   {
     id: "habitat",
@@ -30,14 +54,6 @@ const modules = [
     icon: Activity,
     accent: "#55EFC4",
     path: "/spirit-arena",
-  },
-  {
-    id: "squads",
-    name: "Nexus Squads",
-    description: "Team matchmaking & slots",
-    icon: UserPlus,
-    accent: "#EF4444",
-    path: "/squads",
   },
 ];
 
@@ -65,7 +81,7 @@ export default function Hub() {
         </p>
       </motion.div>
 
-      <div className="flex flex-wrap justify-center gap-6 max-w-[1200px]">
+      <div className="flex flex-wrap justify-center gap-6 w-full max-w-[900px]">
         {modules.map((module, index) => {
           const Icon = module.icon;
           const isSquads = module.id === "squads";
@@ -80,7 +96,7 @@ export default function Hub() {
               onClick={() => {
                 navigate(module.path);
               }}
-              className={`glass-card flex flex-col items-center justify-center gap-4 cursor-pointer transition-all duration-300 group ${
+              className={`glass-card flex flex-col items-center justify-start pt-11 pb-6 px-6 gap-5 cursor-pointer transition-all duration-300 group ${
                 isSquads
                   ? "border border-red-500/20 hover:border-red-500 hover:shadow-[0_0_30px_rgba(239,68,68,0.3)]"
                   : ""
@@ -88,7 +104,6 @@ export default function Hub() {
               style={{
                 width: "200px",
                 height: "260px",
-                padding: "24px",
                 borderColor: isSquads ? undefined : `${module.accent}20`,
               }}
               onMouseEnter={(e) => {
@@ -111,7 +126,7 @@ export default function Hub() {
               }}
             >
               <div
-                className={`w-16 h-16 rounded-2xl flex items-center justify-center transition-colors ${
+                className={`w-16 h-16 shrink-0 rounded-2xl flex items-center justify-center transition-colors ${
                   isSquads ? "bg-red-500/10" : ""
                 }`}
                 style={isSquads ? undefined : { background: `${module.accent}15` }}
@@ -124,14 +139,14 @@ export default function Hub() {
               </div>
               <div className="text-center">
                 <h3
-                  className={`text-lg font-semibold mb-1 transition-colors ${
+                  className={`text-lg font-semibold leading-snug mb-1.5 transition-colors ${
                     isSquads ? "text-foreground group-hover:text-red-400" : ""
                   }`}
                   style={isSquads ? undefined : { color: "hsl(var(--foreground))" }}
                 >
                   {module.name}
                 </h3>
-                <p className="text-xs" style={{ color: "hsl(var(--foreground) / 0.5)" }}>
+                <p className="text-xs leading-relaxed" style={{ color: "hsl(var(--foreground) / 0.5)" }}>
                   {module.description}
                 </p>
               </div>
@@ -147,9 +162,9 @@ export default function Hub() {
       </div>
 
       {isDemo ? (
-        <EmptyState title="Demo Mode" description="Real data is not loaded in this dimension." icon={Activity} className="mt-12 max-w-[800px] w-full" />
+        <EmptyState title="Demo Mode" description="Real data is not loaded in this dimension." icon={Activity} className="mt-12 max-w-[872px] w-full" />
       ) : (
-      <div className="w-full max-w-[800px] mt-12">
+      <div className="w-full max-w-[872px] mt-12">
         <motion.div
           initial={{ opacity: 0, y: 20 }}
           animate={{ opacity: 1, y: 0 }}

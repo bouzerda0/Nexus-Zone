@@ -1,4 +1,4 @@
-export type RunnerLanguage = "rust" | "go" | "javascript";
+export type RunnerLanguage = "rust" | "go" | "javascript" | "java";
 
 export type ExecutionMode = "run" | "submit";
 
@@ -37,7 +37,11 @@ export interface ExecutionSecurityProfile {
   timeoutMs: number;
 }
 
-export type RunnerRuntimeMode = "docker" | "oci-sandbox" | "unavailable";
+export type RunnerRuntimeMode =
+  | "docker"
+  | "oci-sandbox"
+  | "remote-worker"
+  | "unavailable";
 
 export interface ExerciseExecutionResult {
   jobId: string;
@@ -70,8 +74,10 @@ export interface ExerciseRunnerDescriptor {
   exerciseSlug: string;
   targetFile: string;
   starterCode: string;
+  starterFiles?: Record<string, string>;
   mainFile: string | null;
   mainStarterCode: string;
+  supportsMultiFile?: boolean;
   dockerImage: string | null;
   timeoutMs: number | null;
   dockerAvailable: boolean;
@@ -83,3 +89,69 @@ export interface ExerciseRunnerDescriptor {
     timeoutMs: number;
   }>;
 }
+
+export interface WorkspaceSnapshot {
+  trackKey: RunnerLanguage;
+  exerciseSlug: string;
+  objectId: number | null;
+  files: Record<string, string>;
+  activeFile: string;
+  updatedAt: string;
+}
+
+export interface ExecutionHistoryEntry {
+  id: number;
+  trackKey: string;
+  exerciseSlug: string;
+  scope: "exercise" | "checkpoint" | "quest";
+  jobId: string;
+  mode: string;
+  status: ExecutionStatus;
+  passedCount: number;
+  failedCount: number;
+  totalCount: number;
+  durationMs: number | null;
+  errorSummary: string | null;
+  createdAt: string;
+}
+
+export type SuiteScope = "checkpoint" | "quest";
+
+export type SuiteExerciseOutcomeStatus =
+  | ExecutionStatus
+  | "Not Submitted";
+
+export interface SuiteExerciseResult {
+  objectId?: number | null;
+  exerciseName: string;
+  exerciseSlug: string;
+  status: SuiteExerciseOutcomeStatus;
+  durationMs: number | null;
+  summary: ExecutionSummary;
+  tests: TestCaseResult[];
+  compilationError: string | null;
+  runtimeError: string | null;
+  internalMessage: string | null;
+  stdout: string;
+  stderr: string;
+}
+
+export interface SuiteExecutionResult {
+  suiteJobId: string;
+  scope: SuiteScope;
+  suiteName: string;
+  language: RunnerLanguage;
+  runtimeMode: RunnerRuntimeMode;
+  status: ExecutionStatus;
+  totalExercises: number;
+  completedExercises: number;
+  passedExercises: number;
+  failedExercises: number;
+  notSubmittedExercises: number;
+  durationMs: number | null;
+  internalMessage: string | null;
+  exercises: SuiteExerciseResult[];
+  createdAt: string;
+  finishedAt: string | null;
+}
+
