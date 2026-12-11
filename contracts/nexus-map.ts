@@ -52,7 +52,7 @@ export interface CampusMapStateResponse {
   auditorCount: number;
   updatedAt: string | null;
   lastSyncedAt: string | null;
-  hasZone01Session?: boolean;
+  authenticatedUser?: string | null;
 }
 
 export const MapSyncPayloadSchema = z.union([
@@ -69,6 +69,34 @@ export interface SyncMapResponse {
   synced: number;
   updatedAt: string;
 }
+
+export type ProfileLoginResponse =
+  | {
+      ok: true;
+      user: string;
+      synced: number;
+      updatedAt: string;
+      source?: "rsc-action" | "ssr-html";
+      mapSessionToken?: string;
+      mapState: CampusMapStateResponse;
+    }
+  | {
+      ok: false;
+      code?: string;
+      message: string;
+    };
+
+export type RefreshMapResponse =
+  | ({
+      ok: true;
+      refreshedFromUpstream: boolean;
+      refreshWarning?: string;
+    } & CampusMapStateResponse)
+  | {
+      ok: false;
+      code?: string;
+      message: string;
+    };
 
 export interface PullMapResponse {
   ok: boolean;

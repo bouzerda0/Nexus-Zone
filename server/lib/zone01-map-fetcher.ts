@@ -586,16 +586,30 @@ export async function loginToZone01ProfileHttp(params: {
     );
   }
 
-  const hasAuthenticatedSession = (res: Response): boolean => {
+  const cookieCountBeforeSubmit = cookieJar.size;
+
+  const hasAuthenticatedSession = (res: Response, body = ""): boolean => {
     if (cookieJar.has("talent_session_token")) return true;
-    const loc = res.headers.get("location") ?? "";
+    const rawRedirect =
+      res.headers.get("x-action-redirect") ??
+      res.headers.get("x-nextjs-redirect") ??
+      res.headers.get("location") ??
+      "";
+    const cleanRedirect = rawRedirect.split(";")[0]?.trim().toLowerCase() ?? "";
     const redirectedOffLogin =
-      res.status >= 300 &&
-      res.status < 400 &&
-      Boolean(loc) &&
-      !loc.toLowerCase().includes("/login") &&
-      !loc.toLowerCase().includes("/signin");
-    return redirectedOffLogin && cookieJar.size > 0;
+      Boolean(cleanRedirect) &&
+      !cleanRedirect.includes("/login") &&
+      !cleanRedirect.includes("/signin");
+
+    const rscRedirectMatch =
+      /NEXT_REDIRECT;[^;]*;([^;\s"']+)/i.exec(body)?.[1]?.toLowerCase() ?? "";
+    const rscRedirectedOffLogin =
+      Boolean(rscRedirectMatch) &&
+      !rscRedirectMatch.includes("/login") &&
+      !rscRedirectMatch.includes("/signin");
+
+    const gotNewCookie = cookieJar.size > cookieCountBeforeSubmit || cookieJar.has("token") || cookieJar.has("session");
+    return (redirectedOffLogin || rscRedirectedOffLogin) && (gotNewCookie || cookieJar.size > 0);
   };
 
   let authenticated = cookieJar.has("talent_session_token");
@@ -611,7 +625,7 @@ export async function loginToZone01ProfileHttp(params: {
       );
     }
 
-    if (hasAuthenticatedSession(res)) {
+    if (hasAuthenticatedSession(res, body)) {
       return "authed";
     }
 
@@ -622,7 +636,7 @@ export async function loginToZone01ProfileHttp(params: {
     return "continue";
   };
 
-  // 2. Try discovered Next.js Server Action hashes on POST /login
+  // 2. Try discovered Next.js Server Action hashes on POST /login (JSON and FormData)
   for (const actionHash of Array.from(candidateLoginActions).slice(0, 6)) {
     if (authenticated) break;
     const rscRes = await fetchFn(ZONE01_LOGIN_URL, {
@@ -646,6 +660,32 @@ export async function loginToZone01ProfileHttp(params: {
     });
 
     if ((await handleLoginResponse(rscRes)) === "authed") {
+      authenticated = true;
+      break;
+    }
+
+    const fd = new FormData();
+    for (const [k, v] of Object.entries(meta.hiddenInputs)) {
+      fd.set(k, v);
+    }
+    fd.set(meta.usernameFieldName, params.username);
+    fd.set(meta.passwordFieldName, params.password);
+
+    const formActionRes = await fetchFn(ZONE01_LOGIN_URL, {
+      method: "POST",
+      redirect: "manual",
+      headers: {
+        accept: "text/x-component",
+        "next-action": actionHash,
+        origin: ZONE01_PROFILE_BASE_URL,
+        referer: ZONE01_LOGIN_URL,
+        cookie: serializeCookieJar(cookieJar),
+        "user-agent": userAgent,
+      },
+      body: fd,
+    });
+
+    if ((await handleLoginResponse(formActionRes)) === "authed") {
       authenticated = true;
       break;
     }

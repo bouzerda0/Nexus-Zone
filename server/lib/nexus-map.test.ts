@@ -13,15 +13,18 @@ import {
   extractClustersFromRscText,
   getCampusMapState,
   getLiveMapForBuilding,
+  loginAndSyncZone01Map,
+  MAP_SESSION_COOKIE_NAME,
   parseCombinedZone01Payloads,
   parseZone01MapPayload,
   resetMapMemoryStateForTesting,
   sanitizeAvatarUrl,
-  signZone01SessionCookie,
+  signMapSessionCookie,
   syncCampusSeats,
+  syncZone01WithCookie,
   verifyBearerSecret,
+  verifyMapSessionCookie,
   verifyZone01IntraJwt,
-  verifyZone01SessionCookie,
 } from "./nexus-map";
 
 const SAMPLE_ZONE01_RSC_FLIGHT = [
@@ -203,7 +206,7 @@ test("Zero-mock behavior: empty state returns 0 online users and syncCampusSeats
   }
 });
 
-test("HTTP REST endpoints (/api/health, /api/map, /api/map/state, /api/map/sync) enforce auth, no-store headers, and return live state", async () => {
+test("HTTP REST endpoints (/api/health, /api/map, /api/map/state, /api/map/sync, /api/map/refresh) enforce auth, no-store headers, and return live state", async () => {
   resetMapMemoryStateForTesting();
   const prevSecret = process.env.MAP_SYNC_SECRET;
   process.env.MAP_SYNC_SECRET = "test-http-sync-secret";
@@ -222,7 +225,24 @@ test("HTTP REST endpoints (/api/health, /api/map, /api/map/state, /api/map/sync)
     assert.equal(healthJson.mode, "http-api");
     assert.ok(["connected", "memory"].includes(healthJson.db));
 
-    // 2. POST /api/map/sync unauthorized fails 401
+    // 2. Unauthenticated GET /api/map and /api/map/state return 401 AUTH_REQUIRED
+    const unauthMap = await app.request("/api/map");
+    assert.equal(unauthMap.status, 401);
+    assert.match(unauthMap.headers.get("cache-control") ?? "", /no-store/);
+    const unauthJson = (await unauthMap.json()) as {
+      ok: boolean;
+      code: string;
+    };
+    assert.equal(unauthJson.ok, false);
+    assert.equal(unauthJson.code, "AUTH_REQUIRED");
+
+    const unauthState = await app.request("/api/map/state");
+    assert.equal(unauthState.status, 401);
+
+    const unauthRefresh = await app.request("/api/map/refresh", { method: "POST" });
+    assert.equal(unauthRefresh.status, 401);
+
+    // 3. POST /api/map/sync unauthorized fails 401
     const unauthSync = await app.request("/api/map/sync", {
       method: "POST",
       headers: { "content-type": "application/json" },
@@ -230,7 +250,7 @@ test("HTTP REST endpoints (/api/health, /api/map, /api/map/state, /api/map/sync)
     });
     assert.equal(unauthSync.status, 401);
 
-    // 3. POST /api/map/sync with valid secret & RSC payload succeeds
+    // 4. POST /api/map/sync with valid secret & RSC payload succeeds
     const syncRes = await app.request("/api/map/sync", {
       method: "POST",
       headers: {
@@ -248,17 +268,8 @@ test("HTTP REST endpoints (/api/health, /api/map, /api/map/state, /api/map/sync)
     assert.equal(syncJson.ok, true);
     assert.equal(syncJson.synced, 9);
 
-    // 4. GET /api/map without session returns 401 AUTH_REQUIRED
-    const unauthMap = await app.request("/api/map");
-    assert.equal(unauthMap.status, 401);
-    const unauthMapJson = (await unauthMap.json()) as { code?: string };
-    assert.equal(unauthMapJson.code, "AUTH_REQUIRED");
-
-    // 5. GET /api/map with valid map session returns no-store snapshot
-    const { signMapSessionCookie, MAP_SESSION_COOKIE_NAME } = await import(
-      "./nexus-map"
-    );
-    const sessionToken = await signMapSessionCookie("abouzerd");
+    // 5. Authenticated GET /api/map returns no-store headers and synced snapshot across all buildings
+    const sessionToken = await signMapSessionCookie({ login: "abouzerd" });
     const mapRes = await app.request("/api/map", {
       headers: { cookie: `${MAP_SESSION_COOKIE_NAME}=${sessionToken}` },
     });
@@ -269,18 +280,35 @@ test("HTTP REST endpoints (/api/health, /api/map, /api/map/state, /api/map/sync)
       seats: Array<{ seatId: string; login: string }>;
       buildings: { 1: { onlineCount: number }; 2: { onlineCount: number } };
       updatedAt: string | null;
+      authenticatedUser?: string | null;
     };
     assert.equal(mapJson.seats.length, 9);
     assert.equal(mapJson.buildings[1].onlineCount, 9);
     assert.equal(mapJson.buildings[2].onlineCount, 0);
     assert.equal(mapJson.updatedAt, syncJson.updatedAt);
+    assert.equal(mapJson.authenticatedUser, "abouzerd");
 
-    // 6. GET /api/map/state alias matches /api/map with session
+    // 6. GET /api/map/state alias matches /api/map
     const stateRes = await app.request("/api/map/state", {
       headers: { cookie: `${MAP_SESSION_COOKIE_NAME}=${sessionToken}` },
     });
     assert.equal(stateRes.status, 200);
     assert.match(stateRes.headers.get("cache-control") ?? "", /no-store/);
+
+    // 7. Authenticated POST /api/map/refresh returns latest snapshot cleanly
+    const refreshRes = await app.request("/api/map/refresh", {
+      method: "POST",
+      headers: { cookie: `${MAP_SESSION_COOKIE_NAME}=${sessionToken}` },
+    });
+    assert.equal(refreshRes.status, 200);
+    const refreshJson = (await refreshRes.json()) as {
+      ok: boolean;
+      onlineCount: number;
+      authenticatedUser?: string | null;
+    };
+    assert.equal(refreshJson.ok, true);
+    assert.equal(refreshJson.onlineCount, 9);
+    assert.equal(refreshJson.authenticatedUser, "abouzerd");
   } finally {
     if (prevSecret === undefined) {
       delete process.env.MAP_SYNC_SECRET;
@@ -635,15 +663,32 @@ test("parseCombinedZone01Payloads merges multi-cluster payloads and POST /api/ma
   }
 });
 
-test("signZone01SessionCookie & verifyZone01SessionCookie verify integrity and reject tampered tokens", async () => {
-  const signed = await signZone01SessionCookie("talent_session_token=secret123");
-  assert.ok(signed.length > 20);
-  assert.equal(await verifyZone01SessionCookie(signed), "talent_session_token=secret123");
-  assert.equal(await verifyZone01SessionCookie(`${signed}tampered`), null);
-  assert.equal(await verifyZone01SessionCookie(undefined), null);
+test("signMapSessionCookie & verifyMapSessionCookie seal z01Cookie with MAP_SYNC_SECRET and reject tampered tokens", async () => {
+  const prevSecret = process.env.MAP_SYNC_SECRET;
+  process.env.MAP_SYNC_SECRET = "signing-secret-check-1";
+  try {
+    const signed = await signMapSessionCookie({
+      login: "student1",
+      z01Cookie: "talent_session_token=secret123",
+    });
+    assert.ok(signed.length > 20);
+    // Sealed z01Cookie should NOT appear in plaintext inside JWT payload
+    assert.equal(signed.includes("secret123"), false);
+
+    const verified = await verifyMapSessionCookie(signed);
+    assert.deepEqual(verified, {
+      login: "student1",
+      z01Cookie: "talent_session_token=secret123",
+    });
+    assert.equal(await verifyMapSessionCookie(`${signed}tampered`), null);
+    assert.equal(await verifyMapSessionCookie(undefined), null);
+  } finally {
+    if (prevSecret === undefined) delete process.env.MAP_SYNC_SECRET;
+    else process.env.MAP_SYNC_SECRET = prevSecret;
+  }
 });
 
-test("loginToZone01ProfileHttp handles login -> talent_session_token -> map fetch, invalid credentials, and Cloudflare 403", async () => {
+test("loginToZone01ProfileHttp & loginAndSyncZone01Map authenticate against profile.zone01oujda.ma/login and fetch profile.zone01oujda.ma/map", async () => {
   const {
     CloudflareChallengeError,
     loginToZone01ProfileHttp,
@@ -652,6 +697,7 @@ test("loginToZone01ProfileHttp handles login -> talent_session_token -> map fetc
   } = await import("./zone01-map-fetcher");
 
   resetCachedNextActionForTesting();
+  resetMapMemoryStateForTesting();
   const loginActionHash = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
   const mapActionHash = "7faf1d4d7905fd4eb07018460e5c94cddfd38d3846";
 
@@ -679,7 +725,7 @@ test("loginToZone01ProfileHttp handles login -> talent_session_token -> map fetc
         username: string;
         password: string;
       }>;
-      if (parsed[0]?.username === "abouzerd" && parsed[0]?.password === "correct-pass") {
+      if (parsed[0]?.username === "student1" && parsed[0]?.password === "correct-pass") {
         return new Response("0:{}", {
           status: 200,
           headers: {
@@ -703,98 +749,464 @@ test("loginToZone01ProfileHttp handles login -> talent_session_token -> map fetc
     return new Response("Not found", { status: 404 });
   };
 
-  const loginRes = await loginToZone01ProfileHttp({
-    username: "abouzerd",
-    password: "correct-pass",
-    fetchImpl: mockSuccessFetch,
-  });
-  assert.equal(loginRes.talentSessionToken, "tok_live_999");
-  assert.equal(loginRes.seats.length, 9);
-  assert.equal(loginRes.source, "rsc-action");
-
-  await assert.rejects(
-    () =>
-      loginToZone01ProfileHttp({
-        username: "abouzerd",
-        password: "wrong-password",
-        fetchImpl: mockSuccessFetch,
-      }),
-    Zone01AuthError
-  );
-
-  await assert.rejects(
-    () =>
-      loginToZone01ProfileHttp({
-        username: "abouzerd",
-        password: "any",
-        fetchImpl: async () =>
-          new Response("<title>Just a moment...</title>", {
-            status: 403,
-            headers: { "cf-mitigated": "challenge" },
-          }),
-      }),
-    CloudflareChallengeError
-  );
-});
-
-test("POST /api/map/intra-login validates inputs, rejects bad credentials, and POST /api/map/zone01-cookie validates cookie", async () => {
-  const emptyLogin = await app.request("/api/map/intra-login", {
-    method: "POST",
-    headers: { "content-type": "application/json" },
-    body: JSON.stringify({ username: "", password: "" }),
-  });
-  assert.equal(emptyLogin.status, 400);
-
-  const badLogin = await app.request("/api/map/intra-login", {
-    method: "POST",
-    headers: { "content-type": "application/json" },
-    body: JSON.stringify({ username: "ghost", password: "wrong" }),
-  });
-  assert.equal(badLogin.status, 401);
-  const badLoginJson = (await badLogin.json()) as { ok?: boolean; message?: string };
-  assert.equal(badLoginJson.ok, false);
-  assert.equal(badLoginJson.message, "Invalid Zone01 Intra credentials.");
-
-  const emptyCookie = await app.request("/api/map/zone01-cookie", {
-    method: "POST",
-    headers: { "content-type": "application/json" },
-    body: JSON.stringify({ cookie: "   " }),
-  });
-  assert.equal(emptyCookie.status, 400);
-
-  // Valid cookie passed to syncZone01WithCookie syncs seats and verifies httpOnly session cookie detection
-  const { syncZone01WithCookie } = await import("./nexus-map");
-  resetMapMemoryStateForTesting();
   try {
-    const syncOutcome = await syncZone01WithCookie({
-      zone01Cookie: "tok_abc",
+    const loginRes = await loginToZone01ProfileHttp({
+      username: "student1",
+      password: "correct-pass",
+      fetchImpl: mockSuccessFetch,
+    });
+    assert.equal(loginRes.talentSessionToken, "tok_live_999");
+    assert.equal(loginRes.seats.length, 9);
+    assert.equal(loginRes.source, "rsc-action");
+
+    const syncedRes = await loginAndSyncZone01Map({
+      username: "student1",
+      password: "correct-pass",
+      fetchImpl: mockSuccessFetch,
+    });
+    assert.equal(syncedRes.ok, true);
+    if (syncedRes.ok) {
+      assert.equal(syncedRes.login, "student1");
+      assert.equal(syncedRes.synced, 9);
+    }
+
+    const badRes = await loginAndSyncZone01Map({
+      username: "student1",
+      password: "wrong-password",
+      fetchImpl: mockSuccessFetch,
+    });
+    assert.equal(badRes.ok, false);
+    if (!badRes.ok) {
+      assert.equal(badRes.status, 401);
+      assert.equal(badRes.code, "INVALID_CREDENTIALS");
+    }
+
+    const cfRes = await loginAndSyncZone01Map({
+      username: "student1",
+      password: "any",
       fetchImpl: async () =>
-        new Response(SAMPLE_ZONE01_RSC_FLIGHT, {
-          status: 200,
-          headers: { "content-type": "text/x-component" },
+        new Response("<title>Just a moment...</title>", {
+          status: 403,
+          headers: { "cf-mitigated": "challenge" },
         }),
     });
-    assert.equal(syncOutcome.ok, true);
-    if (syncOutcome.ok) {
-      assert.equal(syncOutcome.synced, 9);
-      assert.equal(syncOutcome.cookieHeader, "talent_session_token=tok_abc");
-
-      const signed = await signMapSessionCookie("abouzerd");
-      const mapRes = await app.request("/api/map", {
-        headers: { cookie: `nexus_map_session=${signed}` },
-      });
-      assert.equal(mapRes.status, 200);
-      const mapJson = (await mapRes.json()) as {
-        onlineCount: number;
-        hasZone01Session?: boolean;
-      };
-      assert.equal(mapJson.onlineCount, 9);
-      assert.equal(mapJson.hasZone01Session, true);
+    assert.equal(cfRes.ok, false);
+    if (!cfRes.ok) {
+      assert.equal(cfRes.status, 502);
+      assert.equal(cfRes.code, "CLOUDFLARE_CHALLENGE");
     }
+
+    await assert.rejects(
+      () =>
+        loginToZone01ProfileHttp({
+          username: "student1",
+          password: "wrong",
+          fetchImpl: mockSuccessFetch,
+        }),
+      Zone01AuthError
+    );
+
+    await assert.rejects(
+      () =>
+        loginToZone01ProfileHttp({
+          username: "student1",
+          password: "any",
+          fetchImpl: async () =>
+            new Response("<title>Just a moment...</title>", {
+              status: 403,
+              headers: { "cf-mitigated": "challenge" },
+            }),
+        }),
+      CloudflareChallengeError
+    );
   } finally {
     resetMapMemoryStateForTesting();
   }
 });
 
+test("POST /api/map/zone01-login, POST /api/map/refresh, and POST /api/map/logout authenticate with profile.zone01oujda.ma and issue sealed nexus_map_session", async () => {
+  resetMapMemoryStateForTesting();
+  const prevSecret = process.env.MAP_SYNC_SECRET;
+  const prevFetch = globalThis.fetch;
+  process.env.MAP_SYNC_SECRET = "profile-login-test-secret";
 
+  const loginActionHash = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
+  const mapActionHash = "7faf1d4d7905fd4eb07018460e5c94cddfd38d3846";
+
+  try {
+    const emptyLogin = await app.request("/api/map/zone01-login", {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ username: "", password: "" }),
+    });
+    assert.equal(emptyLogin.status, 400);
+
+    const emptyCookie = await app.request("/api/map/zone01-cookie", {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ cookie: "   " }),
+    });
+    assert.equal(emptyCookie.status, 400);
+
+    let mapFetchCount = 0;
+    globalThis.fetch = (async (input, init) => {
+      const url = typeof input === "string" ? input : input.toString();
+      const method = init?.method ?? "GET";
+      const headers = new Headers(init?.headers);
+
+      if (url.startsWith("https://profile.zone01oujda.ma/login") && method === "GET") {
+        return new Response(
+          `<!doctype html><html><body><form><input name="username" type="text"/><input name="password" type="password"/></form><script>self.__next_f=[1,"${loginActionHash}"]</script></body></html>`,
+          { status: 200, headers: { "content-type": "text/html" } }
+        );
+      }
+
+      if (url.startsWith("https://profile.zone01oujda.ma/login") && method === "POST") {
+        const parsed = JSON.parse(String(init?.body)) as Array<{
+          username: string;
+          password: string;
+        }>;
+        if (parsed[0]?.username === "student1" && parsed[0]?.password === "profile-pass") {
+          return new Response("0:{}", {
+            status: 200,
+            headers: { "set-cookie": "talent_session_token=tok_profile_1; Path=/; HttpOnly" },
+          });
+        }
+        return new Response("Invalid username or password", { status: 401 });
+      }
+
+      if (url.startsWith("https://profile.zone01oujda.ma/map") && method === "POST") {
+        assert.match(headers.get("cookie") ?? "", /talent_session_token=tok_profile_1/);
+        assert.equal(headers.get("next-action"), mapActionHash);
+        mapFetchCount += 1;
+        return new Response(SAMPLE_ZONE01_RSC_FLIGHT, {
+          status: 200,
+          headers: { "content-type": "text/x-component" },
+        });
+      }
+
+      return new Response("Not Found", { status: 404 });
+    }) as typeof fetch;
+
+    // 1. Invalid profile credentials -> 401
+    const badLogin = await app.request("/api/map/zone01-login", {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ username: "student1", password: "wrong" }),
+    });
+    assert.equal(badLogin.status, 401);
+
+    // 2. Valid profile credentials -> 200 + nexus_map_session HttpOnly SameSite=Lax + fetched seats
+    const goodLogin = await app.request("/api/map/zone01-login", {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ username: "student1", password: "profile-pass" }),
+    });
+    assert.equal(goodLogin.status, 200);
+    const setCookieHeader = goodLogin.headers.get("set-cookie") ?? "";
+    assert.match(setCookieHeader, /nexus_map_session=/);
+    assert.match(setCookieHeader, /HttpOnly/i);
+    assert.match(setCookieHeader, /SameSite=Lax/i);
+
+    const goodJson = (await goodLogin.json()) as {
+      ok: boolean;
+      user: string;
+      synced: number;
+      mapState: { onlineCount: number; authenticatedUser?: string | null };
+    };
+    assert.equal(goodJson.ok, true);
+    assert.equal(goodJson.user, "student1");
+    assert.equal(goodJson.synced, 9);
+    assert.equal(goodJson.mapState.onlineCount, 9);
+    assert.equal(goodJson.mapState.authenticatedUser, "student1");
+
+    // 3. Clicking Refresh re-fetches https://profile.zone01oujda.ma/map using sealed session cookie
+    const cookiePair = setCookieHeader.split(";")[0];
+    const refreshRes = await app.request("/api/map/refresh", {
+      method: "POST",
+      headers: { cookie: cookiePair },
+    });
+    assert.equal(refreshRes.status, 200);
+    const refreshJson = (await refreshRes.json()) as {
+      ok: boolean;
+      refreshedFromUpstream: boolean;
+      onlineCount: number;
+    };
+    assert.equal(refreshJson.ok, true);
+    assert.equal(refreshJson.refreshedFromUpstream, true);
+    assert.equal(refreshJson.onlineCount, 9);
+    assert.ok(mapFetchCount >= 2);
+
+    // 4. Logout clears nexus_map_session
+    const logoutRes = await app.request("/api/map/logout", { method: "POST" });
+    assert.equal(logoutRes.status, 200);
+    assert.match(logoutRes.headers.get("set-cookie") ?? "", /nexus_map_session=;/);
+
+    // 5. syncZone01WithCookie also works with talent_session_token
+    const cookieRes = await syncZone01WithCookie({
+      zone01Cookie: "tok_profile_1",
+      fetchImpl: globalThis.fetch,
+    });
+    assert.equal(cookieRes.ok, true);
+  } finally {
+    globalThis.fetch = prevFetch;
+    if (prevSecret === undefined) delete process.env.MAP_SYNC_SECRET;
+    else process.env.MAP_SYNC_SECRET = prevSecret;
+    resetMapMemoryStateForTesting();
+  }
+});
+
+test("loginToZone01ProfileHttp handles Next.js FormData Server Action with x-action-redirect and general session cookie", async () => {
+  const {
+    loginToZone01ProfileHttp,
+    resetCachedNextActionForTesting,
+  } = await import("./zone01-map-fetcher");
+
+  resetCachedNextActionForTesting();
+  const loginActionHash = "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb";
+  const mapActionHash = "7faf1d4d7905fd4eb07018460e5c94cddfd38d3846";
+
+  let sawFormData = false;
+
+  const mockFormDataFetch: typeof fetch = async (input, init) => {
+    const url = typeof input === "string" ? input : input.toString();
+    const method = init?.method ?? "GET";
+    const headers = new Headers(init?.headers);
+
+    if (method === "GET" && url.endsWith("/login")) {
+      return new Response(
+        `<!doctype html><html><body><form><input name="email" type="text"/><input name="pass" type="password"/></form><script>self.__next_f=[1,"${loginActionHash}"]</script></body></html>`,
+        {
+          status: 200,
+          headers: {
+            "content-type": "text/html",
+            "set-cookie": "csrf=init123; Path=/; HttpOnly",
+          },
+        }
+      );
+    }
+
+    if (method === "POST" && url.endsWith("/login")) {
+      assert.equal(headers.get("next-action"), loginActionHash);
+      if (init?.body instanceof FormData) {
+        sawFormData = true;
+        assert.equal(init.body.get("email"), "student2");
+        assert.equal(init.body.get("pass"), "form-pass-1");
+        return new Response("0:{}", {
+          status: 303,
+          headers: {
+            "x-action-redirect": "/map;push",
+            "set-cookie": "session=fd_tok_777; Path=/; HttpOnly",
+          },
+        });
+      }
+      // Simulate JSON Server Action failing when server expects FormData
+      return new Response("0:{}", { status: 200 });
+    }
+
+    if (method === "POST" && url.endsWith("/map")) {
+      assert.match(headers.get("cookie") ?? "", /session=fd_tok_777/);
+      if (headers.get("next-action") === mapActionHash) {
+        return new Response(SAMPLE_ZONE01_RSC_FLIGHT, {
+          status: 200,
+          headers: { "content-type": "text/x-component" },
+        });
+      }
+    }
+
+    return new Response("Not Found", { status: 404 });
+  };
+
+  const res = await loginToZone01ProfileHttp({
+    username: "student2",
+    password: "form-pass-1",
+    fetchImpl: mockFormDataFetch,
+  });
+
+  assert.equal(sawFormData, true);
+  assert.match(res.cookieHeader, /session=fd_tok_777/);
+  assert.equal(res.seats.length, 9);
+  assert.equal(res.source, "rsc-action");
+});
+
+test("POST /api/map/import accepts Nexus Bearer JWT, issues nexus_map_session cookie, and unlocks GET /api/map", async () => {
+  resetMapMemoryStateForTesting();
+  const prevJwtSecret = process.env.JWT_SECRET;
+  const prevSyncSecret = process.env.MAP_SYNC_SECRET;
+  process.env.JWT_SECRET = "nexus-jwt-import-secret";
+  process.env.MAP_SYNC_SECRET = "map-sync-import-secret";
+
+  try {
+    const { SignJWT } = await import("jose");
+    const nexusBearer = await new SignJWT({ login: "student3" })
+      .setProtectedHeader({ alg: "HS256" })
+      .setSubject("student3")
+      .setIssuedAt()
+      .setExpirationTime("1h")
+      .sign(new TextEncoder().encode("nexus-jwt-import-secret"));
+
+    const importRes = await app.request("/api/map/import", {
+      method: "POST",
+      headers: {
+        "content-type": "application/json",
+        authorization: `Bearer ${nexusBearer}`,
+      },
+      body: JSON.stringify({ rawText: SAMPLE_ZONE01_RSC_FLIGHT }),
+    });
+
+    assert.equal(importRes.status, 200);
+    const setCookieHeader = importRes.headers.get("set-cookie") ?? "";
+    assert.match(setCookieHeader, /nexus_map_session=/);
+    assert.match(setCookieHeader, /HttpOnly/i);
+    assert.match(setCookieHeader, /SameSite=Lax/i);
+
+    const json = (await importRes.json()) as {
+      ok: boolean;
+      synced: number;
+      user: string;
+      mapState: { onlineCount: number; authenticatedUser: string };
+    };
+    assert.equal(json.ok, true);
+    assert.equal(json.synced, 9);
+    assert.equal(json.user, "student3");
+    assert.equal(json.mapState.onlineCount, 9);
+    assert.equal(json.mapState.authenticatedUser, "student3");
+
+    const cookiePair = setCookieHeader.split(";")[0];
+    const mapRes = await app.request("/api/map", {
+      headers: { cookie: cookiePair },
+    });
+    assert.equal(mapRes.status, 200);
+    const mapJson = (await mapRes.json()) as {
+      onlineCount: number;
+      authenticatedUser?: string | null;
+    };
+    assert.equal(mapJson.onlineCount, 9);
+    assert.equal(mapJson.authenticatedUser, "student3");
+  } finally {
+    if (prevJwtSecret === undefined) delete process.env.JWT_SECRET;
+    else process.env.JWT_SECRET = prevJwtSecret;
+    if (prevSyncSecret === undefined) delete process.env.MAP_SYNC_SECRET;
+    else process.env.MAP_SYNC_SECRET = prevSyncSecret;
+    resetMapMemoryStateForTesting();
+  }
+});
+
+test("isTrustedRequestOrigin trusts APP_URL / shared sibling, blocks untrusted origins, and HTTPS responses issue SameSite=None Partitioned cookies + X-Map-Session", async () => {
+  resetMapMemoryStateForTesting();
+  const prevAppUrl = process.env.APP_URL;
+  const prevJwtSecret = process.env.JWT_SECRET;
+  const prevSyncSecret = process.env.MAP_SYNC_SECRET;
+  process.env.APP_URL = "https://ais-dev-demo-123.europe-west2.run.app";
+  process.env.JWT_SECRET = "origin-test-jwt-secret";
+  process.env.MAP_SYNC_SECRET = "origin-test-sync-secret";
+
+  try {
+    // 1. Untrusted origin is rejected with 403
+    const evilRes = await app.request("/api/map/zone01-login", {
+      method: "POST",
+      headers: {
+        origin: "https://evil.example.com",
+        "content-type": "application/json",
+      },
+      body: JSON.stringify({ username: "", password: "" }),
+    });
+    assert.equal(evilRes.status, 403);
+
+    // 2. APP_URL and its ais-pre- shared sibling pass origin check (validation 400 rather than 403)
+    const devOriginRes = await app.request("/api/map/zone01-login", {
+      method: "POST",
+      headers: {
+        origin: "https://ais-dev-demo-123.europe-west2.run.app",
+        "content-type": "application/json",
+      },
+      body: JSON.stringify({ username: "", password: "" }),
+    });
+    assert.equal(devOriginRes.status, 400);
+
+    const sharedOriginRes = await app.request("/api/map/zone01-login", {
+      method: "POST",
+      headers: {
+        origin: "https://ais-pre-demo-123.europe-west2.run.app",
+        "content-type": "application/json",
+      },
+      body: JSON.stringify({ username: "", password: "" }),
+    });
+    assert.equal(sharedOriginRes.status, 400);
+
+    // 3. HTTPS import sets SameSite=None; Secure; Partitioned and returns mapSessionToken usable via X-Map-Session
+    const { SignJWT } = await import("jose");
+    const nexusBearer = await new SignJWT({ login: "student4" })
+      .setProtectedHeader({ alg: "HS256" })
+      .setSubject("student4")
+      .setIssuedAt()
+      .setExpirationTime("1h")
+      .sign(new TextEncoder().encode("origin-test-jwt-secret"));
+
+    const httpsImport = await app.request("/api/map/import", {
+      method: "POST",
+      headers: {
+        origin: "https://ais-dev-demo-123.europe-west2.run.app",
+        "x-forwarded-proto": "https",
+        "content-type": "application/json",
+        authorization: `Bearer ${nexusBearer}`,
+      },
+      body: JSON.stringify({ rawText: SAMPLE_ZONE01_RSC_FLIGHT }),
+    });
+    assert.equal(httpsImport.status, 200);
+    const setCookieHeader = httpsImport.headers.get("set-cookie") ?? "";
+    assert.match(setCookieHeader, /SameSite=None/i);
+    assert.match(setCookieHeader, /Secure/i);
+    assert.match(setCookieHeader, /Partitioned/i);
+
+    const importJson = (await httpsImport.json()) as {
+      ok: boolean;
+      mapSessionToken?: string;
+    };
+    assert.ok(importJson.mapSessionToken);
+
+    // 4. GET /api/map/session returns HTTP 200 false when unauthenticated, and true with X-Map-Session
+    const unauthSession = await app.request("/api/map/session");
+    assert.equal(unauthSession.status, 200);
+    assert.deepEqual(await unauthSession.json(), {
+      ok: true,
+      authenticated: false,
+      user: null,
+    });
+
+    const authSession = await app.request("/api/map/session", {
+      headers: {
+        "x-map-session": importJson.mapSessionToken!,
+      },
+    });
+    assert.equal(authSession.status, 200);
+    assert.deepEqual(await authSession.json(), {
+      ok: true,
+      authenticated: true,
+      user: "student4",
+    });
+
+    // 5. Even without cookies, X-Map-Session unlocks GET /api/map and POST /api/map/refresh
+    const mapByHeader = await app.request("/api/map", {
+      headers: {
+        "x-map-session": importJson.mapSessionToken!,
+      },
+    });
+    assert.equal(mapByHeader.status, 200);
+    const mapJson = (await mapByHeader.json()) as {
+      onlineCount: number;
+      authenticatedUser?: string;
+    };
+    assert.equal(mapJson.onlineCount, 9);
+    assert.equal(mapJson.authenticatedUser, "student4");
+  } finally {
+    if (prevAppUrl === undefined) delete process.env.APP_URL;
+    else process.env.APP_URL = prevAppUrl;
+    if (prevJwtSecret === undefined) delete process.env.JWT_SECRET;
+    else process.env.JWT_SECRET = prevJwtSecret;
+    if (prevSyncSecret === undefined) delete process.env.MAP_SYNC_SECRET;
+    else process.env.MAP_SYNC_SECRET = prevSyncSecret;
+    resetMapMemoryStateForTesting();
+  }
+});
 

@@ -56,6 +56,10 @@ export function isAllowedOrigin(origin: string | null | undefined): boolean {
     if (DEFAULT_ALLOWED_ORIGINS.includes(parsed.origin)) return true;
     const domainEnv = (process.env.DOMAIN ?? env.domain).replace(/\/$/, "");
     if (domainEnv && domainEnv === parsed.origin) return true;
+    const appUrlEnv = (process.env.APP_URL ?? "").replace(/\/$/, "");
+    if (appUrlEnv && appUrlEnv === parsed.origin) return true;
+    const sharedAppUrlEnv = (process.env.SHARED_APP_URL ?? "").replace(/\/$/, "");
+    if (sharedAppUrlEnv && sharedAppUrlEnv === parsed.origin) return true;
     const extra = (process.env.ALLOWED_ORIGINS ?? "")
       .split(",")
       .map((o) => o.trim())
@@ -185,7 +189,7 @@ const corsPolicy = cors({
   origin: (origin) => (isAllowedOrigin(origin) ? origin : null),
   credentials: true,
   allowMethods: ["GET", "POST", "OPTIONS"],
-  allowHeaders: ["Content-Type", "Authorization", "x-map-sync-secret"],
+  allowHeaders: ["Content-Type", "Authorization", "X-Map-Session", "x-map-sync-secret"],
 });
 
 app.use("/api/map/import", importCorsPolicy);

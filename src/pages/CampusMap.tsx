@@ -1,5 +1,5 @@
 import { useMemo, useState } from "react";
-import { LogOut, RefreshCw, Search, ShieldCheck, X } from "lucide-react";
+import { Lock, LogOut, RefreshCw, Search, ShieldCheck, X } from "lucide-react";
 import {
   PiscineGlassCard,
   PiscinePageShell,
@@ -23,15 +23,15 @@ export default function CampusMap() {
     connectionStatus,
     isLoading,
     isRefreshing,
+    isAuthRequired,
+    authenticatedUser,
     isError,
     errorMessage,
     lastUpdatedLabel,
-    authRequired,
-    markAuthenticated,
     refresh,
+    completeAuthentication,
+    signOut,
   } = useLiveMap(building);
-
-  const authModalOpen = authRequired;
 
   const layout = getBuildingLayout(building);
 
@@ -59,7 +59,7 @@ export default function CampusMap() {
       ? "Connecting..."
       : connectionStatus === "stale"
       ? "Stale"
-      : "Offline";
+      : "Locked";
 
   const badgeStyleClass = isLive
     ? "bg-emerald-500/10 border-emerald-500/35 text-emerald-700 dark:text-emerald-300"
@@ -86,7 +86,7 @@ export default function CampusMap() {
           </p>
         </div>
 
-        <div className="flex items-center gap-2.5 text-xs text-slate-500 dark:text-slate-400 tabular-nums shrink-0">
+        <div className="flex flex-wrap items-center gap-2.5 text-xs text-slate-500 dark:text-slate-400 tabular-nums shrink-0">
           <span data-testid="map-last-updated">{lastUpdatedLabel}</span>
           <span
             data-testid="map-connection-status"
@@ -95,19 +95,24 @@ export default function CampusMap() {
             aria-live="polite"
             className={`inline-flex items-center gap-2 px-3 py-1.5 rounded-full text-xs font-medium border whitespace-nowrap shrink-0 transition-colors ${badgeStyleClass}`}
           >
-            <span
-              aria-hidden="true"
-              className={`w-2 h-2 rounded-full ${dotStyleClass}`}
-            />
+            {isAuthRequired ? (
+              <Lock size={12} aria-hidden="true" className="text-slate-400" />
+            ) : (
+              <span
+                aria-hidden="true"
+                className={`w-2 h-2 rounded-full ${dotStyleClass}`}
+              />
+            )}
             <span>{statusLabel}</span>
           </span>
+
           <button
             type="button"
-            onClick={refresh}
-            disabled={isRefreshing}
+            onClick={() => void refresh()}
+            disabled={isRefreshing || isAuthRequired}
             aria-label="Refresh campus map"
             data-testid="map-manual-refresh"
-            className="inline-flex items-center gap-1.5 h-8 px-3 rounded-full border border-slate-200/80 dark:border-white/10 bg-white/75 dark:bg-slate-900/60 text-slate-600 dark:text-slate-300 hover:border-cyan-500/45 hover:text-cyan-600 dark:hover:text-cyan-400 disabled:opacity-50 text-xs font-medium transition-colors cursor-pointer whitespace-nowrap shrink-0"
+            className="inline-flex items-center gap-1.5 h-8 px-3 rounded-full border border-slate-200/80 dark:border-white/10 bg-white/75 dark:bg-slate-900/60 text-slate-600 dark:text-slate-300 hover:border-cyan-500/45 hover:text-cyan-600 dark:hover:text-cyan-400 disabled:opacity-45 text-xs font-medium transition-colors cursor-pointer whitespace-nowrap shrink-0"
           >
             <RefreshCw
               size={12}
@@ -116,20 +121,13 @@ export default function CampusMap() {
             />
             <span>Refresh</span>
           </button>
-          {authRequired ? (
-            <span
-              data-testid="map-lock-indicator"
-              className="inline-flex items-center gap-1.5 h-8 px-3 rounded-full border border-amber-500/35 bg-amber-500/10 text-amber-700 dark:text-amber-300 text-xs font-medium whitespace-nowrap shrink-0"
-            >
-              <RefreshCw size={12} aria-hidden="true" />
-              <span>Locked</span>
-            </span>
-          ) : (
+
+          {!isAuthRequired && authenticatedUser && (
             <button
               type="button"
-              onClick={refresh}
+              onClick={() => void signOut()}
               data-testid="map-sign-out"
-              className="inline-flex items-center gap-1.5 h-8 px-3 rounded-full border border-slate-200/80 dark:border-white/10 bg-white/75 dark:bg-slate-900/60 text-slate-600 dark:text-slate-300 hover:border-rose-500/45 hover:text-rose-600 dark:hover:text-rose-400 text-xs font-medium transition-colors cursor-pointer whitespace-nowrap shrink-0"
+              className="inline-flex items-center gap-1.5 h-8 px-3 rounded-full border border-slate-200/80 dark:border-white/10 bg-white/75 dark:bg-slate-900/60 text-slate-600 dark:text-slate-300 hover:border-rose-500/45 hover:text-rose-500 dark:hover:text-rose-400 text-xs font-medium transition-colors cursor-pointer whitespace-nowrap shrink-0"
             >
               <LogOut size={12} aria-hidden="true" />
               <span>Sign Out</span>
@@ -261,7 +259,7 @@ export default function CampusMap() {
         </div>
 
         {/* Filter Empty-Match Inline Banner */}
-        {!isLoading && !isError && hasActiveFilter && visibleMatchCount === 0 && (
+        {!isLoading && !isError && !isAuthRequired && hasActiveFilter && visibleMatchCount === 0 && (
           <div className="mb-4 px-4 py-2.5 rounded-xl bg-slate-100/80 dark:bg-slate-950/60 border border-slate-200/80 dark:border-white/10 flex flex-wrap items-center justify-between gap-2 text-xs text-slate-600 dark:text-slate-300">
             <span>
               No seated students matched your current filter in {layout.name}.
@@ -280,7 +278,7 @@ export default function CampusMap() {
         )}
 
         {/* Loading / Error / Floorplan Content */}
-        {isLoading ? (
+        {isLoading && !isAuthRequired ? (
           <div
             data-testid="map-loading-skeleton"
             className="py-12 grid grid-cols-6 sm:grid-cols-12 gap-2 max-w-[780px] mx-auto"
@@ -299,7 +297,7 @@ export default function CampusMap() {
             </p>
             <button
               type="button"
-              onClick={refresh}
+              onClick={() => void refresh()}
               className="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-lg text-xs font-medium bg-cyan-500/15 text-cyan-700 dark:text-cyan-300 border border-cyan-500/30 hover:bg-cyan-500/25 transition-colors cursor-pointer"
             >
               <RefreshCw size={12} aria-hidden="true" />
@@ -317,8 +315,8 @@ export default function CampusMap() {
       </PiscineGlassCard>
 
       <Zone01AuthModal
-        open={authModalOpen}
-        onAuthenticated={markAuthenticated}
+        open={isAuthRequired}
+        onAuthenticated={completeAuthentication}
       />
     </PiscinePageShell>
   );

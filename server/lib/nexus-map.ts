@@ -91,111 +91,244 @@ export function getMapHealthSummary(): {
   };
 }
 
-export const ZONE01_SESSION_COOKIE_NAME = "nexus_z01_session";
 export const MAP_SESSION_COOKIE_NAME = "nexus_map_session";
 
-function getSessionSigningKey(): Uint8Array {
-  const secret = process.env.JWT_SECRET?.trim() || env.jwtSecret;
-  return new TextEncoder().encode(secret);
+let ephemeralMapSigningSecret: string | null = null;
+
+function getMapSessionSecretString(): string {
+  const configured =
+    process.env.MAP_SYNC_SECRET?.trim() ||
+    env.mapSyncSecret?.trim() ||
+    process.env.JWT_SECRET?.trim() ||
+    env.jwtSecret?.trim();
+  if (configured) return configured;
+  if (!ephemeralMapSigningSecret) {
+    ephemeralMapSigningSecret = crypto.randomBytes(32).toString("hex");
+  }
+  return ephemeralMapSigningSecret;
 }
 
-export async function signZone01SessionCookie(zone01Cookie: string): Promise<string> {
-  return new SignJWT({ z01Cookie: zone01Cookie })
-    .setProtectedHeader({ alg: "HS256" })
-    .setIssuedAt()
-    .setExpirationTime("12h")
-    .sign(getSessionSigningKey());
+function getMapSessionSigningKey(): Uint8Array {
+  return new TextEncoder().encode(getMapSessionSecretString());
 }
 
-export async function verifyZone01SessionCookie(
-  signedToken: string | undefined
-): Promise<string | null> {
-  if (!signedToken) return null;
+function getMapCookieEncryptionKey(): Buffer {
+  return crypto.createHash("sha256").update(getMapSessionSecretString()).digest();
+}
+
+function sealZone01Cookie(plaintextCookie: string): string {
+  const iv = crypto.randomBytes(12);
+  const cipher = crypto.createCipheriv("aes-256-gcm", getMapCookieEncryptionKey(), iv);
+  const encrypted = Buffer.concat([
+    cipher.update(plaintextCookie, "utf8"),
+    cipher.final(),
+  ]);
+  const authTag = cipher.getAuthTag();
+  return `${iv.toString("base64url")}.${authTag.toString("base64url")}.${encrypted.toString("base64url")}`;
+}
+
+function unsealZone01Cookie(sealed: string): string | null {
+  const parts = sealed.split(".");
+  if (parts.length !== 3) return null;
   try {
-    const { payload } = await jwtVerify(signedToken, getSessionSigningKey());
-    const cookieVal =
-      typeof payload.z01Cookie === "string" ? payload.z01Cookie.trim() : "";
-    return cookieVal || null;
+    const iv = Buffer.from(parts[0], "base64url");
+    const authTag = Buffer.from(parts[1], "base64url");
+    const ciphertext = Buffer.from(parts[2], "base64url");
+    const decipher = crypto.createDecipheriv(
+      "aes-256-gcm",
+      getMapCookieEncryptionKey(),
+      iv
+    );
+    decipher.setAuthTag(authTag);
+    const decrypted = Buffer.concat([
+      decipher.update(ciphertext),
+      decipher.final(),
+    ]).toString("utf8");
+    return decrypted.trim() || null;
   } catch {
     return null;
   }
 }
 
-export async function signMapSessionCookie(login: string): Promise<string> {
-  return new SignJWT({ login })
+export async function signMapSessionCookie(params: {
+  login: string;
+  z01Cookie?: string;
+}): Promise<string> {
+  const cleanLogin = params.login.trim();
+  const payload: Record<string, unknown> = {
+    login: cleanLogin,
+    scope: "nexus-map",
+  };
+  if (params.z01Cookie?.trim()) {
+    payload.z01Sealed = sealZone01Cookie(params.z01Cookie.trim());
+  }
+  return new SignJWT(payload)
     .setProtectedHeader({ alg: "HS256" })
+    .setSubject(cleanLogin)
     .setIssuedAt()
     .setExpirationTime("12h")
-    .sign(getSessionSigningKey());
+    .sign(getMapSessionSigningKey());
 }
 
 export async function verifyMapSessionCookie(
   signedToken: string | undefined
-): Promise<{ login: string } | null> {
+): Promise<{ login: string; z01Cookie?: string } | null> {
   if (!signedToken) return null;
   try {
-    const { payload } = await jwtVerify(signedToken, getSessionSigningKey());
-    const login = typeof payload.login === "string" ? payload.login.trim() : "";
-    return login ? { login } : null;
+    const { payload } = await jwtVerify(signedToken, getMapSessionSigningKey(), {
+      algorithms: ["HS256"],
+    });
+    if (payload.scope !== "nexus-map") return null;
+    const login =
+      typeof payload.login === "string" ? payload.login.trim() : "";
+    if (!login) return null;
+    const z01Cookie =
+      typeof payload.z01Sealed === "string"
+        ? unsealZone01Cookie(payload.z01Sealed) ?? undefined
+        : undefined;
+    return { login, z01Cookie };
   } catch {
     return null;
   }
 }
 
-/**
- * Verifies username/password directly against the Zone01 Oujda Intra
- * (learn.zone01oujda.ma) Basic-auth signin endpoint. The raw password is never
- * logged or persisted — it is used once to build the Authorization header and
- * then discarded.
- */
-export async function verifyZone01IntraCredentials(
-  username: string,
-  password: string,
-  options?: { fetchImpl?: typeof fetch; intraBase?: string }
-): Promise<{ login: string; token: string } | null> {
-  const intraBase = (
-    options?.intraBase ??
-    (process.env.INTRA_DOMAIN || env.intraDomain)
-  ).replace(/\/$/, "");
-  const basicToken = Buffer.from(`${username}:${password}`).toString("base64");
-  const fetchFn = options?.fetchImpl ?? globalThis.fetch;
+export async function loginAndSyncZone01Map(params: {
+  username: string;
+  password: string;
+  proxyUrl?: string;
+  fetchImpl?: typeof fetch;
+}): Promise<
+  | {
+      ok: true;
+      login: string;
+      synced: number;
+      updatedAt: string;
+      source: "rsc-action" | "ssr-html";
+      cookieHeader: string;
+      talentSessionToken: string;
+    }
+  | {
+      ok: false;
+      status: 401 | 502;
+      code: "CLOUDFLARE_CHALLENGE" | "INVALID_CREDENTIALS" | "SYNC_FAILED";
+      message: string;
+    }
+> {
+  try {
+    const authResult = await loginToZone01ProfileHttp({
+      username: params.username,
+      password: params.password,
+      proxyUrl: params.proxyUrl ?? process.env.ZONE01_PROXY_URL?.trim(),
+      zone01NextAction: process.env.ZONE01_NEXT_ACTION?.trim(),
+      zone01UserAgent: process.env.ZONE01_USER_AGENT?.trim(),
+      fetchImpl: params.fetchImpl,
+    });
+
+    const synced = await syncCampusSeats(authResult.seats, authResult.buildingScope);
+    return {
+      ok: true,
+      login: params.username.trim(),
+      synced: synced.synced,
+      updatedAt: synced.updatedAt,
+      source: authResult.source,
+      cookieHeader: authResult.cookieHeader,
+      talentSessionToken: authResult.talentSessionToken,
+    };
+  } catch (err) {
+    if (err instanceof CloudflareChallengeError) {
+      return {
+        ok: false,
+        status: 502,
+        code: "CLOUDFLARE_CHALLENGE",
+        message:
+          "Cloudflare blocked direct access from this server IP to profile.zone01oujda.ma. Use the Map Page Source sync below from your browser (or set ZONE01_PROXY_URL on the server).",
+      };
+    }
+    if (err instanceof Zone01AuthError) {
+      return {
+        ok: false,
+        status: 401,
+        code: "INVALID_CREDENTIALS",
+        message: err.message || "Invalid Zone01 profile username or password.",
+      };
+    }
+    return {
+      ok: false,
+      status: 502,
+      code: "SYNC_FAILED",
+      message:
+        err instanceof Error
+          ? err.message
+          : "Unable to authenticate or fetch Zone01 seat map.",
+    };
+  }
+}
+
+export async function syncZone01WithCookie(params: {
+  zone01Cookie: string;
+  proxyUrl?: string;
+  fetchImpl?: typeof fetch;
+}): Promise<
+  | {
+      ok: true;
+      synced: number;
+      updatedAt: string;
+      source: "rsc-action" | "ssr-html";
+      cookieHeader: string;
+    }
+  | {
+      ok: false;
+      status: 401 | 502;
+      code: "CLOUDFLARE_CHALLENGE" | "SESSION_EXPIRED" | "SYNC_FAILED";
+      message: string;
+    }
+> {
+  const normalizedCookie = params.zone01Cookie.trim();
+  const cookieHeader = normalizedCookie.includes("=")
+    ? normalizedCookie
+    : `talent_session_token=${normalizedCookie}`;
 
   try {
-    const controller = new AbortController();
-    const timer = setTimeout(() => controller.abort(), 10_000);
-    const res = await fetchFn(`${intraBase}/api/auth/signin`, {
-      method: "POST",
-      signal: controller.signal,
-      headers: {
-        authorization: `Basic ${basicToken}`,
-      },
-      body: undefined,
-    }).finally(() => clearTimeout(timer));
-
-    if (!res.ok) return null;
-    const rawBody = (await res.text()).trim();
-    if (!rawBody) return null;
-
-    let token = rawBody;
-    try {
-      const parsed = JSON.parse(rawBody) as unknown;
-      if (typeof parsed === "string") token = parsed.trim();
-      else if (
-        parsed &&
-        typeof parsed === "object" &&
-        typeof (parsed as { token?: unknown }).token === "string"
-      ) {
-        token = ((parsed as { token?: string }).token ?? "").trim();
-      }
-    } catch {
-      // Raw body is the token itself (common Intra behavior)
+    const fetched = await fetchAllZone01SeatsViaCookie({
+      zone01Cookie: cookieHeader,
+      zone01NextAction: process.env.ZONE01_NEXT_ACTION?.trim(),
+      zone01UserAgent: process.env.ZONE01_USER_AGENT?.trim(),
+      proxyUrl: params.proxyUrl ?? process.env.ZONE01_PROXY_URL?.trim(),
+      fetchImpl: params.fetchImpl,
+    });
+    const synced = await syncCampusSeats(fetched.seats, fetched.buildingScope);
+    return {
+      ok: true,
+      synced: synced.synced,
+      updatedAt: synced.updatedAt,
+      source: fetched.source,
+      cookieHeader,
+    };
+  } catch (err) {
+    if (err instanceof CloudflareChallengeError) {
+      return {
+        ok: false,
+        status: 502,
+        code: "CLOUDFLARE_CHALLENGE",
+        message:
+          "Cloudflare Turnstile blocked direct access to profile.zone01oujda.ma from this server IP. Configure ZONE01_PROXY_URL on the server.",
+      };
     }
-
-    const cleaned = token.replace(/^"|"$/g, "").trim();
-    if (!cleaned || cleaned.split(".").length !== 3) return null;
-    return { login: username.trim(), token: cleaned };
-  } catch {
-    return null;
+    if (err instanceof Zone01AuthError) {
+      return {
+        ok: false,
+        status: 401,
+        code: "SESSION_EXPIRED",
+        message: "Zone01 profile cookie was rejected or expired.",
+      };
+    }
+    return {
+      ok: false,
+      status: 502,
+      code: "SYNC_FAILED",
+      message:
+        err instanceof Error ? err.message : "Unable to sync Zone01 seat map with cookie.",
+    };
   }
 }
 
@@ -281,144 +414,6 @@ export async function pullZone01CampusMap(options?: {
     activePullPromise = null;
   });
   return activePullPromise;
-}
-
-export async function loginAndSyncZone01Map(params: {
-  username: string;
-  password: string;
-  proxyUrl?: string;
-  fetchImpl?: typeof fetch;
-}): Promise<
-  | {
-      ok: true;
-      synced: number;
-      updatedAt: string;
-      source: "rsc-action" | "ssr-html";
-      cookieHeader: string;
-      talentSessionToken: string;
-    }
-  | {
-      ok: false;
-      status: 401 | 502;
-      code: "CLOUDFLARE_CHALLENGE" | "INVALID_CREDENTIALS" | "SYNC_FAILED";
-      message: string;
-    }
-> {
-  try {
-    const authResult = await loginToZone01ProfileHttp({
-      username: params.username,
-      password: params.password,
-      proxyUrl: params.proxyUrl ?? process.env.ZONE01_PROXY_URL?.trim(),
-      zone01NextAction: process.env.ZONE01_NEXT_ACTION?.trim(),
-      zone01UserAgent: process.env.ZONE01_USER_AGENT?.trim(),
-      fetchImpl: params.fetchImpl,
-    });
-
-    const synced = await syncCampusSeats(authResult.seats, authResult.buildingScope);
-    return {
-      ok: true,
-      synced: synced.synced,
-      updatedAt: synced.updatedAt,
-      source: authResult.source,
-      cookieHeader: authResult.cookieHeader,
-      talentSessionToken: authResult.talentSessionToken,
-    };
-  } catch (err) {
-    if (err instanceof CloudflareChallengeError) {
-      return {
-        ok: false,
-        status: 502,
-        code: "CLOUDFLARE_CHALLENGE",
-        message:
-          "Cloudflare Turnstile blocked the server IP. Configure ZONE01_PROXY_URL or use the fallback sync.",
-      };
-    }
-    if (err instanceof Zone01AuthError) {
-      return {
-        ok: false,
-        status: 401,
-        code: "INVALID_CREDENTIALS",
-        message: err.message || "Invalid Zone01 profile username or password.",
-      };
-    }
-    return {
-      ok: false,
-      status: 502,
-      code: "SYNC_FAILED",
-      message:
-        err instanceof Error
-          ? err.message
-          : "Unable to authenticate or fetch Zone01 seat map.",
-    };
-  }
-}
-
-export async function syncZone01WithCookie(params: {
-  zone01Cookie: string;
-  proxyUrl?: string;
-  fetchImpl?: typeof fetch;
-}): Promise<
-  | {
-      ok: true;
-      synced: number;
-      updatedAt: string;
-      source: "rsc-action" | "ssr-html";
-      cookieHeader: string;
-    }
-  | {
-      ok: false;
-      status: 401 | 502;
-      code: "CLOUDFLARE_CHALLENGE" | "SESSION_EXPIRED" | "SYNC_FAILED";
-      message: string;
-    }
-> {
-  const normalizedCookie = params.zone01Cookie.trim();
-  const cookieHeader = normalizedCookie.includes("=")
-    ? normalizedCookie
-    : `talent_session_token=${normalizedCookie}`;
-
-  try {
-    const fetched = await fetchAllZone01SeatsViaCookie({
-      zone01Cookie: cookieHeader,
-      zone01NextAction: process.env.ZONE01_NEXT_ACTION?.trim(),
-      zone01UserAgent: process.env.ZONE01_USER_AGENT?.trim(),
-      proxyUrl: params.proxyUrl ?? process.env.ZONE01_PROXY_URL?.trim(),
-      fetchImpl: params.fetchImpl,
-    });
-    const synced = await syncCampusSeats(fetched.seats, fetched.buildingScope);
-    return {
-      ok: true,
-      synced: synced.synced,
-      updatedAt: synced.updatedAt,
-      source: fetched.source,
-      cookieHeader,
-    };
-  } catch (err) {
-    if (err instanceof CloudflareChallengeError) {
-      return {
-        ok: false,
-        status: 502,
-        code: "CLOUDFLARE_CHALLENGE",
-        message:
-          "Cloudflare Turnstile blocked the server IP. Configure ZONE01_PROXY_URL or use the fallback sync.",
-      };
-    }
-    if (err instanceof Zone01AuthError) {
-      return {
-        ok: false,
-        status: 401,
-        code: "SESSION_EXPIRED",
-        message: "Zone01 cookie was rejected or expired.",
-      };
-    }
-    return {
-      ok: false,
-      status: 502,
-      code: "SYNC_FAILED",
-      message:
-        err instanceof Error ? err.message : "Unable to sync Zone01 seat map with cookie.",
-    };
-  }
 }
 
 export async function ensureOpportunisticMapPull(options?: {
@@ -514,6 +509,44 @@ export async function verifyZone01IntraJwt(
   } catch {
     return null;
   }
+}
+
+export async function verifyNexusBearerAuth(
+  authorizationHeader: string | undefined,
+  options?: { fetchImpl?: typeof fetch }
+): Promise<{ login: string } | null> {
+  if (!authorizationHeader) return null;
+  const match = authorizationHeader.match(/^Bearer\s+(.+)$/i);
+  const token = match?.[1]?.trim();
+  if (!token) return null;
+
+  const appSecrets = [
+    process.env.JWT_SECRET?.trim(),
+    env.jwtSecret?.trim(),
+    process.env.MAP_SYNC_SECRET?.trim(),
+    env.mapSyncSecret?.trim(),
+  ].filter((s): s is string => Boolean(s));
+
+  for (const secret of appSecrets) {
+    try {
+      const { payload } = await jwtVerify(
+        token,
+        new TextEncoder().encode(secret),
+        { algorithms: ["HS256"] }
+      );
+      const login =
+        typeof payload.login === "string"
+          ? payload.login.trim()
+          : typeof payload.sub === "string"
+          ? payload.sub.trim()
+          : "";
+      if (login) return { login };
+    } catch {
+      // Try next secret or fall back to Intra GraphQL check
+    }
+  }
+
+  return verifyZone01IntraJwt(authorizationHeader, options);
 }
 
 export function parseCombinedZone01Payloads(inputs: unknown[]): SeatPresence[] {
