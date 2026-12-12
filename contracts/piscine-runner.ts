@@ -41,6 +41,7 @@ export type RunnerRuntimeMode =
   | "docker"
   | "oci-sandbox"
   | "remote-worker"
+  | "local"
   | "unavailable";
 
 export interface ExerciseExecutionResult {

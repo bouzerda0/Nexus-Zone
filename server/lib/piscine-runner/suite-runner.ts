@@ -244,81 +244,100 @@ export class SuiteExecutionManager {
       let runtimeMode: RunnerRuntimeMode = "unavailable";
       let runtimeUnavailableMsg: string | null = null;
       let sawRuntimeUnavailable = false;
+      let nextIndex = 0;
+      let completedCount = 0;
 
-      for (let i = 0; i < resolvedTargets.length; i++) {
-        const { input, resolved } = resolvedTargets[i];
-        const saved = savedMap.get(resolved.exerciseSlug);
-        const mergedFiles = input.filesOverride ?? saved?.files ?? {};
-
-        const extracted = extractSubmittableFilesForExercise({
-          savedFiles: mergedFiles,
-          targetFile: resolved.targetFile,
-          language: params.language,
-        });
-
-        if (!extracted.hasSolution) {
-          jobEntry.result.exercises[i] = {
-            objectId: input.objectId ?? null,
-            exerciseName: input.exerciseName,
-            exerciseSlug: resolved.exerciseSlug,
-            status: "Not Submitted",
-            durationMs: 0,
-            summary: { total: 0, passed: 0, failed: 0, ignored: 0 },
-            tests: [],
-            compilationError: null,
-            runtimeError: null,
-            internalMessage:
-              "No saved code found for this exercise yet. Open it in the IDE and save your solution first.",
-            stdout: "",
-            stderr: "",
-          };
-        } else {
-          jobEntry.result.exercises[i].status = "Running";
-          const execRes = await params.executeExercise({
-            exerciseName: input.exerciseName,
-            exerciseSlug: resolved.exerciseSlug,
-            trackKey: params.trackKey,
-            language: params.language,
-            sourceCode: extracted.sourceCode,
-            files: extracted.files,
-            expectedFiles: input.expectedFiles,
-            allowedFunctions: input.allowedFunctions,
-          });
-
-          if (execRes.runtimeMode && execRes.runtimeMode !== "unavailable") {
-            runtimeMode = execRes.runtimeMode;
-          }
-          if (execRes.runtimeMode === "unavailable") {
-            sawRuntimeUnavailable = true;
-            runtimeUnavailableMsg = execRes.internalMessage || runtimeUnavailableMsg;
-          }
-
-          jobEntry.result.exercises[i] = {
-            objectId: input.objectId ?? null,
-            exerciseName: input.exerciseName,
-            exerciseSlug: resolved.exerciseSlug,
-            status: execRes.status,
-            durationMs: execRes.durationMs,
-            summary: execRes.summary,
-            tests: execRes.tests,
-            compilationError: execRes.compilationError,
-            runtimeError: execRes.runtimeError,
-            internalMessage: execRes.internalMessage,
-            stdout: execRes.stdout,
-            stderr: execRes.stderr,
-          };
-        }
-
+      const updateRunningTotals = () => {
+        const evaluated = jobEntry.result.exercises.filter(
+          (ex) => ex.status !== "Queued" && ex.status !== "Running"
+        );
         const agg = aggregateSuiteOutcome({
-          exercises: jobEntry.result.exercises.slice(0, i + 1),
+          exercises: evaluated,
           runtimeUnavailable: sawRuntimeUnavailable,
         });
-        jobEntry.result.completedExercises = i + 1;
+        jobEntry.result.completedExercises = completedCount;
         jobEntry.result.passedExercises = agg.passedExercises;
         jobEntry.result.failedExercises = agg.failedExercises;
         jobEntry.result.notSubmittedExercises = agg.notSubmittedExercises;
         jobEntry.result.runtimeMode = runtimeMode;
-      }
+      };
+
+      const workerCount = Math.min(3, Math.max(1, resolvedTargets.length));
+      const runWorker = async () => {
+        while (true) {
+          const i = nextIndex;
+          nextIndex += 1;
+          if (i >= resolvedTargets.length) return;
+
+          const { input, resolved } = resolvedTargets[i];
+          const saved = savedMap.get(resolved.exerciseSlug);
+          const mergedFiles = input.filesOverride ?? saved?.files ?? {};
+
+          const extracted = extractSubmittableFilesForExercise({
+            savedFiles: mergedFiles,
+            targetFile: resolved.targetFile,
+            language: params.language,
+          });
+
+          if (!extracted.hasSolution) {
+            jobEntry.result.exercises[i] = {
+              objectId: input.objectId ?? null,
+              exerciseName: input.exerciseName,
+              exerciseSlug: resolved.exerciseSlug,
+              status: "Not Submitted",
+              durationMs: 0,
+              summary: { total: 0, passed: 0, failed: 0, ignored: 0 },
+              tests: [],
+              compilationError: null,
+              runtimeError: null,
+              internalMessage:
+                "No saved code found for this exercise yet. Open it in the IDE and save your solution first.",
+              stdout: "",
+              stderr: "",
+            };
+          } else {
+            jobEntry.result.exercises[i].status = "Running";
+            const execRes = await params.executeExercise({
+              exerciseName: input.exerciseName,
+              exerciseSlug: resolved.exerciseSlug,
+              trackKey: params.trackKey,
+              language: params.language,
+              sourceCode: extracted.sourceCode,
+              files: extracted.files,
+              expectedFiles: input.expectedFiles,
+              allowedFunctions: input.allowedFunctions,
+            });
+
+            if (execRes.runtimeMode && execRes.runtimeMode !== "unavailable") {
+              runtimeMode = execRes.runtimeMode;
+            }
+            if (execRes.runtimeMode === "unavailable") {
+              sawRuntimeUnavailable = true;
+              runtimeUnavailableMsg = execRes.internalMessage || runtimeUnavailableMsg;
+            }
+
+            jobEntry.result.exercises[i] = {
+              objectId: input.objectId ?? null,
+              exerciseName: input.exerciseName,
+              exerciseSlug: resolved.exerciseSlug,
+              status: execRes.status,
+              durationMs: execRes.durationMs,
+              summary: execRes.summary,
+              tests: execRes.tests,
+              compilationError: execRes.compilationError,
+              runtimeError: execRes.runtimeError,
+              internalMessage: execRes.internalMessage,
+              stdout: execRes.stdout,
+              stderr: execRes.stderr,
+            };
+          }
+
+          completedCount += 1;
+          updateRunningTotals();
+        }
+      };
+
+      await Promise.all(Array.from({ length: workerCount }, () => runWorker()));
 
       const finalAgg = aggregateSuiteOutcome({
         exercises: jobEntry.result.exercises,

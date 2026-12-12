@@ -2,6 +2,7 @@ import { Routes, Route, Navigate } from "react-router";
 import { lazy, Suspense } from "react";
 import { useAuth } from "@/hooks/useAuth";
 import { LOGIN_PATH } from "@/const";
+import { DEFAULT_AUTH_REDIRECT } from "@/lib/navigation";
 import InteractiveBackground from "@/components/InteractiveBackground";
 import Header from "@/components/Header";
 import Login from "@/pages/Login";
@@ -192,7 +193,7 @@ export default function App() {
           </ProtectedRoute>
         }
       />
-      <Route path="/" element={<Navigate to={LOGIN_PATH} replace />} />
+      <Route path="/" element={<Navigate to={DEFAULT_AUTH_REDIRECT} replace />} />
       <Route path="*" element={<NotFound />} />
     </Routes>
   );

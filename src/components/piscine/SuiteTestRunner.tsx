@@ -1,4 +1,4 @@
-import { useMemo, useState } from "react";
+import { useMemo, useRef, useState } from "react";
 import { Link } from "react-router";
 import {
   AlertTriangle,
@@ -117,6 +117,8 @@ export function SuiteTestRunner({
   const [latestSuite, setLatestSuite] = useState<SuiteExecutionResult | null>(null);
   const [submitError, setSubmitError] = useState<string | null>(null);
   const [expandedRows, setExpandedRows] = useState<Record<string, boolean>>({});
+  const suiteLockRef = useRef(false);
+  const suitePollCountRef = useRef(0);
 
   const suiteExercisesInput = useMemo(() => {
     return childrenNodes.slice(0, 30).map((child) => {
@@ -140,12 +142,15 @@ export function SuiteTestRunner({
 
   const enqueueSuiteMutation = trpc.piscineRunner.enqueueSuiteRun.useMutation({
     onSuccess: (initial) => {
+      suiteLockRef.current = false;
+      suitePollCountRef.current = 0;
       setSubmitError(null);
       setLatestSuite(initial);
       setSuiteJobId(initial.suiteJobId);
       setExpandedRows({});
     },
     onError: (err) => {
+      suiteLockRef.current = false;
       setSubmitError(err.message || "Failed to start test suite.");
     },
   });
@@ -160,7 +165,10 @@ export function SuiteTestRunner({
       refetchInterval: (query) => {
         const st = query.state.data?.status;
         if (st && st !== "Running" && st !== "Queued") return false;
-        return 600;
+        suitePollCountRef.current += 1;
+        if (suitePollCountRef.current <= 12) return 150;
+        if (suitePollCountRef.current <= 30) return 300;
+        return 500;
       },
       retry: 1,
     }
@@ -173,7 +181,9 @@ export function SuiteTestRunner({
     activeSuite?.status === "Queued";
 
   const handleRunSuite = () => {
-    if (suiteExercisesInput.length === 0 || isRunning) return;
+    if (suiteExercisesInput.length === 0 || isRunning || suiteLockRef.current) return;
+    suiteLockRef.current = true;
+    suitePollCountRef.current = 0;
     setSubmitError(null);
     enqueueSuiteMutation.mutate({
       scope,

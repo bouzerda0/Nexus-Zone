@@ -42,8 +42,21 @@ function stripAnsi(input: string): string {
   return input.replace(/\u001b\[[0-9;]*m/g, "");
 }
 
+export function sanitizeRunnerStderr(stderr: string): string {
+  if (!stderr) return "";
+  const stripped = stderr.replace(
+    /^Picked up (?:JAVA_TOOL_OPTIONS|_JAVA_OPTIONS):.*(?:\r?\n|$)/gm,
+    ""
+  );
+  if (stripped === stderr) return stderr;
+  return stripped.trim().length === 0 ? "" : stripped.replace(/^\r?\n+/, "");
+}
+
 function combineOutput(stdout: string, stderr: string): string {
-  return [stripAnsi(stdout), stripAnsi(stderr)].filter(Boolean).join("\n").trim();
+  return [stripAnsi(stdout), stripAnsi(sanitizeRunnerStderr(stderr))]
+    .filter(Boolean)
+    .join("\n")
+    .trim();
 }
 
 export function parseRustOutput(raw: RawProcessResult): ParsedExecutionOutput {
@@ -409,7 +422,8 @@ export function parseJavaOutput(raw: RawProcessResult): ParsedExecutionOutput {
     (/COMPILATION ERROR|maven-compiler-plugin|Compilation failure/i.test(combined) ||
       /\.java:\[\d+,\d+\]|\.java:\d+:\s*error:|cannot find symbol|should be declared in a file named/i.test(
         combined
-      ));
+      ) ||
+      /^\d+\s+errors?$/m.test(combined));
 
   if (isCompileFailure) {
     return {

@@ -2,18 +2,18 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { DEFAULT_AUTH_REDIRECT, NAV_ITEMS, isNavItemActive } from "./navigation";
 
-test("DEFAULT_AUTH_REDIRECT points to Piscine overview", () => {
-  assert.equal(DEFAULT_AUTH_REDIRECT, "/piscine");
+test("DEFAULT_AUTH_REDIRECT points to Hub", () => {
+  assert.equal(DEFAULT_AUTH_REDIRECT, "/hub");
 });
 
 test("NAV_ITEMS puts Piscine first in the exact required order without Forum, Transit, or Eats", () => {
   assert.deepEqual(
     NAV_ITEMS.map((item) => item.name),
-    ["Piscine", "Habitat", "Spirit", "Talents", "Squads"]
+    ["Piscine", "Nexus Map", "Habitat", "Spirit", "Talents", "Squads"]
   );
   assert.deepEqual(
     NAV_ITEMS.map((item) => item.path),
-    ["/piscine", "/habitat", "/spirit-arena", "/Talents", "/squads"]
+    ["/piscine", "/map", "/habitat", "/spirit-arena", "/Talents", "/squads"]
   );
   const removed = new Set(["forum", "transit", "eats"]);
   for (const item of NAV_ITEMS) {

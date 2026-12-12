@@ -103,7 +103,7 @@ const JAVA_RUNTIME: LanguageRuntimeSpec = {
   cpus: "1.0",
   memory: "1024m",
   pidsLimit: 128,
-  timeoutMs: 60_000,
+  timeoutMs: Math.max(3000, Number(process.env.RUNNER_JAVA_TIMEOUT_MS || 15_000) || 15_000),
   nonRootUser: "1000:1000",
   env: {
     HOME: "/jail",

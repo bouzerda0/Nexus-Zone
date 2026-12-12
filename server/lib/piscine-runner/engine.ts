@@ -12,16 +12,20 @@ import {
 } from "./workspace.js";
 import {
   buildDockerRunInvocation,
+  isDockerImageCachedLocally,
   probeDockerEngine,
   runDockerInvocation,
+  runInWarmDockerContainer,
 } from "./docker-executor.js";
+import { detectJavaMainClassInDir } from "./java-runner-utils.js";
+import { probeLocalJava, runLocalJava } from "./local-executor.js";
 import { probeOciSandbox, runInOciSandbox } from "./oci-sandbox.js";
 import {
   isRemoteWorkerConfigured,
   probeRemoteWorker,
   runViaRemoteWorker,
 } from "./remote-worker.js";
-import { parseExecutionOutput } from "./result-parser.js";
+import { parseExecutionOutput, sanitizeRunnerStderr } from "./result-parser.js";
 import { ExecutionQueue, globalExecutionQueue } from "./queue.js";
 import type {
   ExecutionMode,
@@ -40,49 +44,182 @@ export interface EngineDependencies {
   runDocker?: typeof runDockerInvocation;
   probeOci?: typeof probeOciSandbox;
   runOci?: typeof runInOciSandbox;
+  probeLocal?: typeof probeLocalJava;
+  runLocal?: typeof runLocalJava;
   probeRemote?: typeof probeRemoteWorker;
   runRemote?: typeof runViaRemoteWorker;
   isRemoteConfigured?: typeof isRemoteWorkerConfigured;
+  runnerModeOverride?: string;
 }
 
-async function resolveAvailableRuntime(deps: EngineDependencies = {}): Promise<{
+interface ResolvedRuntimeInfo {
   runtimeMode: RunnerRuntimeMode;
   statusMessage: string | null;
-}> {
+  dockerIsRootless?: boolean;
+  dockerSelinuxEnforcing?: boolean;
+}
+
+const RUNTIME_PROBE_CACHE_TTL_MS = 20_000;
+const runtimeProbeCache = new Map<
+  string,
+  { value: ResolvedRuntimeInfo; expiresAt: number }
+>();
+const pendingRuntimeProbes = new Map<string, Promise<ResolvedRuntimeInfo>>();
+
+function hasCustomProbeDeps(deps: EngineDependencies): boolean {
+  return Boolean(
+    deps.probeDocker ||
+      deps.probeOci ||
+      deps.probeLocal ||
+      deps.probeRemote ||
+      deps.isRemoteConfigured ||
+      deps.runnerModeOverride
+  );
+}
+
+async function resolveAvailableRuntimeUncached(
+  deps: EngineDependencies = {},
+  language?: RunnerLanguage | null
+): Promise<ResolvedRuntimeInfo> {
   const probeDocker = deps.probeDocker ?? probeDockerEngine;
   const probeOci = deps.probeOci ?? probeOciSandbox;
+  const probeLocal = deps.probeLocal ?? probeLocalJava;
   const probeRemote = deps.probeRemote ?? probeRemoteWorker;
   const checkRemoteConfigured = deps.isRemoteConfigured ?? isRemoteWorkerConfigured;
 
-  const docker = await probeDocker();
-  if (docker.available) {
-    return { runtimeMode: "docker", statusMessage: null };
+  const configuredMode = (
+    deps.runnerModeOverride ??
+    process.env.RUNNER_MODE ??
+    "auto"
+  )
+    .trim()
+    .toLowerCase();
+
+  if (configuredMode === "local") {
+    if (!language || language === "java") {
+      const local = await probeLocal();
+      if (local.available) {
+        return { runtimeMode: "local", statusMessage: null };
+      }
+      return {
+        runtimeMode: "unavailable",
+        statusMessage: local.reason || "Local JDK is unavailable.",
+      };
+    }
+    return {
+      runtimeMode: "unavailable",
+      statusMessage: `RUNNER_MODE=local currently supports Java; ${language} requires Docker or OCI sandbox.`,
+    };
   }
 
-  if (checkRemoteConfigured()) {
+  if (configuredMode === "remote") {
     const remote = await probeRemote();
     if (remote.available) {
       return { runtimeMode: "remote-worker", statusMessage: null };
     }
+    return {
+      runtimeMode: "unavailable",
+      statusMessage: remote.reason || "Remote runner worker unavailable.",
+    };
+  }
+
+  if (configuredMode === "oci") {
     const oci = await probeOci();
     if (oci.available) {
       return { runtimeMode: "oci-sandbox", statusMessage: null };
     }
     return {
       runtimeMode: "unavailable",
-      statusMessage: remote.reason || oci.reason || docker.reason,
+      statusMessage: oci.reason || "OCI sandbox unavailable.",
     };
   }
 
-  const oci = await probeOci();
+  if (configuredMode === "docker") {
+    const docker = await probeDocker();
+    if (docker.available) {
+      return {
+        runtimeMode: "docker",
+        statusMessage: null,
+        dockerIsRootless: docker.isRootless,
+        dockerSelinuxEnforcing: docker.selinuxEnforcing,
+      };
+    }
+    return {
+      runtimeMode: "unavailable",
+      statusMessage: docker.reason || "Docker daemon is unavailable.",
+    };
+  }
+
+  const remoteEnabled = checkRemoteConfigured();
+  const canTryLocal = !language || language === "java";
+
+  const [docker, remote, oci, local] = await Promise.all([
+    probeDocker(),
+    remoteEnabled ? probeRemote() : Promise.resolve(null),
+    probeOci(),
+    canTryLocal ? probeLocal() : Promise.resolve(null),
+  ]);
+
+  if (docker.available) {
+    return {
+      runtimeMode: "docker",
+      statusMessage: null,
+      dockerIsRootless: docker.isRootless,
+      dockerSelinuxEnforcing: docker.selinuxEnforcing,
+    };
+  }
+
+  if (remote?.available) {
+    return { runtimeMode: "remote-worker", statusMessage: null };
+  }
+
   if (oci.available) {
     return { runtimeMode: "oci-sandbox", statusMessage: null };
   }
 
+  if (local?.available) {
+    return { runtimeMode: "local", statusMessage: null };
+  }
+
   return {
     runtimeMode: "unavailable",
-    statusMessage: oci.reason || docker.reason,
+    statusMessage: remote?.reason || oci.reason || docker.reason,
   };
+}
+
+async function resolveAvailableRuntime(
+  deps: EngineDependencies = {},
+  language?: RunnerLanguage | null
+): Promise<ResolvedRuntimeInfo> {
+  if (hasCustomProbeDeps(deps)) {
+    return resolveAvailableRuntimeUncached(deps, language);
+  }
+
+  const configuredMode = (process.env.RUNNER_MODE ?? "auto").trim().toLowerCase();
+  const cacheKey = `${configuredMode}::${language === "java" ? "java" : "other"}::${process.env.JAVA_HOME || ""}::${process.env.DOCKER_HOST || ""}::${process.env.REMOTE_RUNNER_URL || ""}`;
+  const now = Date.now();
+  const cached = runtimeProbeCache.get(cacheKey);
+  if (cached && cached.expiresAt > now) {
+    return cached.value;
+  }
+
+  const pending = pendingRuntimeProbes.get(cacheKey);
+  if (pending) return pending;
+
+  const task = resolveAvailableRuntimeUncached(deps, language)
+    .then((res) => {
+      runtimeProbeCache.set(cacheKey, {
+        value: res,
+        expiresAt: Date.now() + RUNTIME_PROBE_CACHE_TTL_MS,
+      });
+      return res;
+    })
+    .finally(() => {
+      pendingRuntimeProbes.delete(cacheKey);
+    });
+
+  pendingRuntimeProbes.set(cacheKey, task);
+  return task;
 }
 
 export async function getExerciseRunnerDescriptor(params: {
@@ -93,7 +230,10 @@ export async function getExerciseRunnerDescriptor(params: {
   languageOverride?: RunnerLanguage | null;
 }): Promise<ExerciseRunnerDescriptor> {
   const target = resolveExerciseTarget(params);
-  const { runtimeMode, statusMessage } = await resolveAvailableRuntime();
+  const { runtimeMode, statusMessage } = await resolveAvailableRuntime(
+    {},
+    target.language
+  );
 
   return {
     supported: target.supported,
@@ -172,10 +312,15 @@ export async function executeExerciseSubmission(
 
   const runDocker = deps.runDocker ?? runDockerInvocation;
   const runOci = deps.runOci ?? runInOciSandbox;
+  const runLocal = deps.runLocal ?? runLocalJava;
   const runRemote = deps.runRemote ?? runViaRemoteWorker;
 
-  const { runtimeMode, statusMessage: unavailableReason } =
-    await resolveAvailableRuntime(deps);
+  const {
+    runtimeMode,
+    statusMessage: unavailableReason,
+    dockerIsRootless,
+    dockerSelinuxEnforcing,
+  } = await resolveAvailableRuntime(deps, target.language);
 
   if (runtimeMode === "unavailable") {
     return {
@@ -234,22 +379,64 @@ export async function executeExerciseSubmission(
       mainCode: input.mainCode,
     });
 
+    const javaMainClass =
+      target.language === "java" && mode === "run"
+        ? await detectJavaMainClassInDir(workspace.workspaceDir)
+        : null;
+
     let jobId: string;
     let raw: RawProcessResult;
 
     if (runtimeMode === "docker") {
-      const invocation = buildDockerRunInvocation({
+      const warmRes = !deps.runDocker
+        ? await runInWarmDockerContainer({
+            runtime: target.runtime,
+            workspaceDir: workspace.workspaceDir,
+            exerciseSlug: target.exerciseSlug,
+            targetFile: target.targetFile,
+            mode,
+            hasMainFile,
+            runArgs: safeRunArgs,
+            allowedFunctions: input.allowedFunctions,
+            isRootless: dockerIsRootless,
+            javaMainClass,
+          })
+        : null;
+
+      if (warmRes) {
+        jobId = `nexus-warm-${target.language}-${Date.now().toString(36)}`;
+        raw = warmRes;
+      } else {
+        const pullNever = !deps.runDocker
+          ? await isDockerImageCachedLocally(target.runtime.dockerImage)
+          : false;
+        const invocation = buildDockerRunInvocation({
+          runtime: target.runtime,
+          workspaceDir: workspace.workspaceDir,
+          exerciseSlug: target.exerciseSlug,
+          targetFile: target.targetFile,
+          mode,
+          hasMainFile,
+          runArgs: safeRunArgs,
+          allowedFunctions: input.allowedFunctions,
+          isRootless: dockerIsRootless,
+          selinuxEnforcing: dockerSelinuxEnforcing,
+          javaMainClass,
+          pullNever,
+        });
+        jobId = invocation.containerName;
+        raw = await runDocker(invocation);
+      }
+    } else if (runtimeMode === "local") {
+      jobId = `nexus-local-${target.language}-${Date.now().toString(36)}`;
+      raw = await runLocal({
         runtime: target.runtime,
         workspaceDir: workspace.workspaceDir,
         exerciseSlug: target.exerciseSlug,
-        targetFile: target.targetFile,
         mode,
-        hasMainFile,
         runArgs: safeRunArgs,
-        allowedFunctions: input.allowedFunctions,
+        mainClass: javaMainClass,
       });
-      jobId = invocation.containerName;
-      raw = await runDocker(invocation);
     } else {
       jobId = `nexus-oci-${target.language}-${Date.now().toString(36)}`;
       raw = await runOci({
@@ -261,10 +448,16 @@ export async function executeExerciseSubmission(
         hasMainFile,
         runArgs: safeRunArgs,
         allowedFunctions: input.allowedFunctions,
+        javaMainClass,
       });
     }
 
-    const parsed = parseExecutionOutput(target.language, raw, mode);
+    const cleanStderr = sanitizeRunnerStderr(raw.stderr);
+    const parsed = parseExecutionOutput(
+      target.language,
+      { ...raw, stderr: cleanStderr },
+      mode
+    );
 
     return {
       jobId,
@@ -282,7 +475,7 @@ export async function executeExerciseSubmission(
       compilationError: parsed.compilationError,
       runtimeError: parsed.runtimeError,
       stdout: raw.stdout,
-      stderr: raw.stderr,
+      stderr: cleanStderr,
       internalMessage: parsed.internalMessage,
       createdAt: startedAt,
       startedAt,

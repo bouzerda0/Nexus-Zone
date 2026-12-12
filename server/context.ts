@@ -12,6 +12,23 @@ export type TrpcContext = {
   intraToken?: string;
 };
 
+const USER_CTX_CACHE_TTL_MS = 30_000;
+const userCtxCache = new Map<number, { user: User; expiresAt: number }>();
+
+function buildFallbackUser(userId: number | string, login: unknown): User {
+  const numId = Number(userId);
+  const safeId = Number.isFinite(numId) ? numId : 0;
+  return {
+    id: safeId > 0 ? -safeId : -1,
+    intraId: safeId,
+    login: String(login || "user"),
+    role: "user",
+    createdAt: new Date(),
+    updatedAt: new Date(),
+    lastSignInAt: new Date(),
+  } as User;
+}
+
 export async function createContext(
   opts: FetchCreateContextFnOptions,
 ): Promise<TrpcContext> {
@@ -30,56 +47,41 @@ export async function createContext(
       } catch {
         // Token is not a valid JWT — could be an opaque Zone01 token
         // Still treat it as authenticated by creating a minimal user
-        ctx.user = {
-          id: -1,
-          intraId: 0,
-          login: "user",
-          role: "user",
-          createdAt: new Date(),
-          updatedAt: new Date(),
-          lastSignInAt: new Date(),
-        } as User;
+        ctx.user = buildFallbackUser(0, "user");
         return ctx;
       }
-      
-      console.log("[Auth] JWT payload keys:", Object.keys(payload), "sub:", payload.sub);
       
       // Zone01 JWTs use `sub` for user ID, but some may use other fields
       const userId = payload.sub || payload.userId || payload.id;
       const login = payload.login || payload.username || payload.name || payload.sub || "user";
       
       if (userId) {
+        const numericId = Number(userId);
+        const now = Date.now();
+        const cached = Number.isFinite(numericId) ? userCtxCache.get(numericId) : undefined;
+        if (cached && cached.expiresAt > now) {
+          ctx.user = cached.user;
+          return ctx;
+        }
+
         try {
           const db = getDb();
-          const dbQueryPromise = db.select().from(users).where(eq(users.intraId, Number(userId)));
+          const dbQueryPromise = db.select().from(users).where(eq(users.intraId, numericId));
           const timeoutPromise = new Promise<never>((_, reject) =>
             setTimeout(() => reject(new Error("Database connection timeout")), 2000)
           );
           const [user] = await Promise.race([dbQueryPromise, timeoutPromise]);
           if (user) {
+            if (Number.isFinite(numericId)) {
+              userCtxCache.set(numericId, { user, expiresAt: Date.now() + USER_CTX_CACHE_TTL_MS });
+            }
             ctx.user = user;
           } else {
-            ctx.user = {
-              id: -Number(userId),
-              intraId: Number(userId),
-              login: String(login),
-              role: "user",
-              createdAt: new Date(),
-              updatedAt: new Date(),
-              lastSignInAt: new Date(),
-            } as User;
+            ctx.user = buildFallbackUser(numericId, login);
           }
         } catch (dbError) {
           console.error("Database connection failed for user validation:", dbError);
-          ctx.user = {
-            id: -Number(userId),
-            intraId: Number(userId),
-            login: String(login),
-            role: "user",
-            createdAt: new Date(),
-            updatedAt: new Date(),
-            lastSignInAt: new Date(),
-          } as User;
+          ctx.user = buildFallbackUser(numericId, login);
         }
       } else {
         // JWT is valid but has no recognizable user ID field

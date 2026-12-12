@@ -17,7 +17,7 @@ export function usePiscineDiscovery() {
   const token = localStorage.getItem("jwt");
   return useQuery({
     queryKey: ["piscine", "discovery", token?.slice(-12) || "none"],
-    queryFn: () => discoverPiscines(),
+    queryFn: ({ signal }) => discoverPiscines(signal),
     enabled: Boolean(token),
     staleTime: 2 * 60_000,
     gcTime: 10 * 60_000,
@@ -40,15 +40,18 @@ export function usePiscineProgram(catalogItem: PiscineCatalogItem | null) {
       primaryObjectId,
       token?.slice(-12) || "none",
     ],
-    queryFn: () => {
+    queryFn: ({ signal }) => {
       if (!catalogItem) throw new Error("No Piscine catalog item found");
-      return fetchPiscineProgram({
-        slug: catalogItem.slug,
-        name: catalogItem.name,
-        basePath: catalogItem.latestSession.path,
-        objectId: primaryObjectId,
-        sessions: catalogItem.sessions,
-      });
+      return fetchPiscineProgram(
+        {
+          slug: catalogItem.slug,
+          name: catalogItem.name,
+          basePath: catalogItem.latestSession.path,
+          objectId: primaryObjectId,
+          sessions: catalogItem.sessions,
+        },
+        signal
+      );
     },
     enabled: Boolean(token && catalogItem),
     staleTime: 5 * 60_000,
@@ -67,11 +70,11 @@ export function usePiscineObjectDetail(objectId: number | null, parentId?: numbe
       parentId ?? null,
       token?.slice(-12) || "none",
     ],
-    queryFn: () => {
+    queryFn: ({ signal }) => {
       if (!objectId || !Number.isFinite(objectId)) {
         throw new Error("Invalid subject or exercise ID");
       }
-      return fetchPiscineObjectDetail({ objectId, parentId });
+      return fetchPiscineObjectDetail({ objectId, parentId }, signal);
     },
     enabled: Boolean(token && objectId && Number.isFinite(objectId)),
     staleTime: 3 * 60_000,
@@ -106,13 +109,14 @@ export function usePiscineGithubSubject(params: {
       trackKey,
       subjectAttrKey,
     ],
-    queryFn: () => {
+    queryFn: ({ signal }) => {
       if (!itemName) throw new Error("Missing subject name");
       return fetchGithubSubjectForItem({
         itemName,
         itemType: itemType || "item",
         trackKey,
         attrs,
+        signal,
       });
     },
     enabled: Boolean(objectId && itemName),
@@ -125,9 +129,9 @@ export function usePiscineGithubSubject(params: {
 export function usePiscineGithubMarkdownFile(repoPath: string | null) {
   return useQuery({
     queryKey: ["piscine", "github-md", GITHUB_CONFIG.branch, repoPath],
-    queryFn: async () => {
+    queryFn: async ({ signal }) => {
       if (!repoPath) throw new Error("Missing file path");
-      const content = await fetchRawRepoFileText(repoPath, GITHUB_CONFIG.branch);
+      const content = await fetchRawRepoFileText(repoPath, GITHUB_CONFIG.branch, signal);
       return {
         path: repoPath,
         content,
@@ -160,9 +164,9 @@ export function usePiscineSessionDetails(params: {
       cohort || "All",
       token?.slice(-12) || "none",
     ],
-    queryFn: () => {
+    queryFn: ({ signal }) => {
       if (!session) throw new Error("No Piscine session selected");
-      return fetchPiscineSessionDetails({ session, startDate, endDate, cohort });
+      return fetchPiscineSessionDetails({ session, startDate, endDate, cohort }, signal);
     },
     enabled: Boolean(token && session),
     staleTime: 60_000,

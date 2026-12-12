@@ -8,7 +8,7 @@ export interface NavItem {
   color: string;
 }
 
-export const DEFAULT_AUTH_REDIRECT = "/piscine";
+export const DEFAULT_AUTH_REDIRECT = "/hub";
 
 export const NAV_ITEMS: NavItem[] = [
   { name: "Piscine", path: "/piscine", icon: Waves, color: "#00B4D8" },

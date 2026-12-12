@@ -17,7 +17,7 @@ export default function Login() {
   const [errorMsg, setErrorMsg] = useState("");
   const [isPending, setIsPending] = useState(false);
 
-  // If JWT already exists, redirect to Piscine overview
+  // If JWT already exists, redirect to Hub
   const hasToken = !!localStorage.getItem("jwt");
   if (hasToken) {
     return <Navigate to={DEFAULT_AUTH_REDIRECT} replace />;

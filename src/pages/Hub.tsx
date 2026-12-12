@@ -2,11 +2,13 @@ import { MatchCard } from "@/components/MatchCard";
 import { trpc } from "@/providers/trpc";
 import { useNavigate, Link } from "react-router";
 import { useAuth } from "@/hooks/useAuth";
-import { motion } from "framer-motion";
+import { motion, useReducedMotion } from "framer-motion";
 import { Home, Activity, Loader2, Map as MapIcon, UserPlus, Users, Waves } from "lucide-react";
 import { EmptyState } from "@/components/EmptyState";
+import { HubFeatureCard, type HubModuleItem } from "@/components/HubFeatureCard";
+import { HUB_EASE_OUT, hubContainerVariants } from "@/components/hub-motion";
 
-const modules = [
+const modules: HubModuleItem[] = [
   {
     id: "piscine",
     name: "Nexus Piscine",
@@ -60,6 +62,7 @@ const modules = [
 export default function Hub() {
   const { user } = useAuth();
   const navigate = useNavigate();
+  const prefersReducedMotion = useReducedMotion();
 
   const isDemo = localStorage.getItem("is_demo_mode") === "true";
   const { data: activityFeed, isLoading: feedLoading } = trpc.hub.activityFeed.useQuery(undefined, { enabled: !isDemo });
@@ -68,9 +71,9 @@ export default function Hub() {
   return (
     <div className="min-h-screen flex flex-col items-center justify-center px-6 py-12">
       <motion.div
-        initial={{ opacity: 0, y: -20 }}
+        initial={prefersReducedMotion ? { opacity: 0 } : { opacity: 0, y: -16 }}
         animate={{ opacity: 1, y: 0 }}
-        transition={{ duration: 0.5 }}
+        transition={{ duration: 0.45, ease: HUB_EASE_OUT }}
         className="text-center mb-12"
       >
         <h1 className="text-3xl font-semibold mb-2" style={{ color: "hsl(var(--foreground))" }}>
@@ -81,94 +84,36 @@ export default function Hub() {
         </p>
       </motion.div>
 
-      <div className="flex flex-wrap justify-center gap-6 w-full max-w-[900px]">
-        {modules.map((module, index) => {
-          const Icon = module.icon;
-          const isSquads = module.id === "squads";
-          return (
-            <motion.button
-              key={module.id}
-              initial={{ opacity: 0, y: 40 }}
-              animate={{ opacity: 1, y: 0 }}
-              transition={{ duration: 0.4, delay: index * 0.08 }}
-              whileHover={{ y: -8, scale: 1.03 }}
-              whileTap={{ scale: 0.97 }}
-              onClick={() => {
-                navigate(module.path);
-              }}
-              className={`glass-card flex flex-col items-center justify-start pt-11 pb-6 px-6 gap-5 cursor-pointer transition-all duration-300 group ${
-                isSquads
-                  ? "border border-red-500/20 hover:border-red-500 hover:shadow-[0_0_30px_rgba(239,68,68,0.3)]"
-                  : ""
-              }`}
-              style={{
-                width: "200px",
-                height: "260px",
-                borderColor: isSquads ? undefined : `${module.accent}20`,
-              }}
-              onMouseEnter={(e) => {
-                if (isSquads) {
-                  (e.currentTarget as HTMLElement).style.borderColor = "";
-                  (e.currentTarget as HTMLElement).style.boxShadow = "";
-                } else {
-                  (e.currentTarget as HTMLElement).style.borderColor = `${module.accent}80`;
-                  (e.currentTarget as HTMLElement).style.boxShadow = `0 12px 40px ${module.accent}33`;
-                }
-              }}
-              onMouseLeave={(e) => {
-                if (isSquads) {
-                  (e.currentTarget as HTMLElement).style.borderColor = "";
-                  (e.currentTarget as HTMLElement).style.boxShadow = "";
-                } else {
-                  (e.currentTarget as HTMLElement).style.borderColor = `${module.accent}20`;
-                  (e.currentTarget as HTMLElement).style.boxShadow = "0 8px 32px rgba(0, 0, 0, 0.3)";
-                }
-              }}
-            >
-              <div
-                className={`w-16 h-16 shrink-0 rounded-2xl flex items-center justify-center transition-colors ${
-                  isSquads ? "bg-red-500/10" : ""
-                }`}
-                style={isSquads ? undefined : { background: `${module.accent}15` }}
-              >
-                {isSquads ? (
-                  <Icon size={32} className="text-red-500 group-hover:text-red-400 transition-colors" strokeWidth={1.5} />
-                ) : (
-                  <Icon size={32} color={module.accent} strokeWidth={1.5} />
-                )}
-              </div>
-              <div className="text-center">
-                <h3
-                  className={`text-lg font-semibold leading-snug mb-1.5 transition-colors ${
-                    isSquads ? "text-foreground group-hover:text-red-400" : ""
-                  }`}
-                  style={isSquads ? undefined : { color: "hsl(var(--foreground))" }}
-                >
-                  {module.name}
-                </h3>
-                <p className="text-xs leading-relaxed" style={{ color: "hsl(var(--foreground) / 0.5)" }}>
-                  {module.description}
-                </p>
-              </div>
-              <div
-                className={`absolute bottom-0 left-0 right-0 h-[3px] rounded-b-2xl ${
-                  isSquads ? "bg-red-500" : ""
-                }`}
-                style={isSquads ? undefined : { background: module.accent }}
-              />
-            </motion.button>
-          );
-        })}
-      </div>
+      <motion.div
+        variants={hubContainerVariants}
+        initial="hidden"
+        animate="visible"
+        className="flex flex-wrap justify-center gap-6 w-full max-w-[900px]"
+      >
+        {modules.map((module) => (
+          <HubFeatureCard
+            key={module.id}
+            module={module}
+            onSelect={(path) => navigate(path)}
+          />
+        ))}
+      </motion.div>
 
       {isDemo ? (
-        <EmptyState title="Demo Mode" description="Real data is not loaded in this dimension." icon={Activity} className="mt-12 max-w-[872px] w-full" />
+        <motion.div
+          initial={prefersReducedMotion ? { opacity: 0 } : { opacity: 0, y: 18 }}
+          animate={{ opacity: 1, y: 0 }}
+          transition={{ duration: 0.45, delay: 0.35, ease: HUB_EASE_OUT }}
+          className="w-full max-w-[872px]"
+        >
+          <EmptyState title="Demo Mode" description="Real data is not loaded in this dimension." icon={Activity} className="mt-12 w-full" />
+        </motion.div>
       ) : (
       <div className="w-full max-w-[872px] mt-12">
         <motion.div
-          initial={{ opacity: 0, y: 20 }}
+          initial={prefersReducedMotion ? { opacity: 0 } : { opacity: 0, y: 20 }}
           animate={{ opacity: 1, y: 0 }}
-          transition={{ duration: 0.5, delay: 0.2 }}
+          transition={{ duration: 0.5, delay: 0.35, ease: HUB_EASE_OUT }}
           className="bg-white/60 dark:bg-slate-900/40 border border-slate-200 dark:border-slate-800 backdrop-blur-md rounded-2xl p-4 md:p-6"
         >
           <div className="flex items-center gap-3 mb-6">

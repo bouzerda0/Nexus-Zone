@@ -11,7 +11,8 @@ import { toast } from "sonner";
 import { Avatar, AvatarFallback, AvatarImage } from "@/components/ui/avatar";
 import SquadCard, { type SquadPost } from "@/components/SquadCard";
 
-
+const SQUADS_CACHE_TTL_MS = 30_000;
+const squadsCache = new Map<string, { data: SquadPost[]; expiresAt: number }>();
 
 export default function Squads() {
   const { user } = useAuth();
@@ -43,15 +44,25 @@ export default function Squads() {
   const [boardErrorDetail, setBoardErrorDetail] = useState<any>(null);
 
 
+  const currentUser = user?.login || user?.username || "";
+
   useEffect(() => {
+    const controller = new AbortController();
+    const token = localStorage.getItem("jwt");
+    const cacheKey = `${token || ""}:${currentUser}`;
+    const cached = squadsCache.get(cacheKey);
+    if (cached && cached.expiresAt > Date.now()) {
+      setSquads(cached.data);
+      setBoardLoading(false);
+      setBoardError(false);
+      return () => controller.abort();
+    }
+
     const fetchProjects = async () => {
       setBoardLoading(true);
       setBoardError(false);
       try {
-        const token = localStorage.getItem("jwt");
         if (!token) throw new Error("Authentication required");
-
-        const currentUser = user?.login || user?.username || "";
 
         const fetchGQL = (query: string) => fetch("https://learn.zone01oujda.ma/api/graphql-engine/v1/graphql", {
           method: "POST",
@@ -60,6 +71,7 @@ export default function Squads() {
             Authorization: `Bearer ${token}`,
           },
           body: JSON.stringify({ query }),
+          signal: controller.signal,
         }).then(res => {
           if (!res.ok) throw new Error(`HTTP error! status: ${res.status}`);
           return res.json();
@@ -205,18 +217,25 @@ export default function Squads() {
           };
         });
 
-        setSquads(mappedProjects);
+        squadsCache.set(cacheKey, { data: mappedProjects, expiresAt: Date.now() + SQUADS_CACHE_TTL_MS });
+        if (!controller.signal.aborted) {
+          setSquads(mappedProjects);
+        }
       } catch (err: any) {
+        if (err?.name === "AbortError") return;
         console.error("Fetch error:", err);
         setBoardError(true);
         setBoardErrorDetail(err);
       } finally {
-        setBoardLoading(false);
+        if (!controller.signal.aborted) {
+          setBoardLoading(false);
+        }
       }
     };
 
     fetchProjects();
-  }, [user?.login, user?.username]);
+    return () => controller.abort();
+  }, [currentUser]);
 
 
 

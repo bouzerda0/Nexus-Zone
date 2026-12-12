@@ -30,31 +30,56 @@ const getWeatherDetails = (code: number) => {
   return { text: "Unknown", icon: Cloud, color: "text-slate-500 dark:text-slate-300", glow: "bg-slate-500/20" };
 };
 
+const WEATHER_CACHE_TTL_MS = 5 * 60_000;
+let weatherMemoryCache: { data: WeatherData; expiresAt: number } | null = null;
+
 export function WeatherWidget() {
-  const [data, setData] = useState<WeatherData | null>(null);
-  const [loading, setLoading] = useState(true);
+  const [data, setData] = useState<WeatherData | null>(() => {
+    if (weatherMemoryCache && weatherMemoryCache.expiresAt > Date.now()) {
+      return weatherMemoryCache.data;
+    }
+    return null;
+  });
+  const [loading, setLoading] = useState(() => !data);
   const [error, setError] = useState(false);
 
   useEffect(() => {
+    const controller = new AbortController();
+    if (weatherMemoryCache && weatherMemoryCache.expiresAt > Date.now()) {
+      setData(weatherMemoryCache.data);
+      setLoading(false);
+      return () => controller.abort();
+    }
+
     const fetchWeather = async () => {
       try {
-        const response = await fetch("https://api.open-meteo.com/v1/forecast?latitude=34.6814&longitude=-1.9086&current=temperature_2m,weather_code,wind_speed_10m&timezone=auto");
+        const response = await fetch(
+          "https://api.open-meteo.com/v1/forecast?latitude=34.6814&longitude=-1.9086&current=temperature_2m,weather_code,wind_speed_10m&timezone=auto",
+          { signal: controller.signal }
+        );
         if (!response.ok) throw new Error("Failed to fetch");
         const json = await response.json();
-        
-        setData({
+        const next: WeatherData = {
           temperature: json.current.temperature_2m,
           weatherCode: json.current.weather_code,
           windSpeed: json.current.wind_speed_10m,
-        });
-      } catch (err) {
+        };
+        weatherMemoryCache = { data: next, expiresAt: Date.now() + WEATHER_CACHE_TTL_MS };
+        if (!controller.signal.aborted) {
+          setData(next);
+        }
+      } catch (err: any) {
+        if (err?.name === "AbortError") return;
         setError(true);
       } finally {
-        setLoading(false);
+        if (!controller.signal.aborted) {
+          setLoading(false);
+        }
       }
     };
 
     fetchWeather();
+    return () => controller.abort();
   }, []);
 
   if (loading) {

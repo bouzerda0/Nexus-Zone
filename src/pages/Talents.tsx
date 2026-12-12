@@ -62,19 +62,35 @@ export default function Talents() {
   return <ErrorBoundary><TalentsPage /></ErrorBoundary>;
 }
 
+const TALENTS_CACHE_TTL_MS = 60_000;
+let talentsMemoryCache: { token: string; data: Talent[]; expiresAt: number } | null = null;
+
 function TalentsPage() {
-  const [talents, setTalents] = useState<Talent[]>([]);
-  const [loading, setLoading] = useState(true);
+  const [talents, setTalents] = useState<Talent[]>(() => {
+    const token = localStorage.getItem("jwt");
+    if (token && talentsMemoryCache && talentsMemoryCache.token === token && talentsMemoryCache.expiresAt > Date.now()) {
+      return talentsMemoryCache.data;
+    }
+    return [];
+  });
+  const [loading, setLoading] = useState(() => talents.length === 0);
   const [error, setError] = useState<string | null>(null);
   const [searchQuery, setSearchQuery] = useState("");
   const [selectedCohort, setSelectedCohort] = useState("All");
 
   useEffect(() => {
+    const controller = new AbortController();
+    const token = localStorage.getItem("jwt");
+    if (token && talentsMemoryCache && talentsMemoryCache.token === token && talentsMemoryCache.expiresAt > Date.now()) {
+      setTalents(talentsMemoryCache.data);
+      setLoading(false);
+      return () => controller.abort();
+    }
+
     const fetchTalents = async () => {
       setLoading(true);
       setError(null);
       try {
-        const token = localStorage.getItem("jwt");
         if (!token) throw new Error("Authentication required");
 
         const res = await fetch("https://learn.zone01oujda.ma/api/graphql-engine/v1/graphql", {
@@ -84,6 +100,7 @@ function TalentsPage() {
             Authorization: `Bearer ${token}`,
           },
           body: JSON.stringify({ query: TALENTS_QUERY }),
+          signal: controller.signal,
         });
 
         if (!res.ok) throw new Error(`HTTP error! status: ${res.status}`);
@@ -128,16 +145,23 @@ function TalentsPage() {
         // Ensure sorted by level descending
         parsedTalents.sort((a, b) => b.level - a.level);
 
-        setTalents(parsedTalents);
+        talentsMemoryCache = { token, data: parsedTalents, expiresAt: Date.now() + TALENTS_CACHE_TTL_MS };
+        if (!controller.signal.aborted) {
+          setTalents(parsedTalents);
+        }
       } catch (err: any) {
+        if (err?.name === "AbortError") return;
         console.error("Fetch Talents Error:", err);
         setError(err.message || "An unexpected error occurred while fetching talents");
       } finally {
-        setLoading(false);
+        if (!controller.signal.aborted) {
+          setLoading(false);
+        }
       }
     };
 
     fetchTalents();
+    return () => controller.abort();
   }, []);
 
   const filteredTalents = useMemo(() => {

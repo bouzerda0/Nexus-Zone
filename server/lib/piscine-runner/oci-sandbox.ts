@@ -5,13 +5,18 @@ import fs from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import { promisify } from "node:util";
+import {
+  JAVA_DIRECT_RUN_SCRIPT,
+  JAVA_FAST_TEST_SCRIPT,
+  validateJavaMainClass,
+} from "./java-runner-utils.js";
 import type { LanguageRuntimeSpec, RawProcessResult } from "./types.js";
 
 const execFileAsync = promisify(execFile);
 
 const MAX_STREAM_BYTES = 128 * 1024;
 const SAFE_SLUG_RE = /^[a-zA-Z0-9][a-zA-Z0-9_-]{0,63}$/;
-const SAFE_ENV_PAIR_RE = /^[A-Z0-9_]+=[a-zA-Z0-9._/:, -]{1,512}$/;
+const SAFE_ENV_PAIR_RE = /^[A-Z0-9_]+=[a-zA-Z0-9._/:,= -]{1,512}$/;
 const SAFE_MOUNT_ENTRY_RE = /^[a-zA-Z0-9._-]+$/;
 const SAFE_MOUNT_FLAGS_RE = /^[a-z0-9,=_-]+$/;
 
@@ -24,6 +29,7 @@ export interface OciSandboxAvailability {
 }
 
 const rootfsPullLocks = new Map<string, Promise<string>>();
+const javaHarnessLocks = new Map<string, Promise<{ harnessDir: string } | null>>();
 
 /**
  * Static, zero-interpolation sandbox setup script executed inside an isolated
@@ -53,6 +59,12 @@ for entry in $NEXUS_BIND_DIRS; do
   fi
 done
 
+if [ -n "\${NEXUS_HARNESS_DIR:-}" ] && [ -d "$NEXUS_HARNESS_DIR" ]; then
+  mkdir -p "$SANDBOX_ROOT/nexus-harness"
+  mount --bind "$NEXUS_HARNESS_DIR" "$SANDBOX_ROOT/nexus-harness"
+  mount -o remount,ro,bind "$SANDBOX_ROOT/nexus-harness"
+fi
+
 mkdir -p "$SANDBOX_ROOT/tmp"
 mount -t tmpfs -o "$NEXUS_TMP_FLAGS" tmpfs "$SANDBOX_ROOT/tmp"
 chmod 1777 "$SANDBOX_ROOT/tmp"
@@ -65,8 +77,8 @@ mkdir -p "$SANDBOX_ROOT/jail/student"
 mount --bind "$WORKSPACE_DIR" "$SANDBOX_ROOT/jail/student"
 mount -o remount,ro,bind "$SANDBOX_ROOT/jail/student"
 
-mkdir -p "$SANDBOX_ROOT/jail/.gotmp"
-chmod 1777 "$SANDBOX_ROOT/jail/.gotmp"
+mkdir -p "$SANDBOX_ROOT/jail/.gotmp" "$SANDBOX_ROOT/jail/.tmp"
+chmod 1777 "$SANDBOX_ROOT/jail/.gotmp" "$SANDBOX_ROOT/jail/.tmp"
 
 mkdir -p "$SANDBOX_ROOT/proc"
 mount -t proc proc "$SANDBOX_ROOT/proc"
@@ -297,6 +309,202 @@ export async function ensureOciRootfs(runtime: LanguageRuntimeSpec): Promise<str
   return pullPromise;
 }
 
+const JAVA_RUNTIME_JAR_FILTER = /junit|assertj|opentest4j|apiguardian|byte-buddy/;
+
+async function collectMatchingJars(
+  dir: string,
+  imageRoot: string,
+  out: string[] = []
+): Promise<string[]> {
+  const entries = await fs.readdir(dir, { withFileTypes: true }).catch(() => []);
+  for (const entry of entries) {
+    const full = path.join(dir, entry.name);
+    if (entry.isDirectory()) {
+      await collectMatchingJars(full, imageRoot, out);
+    } else if (entry.isFile() && entry.name.endsWith(".jar") && JAVA_RUNTIME_JAR_FILTER.test(entry.name)) {
+      const rel = path.relative(imageRoot, full).split(path.sep).join("/");
+      out.push(`/${rel}`);
+    }
+  }
+  return out;
+}
+
+async function buildJavaTestHarness(
+  imageRoot: string,
+  runtime: LanguageRuntimeSpec
+): Promise<{ harnessDir: string } | null> {
+  const harnessDir = path.join(path.dirname(imageRoot), "harness");
+  const readyFile = path.join(harnessDir, ".ready");
+  const runnerClass = path.join(harnessDir, "TestRunnerMain.class");
+  const jarsCpFile = path.join(harnessDir, "jars.cp");
+
+  try {
+    await Promise.all([fs.access(readyFile), fs.access(runnerClass), fs.access(jarsCpFile)]);
+    return { harnessDir };
+  } catch {
+    // Needs one-time compilation
+  }
+
+  const runnerSrc = path.join(imageRoot, "app", "tests", "TestRunnerMain.java");
+  const stopSrc = path.join(imageRoot, "app", "tests", "StopAfterFailureExtension.java");
+  try {
+    await fs.access(runnerSrc);
+  } catch {
+    return null;
+  }
+
+  const hasStopExt = await fs
+    .access(stopSrc)
+    .then(() => true)
+    .catch(() => false);
+
+  const jars = await collectMatchingJars(
+    path.join(imageRoot, "app", "tests_utility"),
+    imageRoot
+  );
+  jars.sort();
+  const jarsCp = jars.join(":");
+
+  const stagingDir = path.join(
+    path.dirname(imageRoot),
+    `harness.staging-${crypto.randomUUID()}`
+  );
+  const emptyWorkspace = path.join(stagingDir, "empty-ws");
+  const sandboxRoot = path.join(OCI_SANDBOX_PARENT, `harness-${crypto.randomUUID()}`);
+
+  await fs.mkdir(emptyWorkspace, { recursive: true, mode: 0o755 });
+  await fs.mkdir(OCI_SANDBOX_PARENT, { recursive: true, mode: 0o755 });
+  await fs.mkdir(sandboxRoot, { recursive: true, mode: 0o755 });
+
+  try {
+    const bindDirs = runtime.ociBindDirs.filter((entry) => SAFE_MOUNT_ENTRY_RE.test(entry));
+    const srcs = [
+      "/app/tests/TestRunnerMain.java",
+      ...(hasStopExt ? ["/app/tests/StopAfterFailureExtension.java"] : []),
+    ];
+
+    const tarBytes = await new Promise<Buffer>((resolve, reject) => {
+      const args = [
+        "--pid",
+        "--fork",
+        "--net",
+        "--mount",
+        "--ipc",
+        "--uts",
+        "sh",
+        "-e",
+        "-c",
+        STATIC_SANDBOX_SCRIPT,
+        "nexus-harness-build",
+        `PATH=${runtime.ociPath}`,
+        "JAVA_TOOL_OPTIONS=-Djava.io.tmpdir=/jail/.tmp",
+        "/bin/sh",
+        "-c",
+        'set -eu; mkdir -p /jail/out /jail/.tmp; JARS="$1"; shift; javac -encoding UTF-8 -d /jail/out ${JARS:+-cp "$JARS"} "$@"; exec tar -C /jail/out -cf - .',
+        "_",
+        jarsCp,
+        ...srcs,
+      ];
+
+      const child = spawn("unshare", args, {
+        shell: false,
+        stdio: ["ignore", "pipe", "pipe"],
+        env: {
+          PATH: "/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin",
+          NEXUS_IMAGE_ROOT: imageRoot,
+          NEXUS_SANDBOX_ROOT: sandboxRoot,
+          NEXUS_WORKSPACE_DIR: emptyWorkspace,
+          NEXUS_BIND_DIRS: bindDirs.join(" "),
+          NEXUS_JAIL_FLAGS: "rw,exec,nosuid,nodev,size=256m",
+          NEXUS_TMP_FLAGS: "rw,noexec,nosuid,nodev,size=64m",
+          NEXUS_CPU_LIMIT_S: "15",
+        },
+      });
+
+      const out: Buffer[] = [];
+      const err: Buffer[] = [];
+      const timer = setTimeout(() => {
+        child.kill("SIGKILL");
+        reject(new Error("Timed out pre-compiling Java test harness"));
+      }, 15_000);
+
+      child.stdout?.on("data", (c: Buffer) => out.push(c));
+      child.stderr?.on("data", (c: Buffer) => err.push(c));
+      child.on("error", (e) => {
+        clearTimeout(timer);
+        reject(e);
+      });
+      child.on("close", (code) => {
+        clearTimeout(timer);
+        if (code !== 0) {
+          reject(
+            new Error(
+              `Harness build failed (${code}): ${Buffer.concat(err).toString("utf8")}`
+            )
+          );
+          return;
+        }
+        resolve(Buffer.concat(out));
+      });
+    });
+
+    const extractedDir = path.join(stagingDir, "out");
+    await fs.mkdir(extractedDir, { recursive: true, mode: 0o755 });
+    await new Promise<void>((resolve, reject) => {
+      const tarProc = spawn("tar", ["-xf", "-", "-C", extractedDir], {
+        shell: false,
+        stdio: ["pipe", "ignore", "pipe"],
+      });
+      const errChunks: Buffer[] = [];
+      tarProc.stderr?.on("data", (c: Buffer) => errChunks.push(c));
+      tarProc.on("error", reject);
+      tarProc.on("close", (code) => {
+        if (code === 0) resolve();
+        else reject(new Error(Buffer.concat(errChunks).toString("utf8") || "tar extract failed"));
+      });
+      tarProc.stdin?.end(tarBytes);
+    });
+
+    await fs.writeFile(path.join(extractedDir, "jars.cp"), jarsCp, "utf8");
+    await fs.writeFile(path.join(extractedDir, ".ready"), "v1\n", "utf8");
+    await fs.rm(harnessDir, { recursive: true, force: true });
+    await fs.rename(extractedDir, harnessDir);
+    return { harnessDir };
+  } catch (err) {
+    console.warn("[oci-sandbox] Failed building Java harness cache, falling back:", err);
+    return null;
+  } finally {
+    await fs.rm(stagingDir, { recursive: true, force: true }).catch(() => {});
+    await fs.rm(sandboxRoot, { recursive: true, force: true }).catch(() => {});
+  }
+}
+
+async function ensureJavaTestHarness(
+  imageRoot: string,
+  runtime: LanguageRuntimeSpec
+): Promise<{ harnessDir: string } | null> {
+  const harnessDir = path.join(path.dirname(imageRoot), "harness");
+  try {
+    await Promise.all([
+      fs.access(path.join(harnessDir, ".ready")),
+      fs.access(path.join(harnessDir, "TestRunnerMain.class")),
+      fs.access(path.join(harnessDir, "jars.cp")),
+    ]);
+    return { harnessDir };
+  } catch {
+    // Compile once
+  }
+
+  const existing = javaHarnessLocks.get(imageRoot);
+  if (existing) return existing;
+
+  const p = buildJavaTestHarness(imageRoot, runtime).finally(() => {
+    javaHarnessLocks.delete(imageRoot);
+  });
+  javaHarnessLocks.set(imageRoot, p);
+  return p;
+}
+
 function appendCapped(
   chunks: Buffer[],
   currentBytes: { value: number },
@@ -350,6 +558,10 @@ function buildValidatedSandboxEnvPairs(params: {
     }
   }
 
+  if (runtime.language === "java") {
+    pairs.push("JAVA_TOOL_OPTIONS=-Djava.io.tmpdir=/jail/.tmp");
+  }
+
   if (mode === "run") {
     pairs.push("CODE_EDITOR_RUN_ONLY=true");
     if (runtime.language === "go" && (hasMainFile || targetFile.endsWith("/main.go"))) {
@@ -395,6 +607,7 @@ export async function runInOciSandbox(params: {
   hasMainFile?: boolean;
   runArgs?: string[];
   allowedFunctions?: string[];
+  javaMainClass?: string | null;
 }): Promise<RawProcessResult> {
   const {
     runtime,
@@ -405,9 +618,15 @@ export async function runInOciSandbox(params: {
     hasMainFile = false,
     runArgs = [],
     allowedFunctions,
+    javaMainClass,
   } = params;
 
   const imageRoot = await ensureOciRootfs(runtime);
+  const javaHarness =
+    runtime.language === "java" && mode === "submit"
+      ? await ensureJavaTestHarness(imageRoot, runtime)
+      : null;
+
   const envPairs = buildValidatedSandboxEnvPairs({
     runtime,
     exerciseSlug,
@@ -416,6 +635,10 @@ export async function runInOciSandbox(params: {
     hasMainFile,
     allowedFunctions,
   });
+  if (javaHarness) {
+    envPairs.push("NEXUS_HARNESS_DIR=/nexus-harness");
+    envPairs.push("NEXUS_JARS_CP_FILE=/nexus-harness/jars.cp");
+  }
 
   const bindDirs = runtime.ociBindDirs.filter((entry) => SAFE_MOUNT_ENTRY_RE.test(entry));
   if (bindDirs.length === 0) {
@@ -447,6 +670,45 @@ export async function runInOciSandbox(params: {
 
   try {
     const safeArgs = mode === "run" ? runArgs : [];
+    const innerCommand =
+      runtime.language === "java" && mode === "run"
+        ? [
+            "/bin/sh",
+            "-c",
+            JAVA_DIRECT_RUN_SCRIPT,
+            "nexus-java-run",
+            validateJavaMainClass(javaMainClass),
+            ...safeArgs,
+          ]
+        : runtime.language === "java" && mode === "submit" && javaHarness
+          ? [
+              "/bin/sh",
+              "-c",
+              JAVA_FAST_TEST_SCRIPT,
+              "nexus-java-test",
+              exerciseSlug,
+              "/nexus-harness",
+            ]
+        : runtime.language === "java" && mode === "submit"
+          ? [
+              "/bin/sh",
+              "-c",
+              'mkdir -p /jail/project/src/main/java && if [ -d "/jail/student/$1" ]; then cp -rf "/jail/student/$1/." /jail/project/src/main/java/; fi && cd "$2" && exec "$3"',
+              "_",
+              exerciseSlug,
+              runtime.workdir,
+              runtime.entrypoint,
+            ]
+          : [
+              "/bin/sh",
+              "-c",
+              'cd "$1" && ep="$2" && shift 2 && exec "$ep" "$@"',
+              "_",
+              runtime.workdir,
+              runtime.entrypoint,
+              ...safeArgs,
+            ];
+
     const args = [
       "--pid",
       "--fork",
@@ -460,13 +722,7 @@ export async function runInOciSandbox(params: {
       STATIC_SANDBOX_SCRIPT,
       "nexus-sandbox",
       ...envPairs,
-      "/bin/sh",
-      "-c",
-      'cd "$1" && ep="$2" && shift 2 && exec "$ep" "$@"',
-      "_",
-      runtime.workdir,
-      runtime.entrypoint,
-      ...safeArgs,
+      ...innerCommand,
     ];
 
     return await new Promise<RawProcessResult>((resolve) => {
@@ -480,6 +736,7 @@ export async function runInOciSandbox(params: {
           NEXUS_SANDBOX_ROOT: sandboxRoot,
           NEXUS_WORKSPACE_DIR: workspaceDir,
           NEXUS_BIND_DIRS: bindDirs.join(" "),
+          NEXUS_HARNESS_DIR: javaHarness?.harnessDir ?? "",
           NEXUS_JAIL_FLAGS: jailFlags,
           NEXUS_TMP_FLAGS: tmpFlags,
           NEXUS_WORKDIR: runtime.workdir,

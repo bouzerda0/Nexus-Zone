@@ -19,13 +19,26 @@ import {
   validateWorkspaceFiles,
   WorkspaceValidationError,
 } from "./workspace.js";
-import { buildDockerRunInvocation } from "./docker-executor.js";
+import {
+  buildDockerRunInvocation,
+  buildWarmContainerStartArgs,
+  getWarmContainerName,
+  resolveDockerEnvironment,
+} from "./docker-executor.js";
+import {
+  detectJavaMainClass,
+  FAST_JAVA_JVM_FLAGS,
+  JAVAC_FAST_FLAGS,
+  JAVA_DIRECT_RUN_SCRIPT,
+  JAVA_FAST_TEST_SCRIPT,
+} from "./java-runner-utils.js";
 import {
   parseDirectRunOutput,
   parseGoOutput,
   parseJavaOutput,
   parseJsOutput,
   parseRustOutput,
+  sanitizeRunnerStderr,
 } from "./result-parser.js";
 import { ExecutionQueue, ExecutionQueueError } from "./queue.js";
 import { executeExerciseSubmission } from "./engine.js";
@@ -156,7 +169,7 @@ test("buildDockerRunInvocation includes strict sandbox security flags and offici
   assert.ok(inv.args.includes("1000:1000"));
   assert.ok(inv.args.includes("EXERCISE=adding"));
   assert.ok(
-    inv.args.some((a) => a === "type=bind,src=/tmp/nexus-piscine-exec/abc-123,dst=/jail/student,readonly")
+    inv.args.includes("/tmp/nexus-piscine-exec/abc-123:/jail/student:ro")
   );
 });
 
@@ -959,3 +972,529 @@ test("live OCI sandbox executes real official Java JUnit tests and ExerciseRunne
   assert.match(runRes.stdout, /OUT:Hello World !/);
 });
 
+test("resolveDockerEnvironment auto-detects DOCKER_HOST, rootless socket, and root socket", () => {
+  const explicit = resolveDockerEnvironment(
+    { DOCKER_HOST: "unix:///run/user/1000/docker.sock" },
+    1000,
+    () => false
+  );
+  assert.equal(explicit.dockerHost, "unix:///run/user/1000/docker.sock");
+  assert.equal(explicit.isRootless, true);
+
+  const rootless = resolveDockerEnvironment(
+    {},
+    1000,
+    (p) => p === "/run/user/1000/docker.sock"
+  );
+  assert.equal(rootless.dockerHost, "unix:///run/user/1000/docker.sock");
+  assert.equal(rootless.isRootless, true);
+
+  const rootful = resolveDockerEnvironment(
+    {},
+    1000,
+    (p) => p === "/var/run/docker.sock"
+  );
+  assert.equal(rootful.dockerHost, "unix:///var/run/docker.sock");
+  assert.equal(rootful.isRootless, false);
+});
+
+test("buildDockerRunInvocation supports paths with spaces, SELinux :Z, rootless userns, and Java run args", () => {
+  const runtime = getRuntimeSpec("java");
+  const inv = buildDockerRunInvocation({
+    runtime,
+    workspaceDir: "/tmp/my workspace/java ex",
+    exerciseSlug: "HelloWorld",
+    targetFile: "HelloWorld.java",
+    mode: "run",
+    runArgs: ["arg1", "arg 2"],
+    isRootless: true,
+    selinuxEnforcing: true,
+    javaMainClass: "com.zone01.Main",
+    containerId: "java-sp-1",
+  });
+
+  assert.ok(inv.args.includes("/tmp/my workspace/java ex:/jail/student:ro,Z"));
+  assert.equal(inv.args.includes("--user"), false);
+  assert.ok(inv.args.includes("--entrypoint"));
+  assert.ok(inv.args.includes("com.zone01.Main"));
+  assert.ok(inv.args.includes("arg1"));
+  assert.ok(inv.args.includes("arg 2"));
+});
+
+test("detectJavaMainClass handles packages, ignores comments, and detects student main classes", () => {
+  const withPkg = detectJavaMainClass([
+    {
+      relPath: "src/App.java",
+      content:
+        'package com.zone01.demo;\n// public static void main(String[] args)\npublic class App {\n  public static void main(String[] args) {\n    System.out.println("ok");\n  }\n}\n',
+    },
+  ]);
+  assert.equal(withPkg, "com.zone01.demo.App");
+
+  const withStubRunner = detectJavaMainClass([
+    {
+      relPath: "HelloWorld.java",
+      content:
+        'public class HelloWorld {\n  public static void main(String[] args) { System.out.println("direct"); }\n}\n',
+    },
+    {
+      relPath: "ExerciseRunner.java",
+      content:
+        'public class ExerciseRunner {\n    public static void main(String[] args) {\n        // Call your HelloWorld classes/methods here and click Run to see output.\n        System.out.println("Running HelloWorld...");\n    }\n}\n',
+    },
+  ]);
+  assert.equal(withStubRunner, "HelloWorld");
+});
+
+test("executeExerciseSubmission routes to RUNNER_MODE=local cleanly when host JDK is available", async () => {
+  let localCalled = false;
+  const res = await executeExerciseSubmission(
+    {
+      userKey: "local-u1",
+      exerciseName: "HelloWorld",
+      trackKey: "java",
+      language: "java",
+      mode: "run",
+      sourceCode:
+        'public class HelloWorld { public static void main(String[] args) { System.out.println("local-ok"); } }',
+    },
+    {
+      runnerModeOverride: "local",
+      probeLocal: async () => ({
+        available: true,
+        javaVersion: 'openjdk version "21"',
+        javacVersion: "javac 21",
+        reason: null,
+      }),
+      runLocal: async () => {
+        localCalled = true;
+        return {
+          exitCode: 0,
+          signal: null,
+          timedOut: false,
+          stdout: "local-ok\n",
+          stderr: "",
+          durationMs: 95,
+        };
+      },
+    }
+  );
+  assert.equal(localCalled, true);
+  assert.equal(res.runtimeMode, "local");
+  assert.equal(res.status, "Passed");
+  assert.match(res.stdout, /local-ok/);
+});
+
+test("live OCI sandbox Java run mode supports packages, UTF-8, CLI runArgs, and compile errors", async () => {
+  const pkgRun = await executeExerciseSubmission({
+    userKey: "live-java-pkg",
+    exerciseName: "HelloWorld",
+    trackKey: "java",
+    language: "java",
+    mode: "run",
+    files: {
+      "com/zone01/App.java":
+        'package com.zone01;\npublic class App {\n    public static void main(String[] args) {\n        System.out.println("UTF8:éà:" + String.join(",", args));\n    }\n}\n',
+    },
+    sourceCode: "",
+    runArgs: ["one", "two"],
+  });
+  assert.equal(pkgRun.runtimeMode, "oci-sandbox");
+  assert.equal(pkgRun.status, "Passed");
+  assert.match(pkgRun.stdout, /UTF8:.*one,two/);
+
+  const compileErrRun = await executeExerciseSubmission({
+    userKey: "live-java-run-err",
+    exerciseName: "HelloWorld",
+    trackKey: "java",
+    language: "java",
+    mode: "run",
+    sourceCode:
+      "public class HelloWorld {\n    public static String helloWorld() {\n        return missing;\n    }\n    public static void main(String[] args) {\n        System.out.println(helloWorld());\n    }\n}\n",
+  });
+  assert.equal(compileErrRun.status, "Compilation Error");
+  assert.ok(compileErrRun.compilationError);
+});
+
+test("RUNNER_MODE=local executes Java run & test workflows (pass, fail, compile error) and CLI spaces path", async () => {
+  const { probeLocalJava } = await import("./local-executor.js");
+  const { execFile } = await import("node:child_process");
+  const { promisify } = await import("node:util");
+  const execFileAsync = promisify(execFile);
+
+  const realHostProbe = await probeLocalJava();
+  const prevJavaHome = process.env.JAVA_HOME;
+  const prevRunnerMode = process.env.RUNNER_MODE;
+
+  let shimRoot: string | null = null;
+  let junitJarPath: string | null = null;
+
+  if (!realHostProbe.available) {
+    shimRoot = await fs.mkdtemp(path.join(os.tmpdir(), "nexus-jdk-shim "));
+    const binDir = path.join(shimRoot, "bin");
+    await fs.mkdir(binDir, { recursive: true });
+    junitJarPath = path.join(shimRoot, "junit-platform-console-standalone.jar");
+    await fs.writeFile(junitJarPath, "shim-jar", "utf8");
+
+    const javacShim = `#!/usr/bin/env node
+const fs = require("node:fs");
+const path = require("node:path");
+const args = process.argv.slice(2);
+if (args.includes("-version")) {
+  console.log("javac 21.0.5");
+  process.exit(0);
+}
+if (!args.includes("-encoding") || args[args.indexOf("-encoding") + 1] !== "UTF-8") {
+  console.error("missing -encoding UTF-8");
+  process.exit(2);
+}
+const dIdx = args.indexOf("-d");
+const outDir = dIdx >= 0 ? args[dIdx + 1] : ".";
+let sources = [];
+for (let i = 0; i < args.length; i++) {
+  if (args[i] === "-encoding" || args[i] === "-d" || args[i] === "-cp") { i++; continue; }
+  if (args[i].startsWith("@")) {
+    const list = fs.readFileSync(args[i].slice(1), "utf8").split(/\\r?\\n/).filter(Boolean);
+    for (const item of list) sources.push(item.replace(/^"|"$/g, ""));
+  } else if (args[i].endsWith(".java")) {
+    sources.push(args[i]);
+  }
+}
+for (const src of sources) {
+  const content = fs.readFileSync(src, "utf8");
+  if (content.includes("int x = ;") || content.includes("missing")) {
+    console.error(path.basename(src) + ":1: error: cannot find symbol");
+    process.exit(1);
+  }
+  fs.mkdirSync(outDir, { recursive: true });
+  fs.writeFileSync(path.join(outDir, path.basename(src) + ".compiled"), content, "utf8");
+}
+`;
+    const javaShim = `#!/usr/bin/env node
+const fs = require("node:fs");
+const path = require("node:path");
+const args = process.argv.slice(2);
+if (args.includes("-version")) {
+  console.error('openjdk version "21.0.5"');
+  process.exit(0);
+}
+if (args.includes("-jar")) {
+  const cpIdx = args.indexOf("--class-path");
+  const cp = cpIdx >= 0 ? args[cpIdx + 1].split(path.delimiter)[0] : ".";
+  const studentFiles = fs.readdirSync(cp).filter((f) => f.endsWith(".compiled") && !f.endsWith("_test.java.compiled") && !f.endsWith("Test.java.compiled"));
+  const combined = studentFiles.map((f) => fs.readFileSync(path.join(cp, f), "utf8")).join("\\n");
+  if (combined.includes("Hello World !")) {
+    console.log("[         1 tests successful      ]");
+    console.log("[         0 tests failed          ]");
+    process.exit(0);
+  }
+  console.log("[         0 tests successful      ]");
+  console.log("[         1 tests failed          ]");
+  console.log("Failures:\\n  1) helloWorld() -> AssertionFailedError: expected: <Hello World !>");
+  process.exit(1);
+}
+const cpIdx = args.indexOf("-cp");
+const outDir = cpIdx >= 0 ? args[cpIdx + 1] : ".";
+const mainClass = cpIdx >= 0 ? args[cpIdx + 2] : args[0];
+const runArgs = cpIdx >= 0 ? args.slice(cpIdx + 3) : args.slice(1);
+const compiled = fs.readdirSync(outDir).map((f) => fs.readFileSync(path.join(outDir, f), "utf8")).join("\\n");
+if (compiled.includes("IllegalStateException")) {
+  console.error('Exception in thread "main" java.lang.IllegalStateException: boom');
+  process.exit(1);
+}
+if (mainClass === "com.demo.Greeting") {
+  console.log("LOCAL:" + runArgs.join("|"));
+  process.exit(0);
+}
+console.log("CLI:Hello World !:" + runArgs.join(","));
+`;
+    await fs.writeFile(path.join(binDir, "javac"), javacShim, { mode: 0o755 });
+    await fs.writeFile(path.join(binDir, "java"), javaShim, { mode: 0o755 });
+    process.env.JAVA_HOME = shimRoot;
+    process.env.JUNIT_PLATFORM_CONSOLE_JAR = junitJarPath;
+  }
+
+  process.env.RUNNER_MODE = "local";
+
+  try {
+    const localRunPass = await executeExerciseSubmission({
+      userKey: "live-local-java",
+      exerciseName: "HelloWorld",
+      trackKey: "java",
+      language: "java",
+      mode: "run",
+      files: {
+        "com/demo/Greeting.java":
+          'package com.demo;\npublic class Greeting {\n    public static void main(String[] args) {\n        System.out.println("LOCAL:" + String.join("|", args));\n    }\n}\n',
+      },
+      sourceCode: "",
+      runArgs: ["alpha", "beta"],
+    });
+    assert.equal(localRunPass.runtimeMode, "local");
+    assert.equal(localRunPass.status, "Passed");
+    assert.match(localRunPass.stdout, /LOCAL:alpha\|beta/);
+
+    const localRunErr = await executeExerciseSubmission({
+      userKey: "live-local-java",
+      exerciseName: "HelloWorld",
+      trackKey: "java",
+      language: "java",
+      mode: "run",
+      sourceCode:
+        'public class HelloWorld { public static void main(String[] a) { throw new IllegalStateException("boom"); } }',
+    });
+    assert.equal(localRunErr.runtimeMode, "local");
+    assert.equal(localRunErr.status, "Failed");
+    assert.match(localRunErr.stderr + localRunErr.stdout, /IllegalStateException: boom/);
+
+    const localCompileErr = await executeExerciseSubmission({
+      userKey: "live-local-java",
+      exerciseName: "HelloWorld",
+      trackKey: "java",
+      language: "java",
+      mode: "run",
+      sourceCode:
+        "public class HelloWorld { public static void main(String[] a) { int x = ; } }",
+    });
+    assert.equal(localCompileErr.runtimeMode, "local");
+    assert.equal(localCompileErr.status, "Compilation Error");
+
+    const localTestPass = await executeExerciseSubmission({
+      userKey: "live-local-java",
+      exerciseName: "HelloWorld",
+      trackKey: "java",
+      language: "java",
+      mode: "submit",
+      sourceCode:
+        'public class HelloWorld { public static String helloWorld() { return "Hello World !"; } }',
+    });
+    assert.equal(localTestPass.runtimeMode, "local");
+    assert.equal(localTestPass.status, "Passed");
+    assert.equal(localTestPass.summary.passed, 1);
+
+    const localTestFail = await executeExerciseSubmission({
+      userKey: "live-local-java",
+      exerciseName: "HelloWorld",
+      trackKey: "java",
+      language: "java",
+      mode: "submit",
+      sourceCode:
+        'public class HelloWorld { public static String helloWorld() { return "Bad"; } }',
+    });
+    assert.equal(localTestFail.runtimeMode, "local");
+    assert.equal(localTestFail.status, "Failed");
+    assert.equal(localTestFail.summary.failed, 1);
+
+    const spaceRoot = await fs.mkdtemp(path.join(os.tmpdir(), "java space exercise "));
+    try {
+      const passFile = path.join(spaceRoot, "HelloWorld.java");
+      await fs.writeFile(
+        passFile,
+        'public class HelloWorld {\n  public static String helloWorld() { return "Hello World !"; }\n  public static void main(String[] args) { System.out.println("CLI:" + helloWorld() + ":" + String.join(",", args)); }\n}\n',
+        "utf8"
+      );
+
+      const cliRun = await execFileAsync(
+        "bash",
+        ["scripts/piscine-java.sh", "run", spaceRoot, "arg1", "arg 2"],
+        { env: { ...process.env, RUNNER_MODE: "local" } }
+      );
+      assert.match(cliRun.stdout, /CLI:Hello World !:arg1,arg 2/);
+
+      const cliTest = await execFileAsync(
+        "bash",
+        ["scripts/piscine-java.sh", "test", spaceRoot, "HelloWorld"],
+        { env: { ...process.env, RUNNER_MODE: "local" } }
+      );
+      assert.match(cliTest.stdout, /1 tests successful/);
+
+      await fs.writeFile(
+        passFile,
+        'public class HelloWorld { public static String helloWorld() { return "Wrong"; } }\n',
+        "utf8"
+      );
+      await assert.rejects(() =>
+        execFileAsync(
+          "bash",
+          ["scripts/piscine-java.sh", "test", spaceRoot, "HelloWorld"],
+          { env: { ...process.env, RUNNER_MODE: "local" } }
+        )
+      );
+    } finally {
+      await fs.rm(spaceRoot, { recursive: true, force: true });
+    }
+  } finally {
+    if (shimRoot) {
+      await fs.rm(shimRoot, { recursive: true, force: true }).catch(() => {});
+    }
+    if (junitJarPath) {
+      delete process.env.JUNIT_PLATFORM_CONSOLE_JAR;
+    }
+    if (prevJavaHome === undefined) {
+      delete process.env.JAVA_HOME;
+    } else {
+      process.env.JAVA_HOME = prevJavaHome;
+    }
+    if (prevRunnerMode === undefined) {
+      delete process.env.RUNNER_MODE;
+    } else {
+      process.env.RUNNER_MODE = prevRunnerMode;
+    }
+  }
+});
+
+test("Docker warm container and fast Java invocation flags are properly constructed", () => {
+  const javaRuntime = getRuntimeSpec("java");
+  assert.equal(getWarmContainerName("java"), "nexus-warm-java");
+  assert.ok(javaRuntime.timeoutMs <= 20_000);
+
+  const warmArgs = buildWarmContainerStartArgs({
+    runtime: javaRuntime,
+    isRootless: true,
+    pullNever: true,
+  });
+  assert.ok(warmArgs.includes("--pull=never"));
+  assert.ok(warmArgs.includes("--network=none"));
+  assert.ok(warmArgs.includes("nexus-warm-java"));
+  assert.ok(!warmArgs.includes("--user"));
+
+  const submitInv = buildDockerRunInvocation({
+    runtime: javaRuntime,
+    workspaceDir: "/tmp/ws-test",
+    exerciseSlug: "HelloWorld",
+    targetFile: "HelloWorld/HelloWorld.java",
+    mode: "submit",
+    pullNever: true,
+  });
+  assert.ok(submitInv.args.includes("--pull=never"));
+  assert.ok(submitInv.args.includes(JAVA_FAST_TEST_SCRIPT));
+  assert.ok(JAVA_FAST_TEST_SCRIPT.includes("-XX:TieredStopAtLevel=1"));
+  assert.ok(JAVA_DIRECT_RUN_SCRIPT.includes("< /dev/null"));
+  assert.ok(FAST_JAVA_JVM_FLAGS.includes("-XX:TieredStopAtLevel=1"));
+  assert.ok(JAVAC_FAST_FLAGS.includes("-J-XX:TieredStopAtLevel=1"));
+});
+
+test("parseJavaOutput classifies direct javac error summary as Compilation Error", () => {
+  const parsed = parseJavaOutput({
+    exitCode: 1,
+    signal: null,
+    timedOut: false,
+    stdout: "",
+    stderr: "/jail/student/HelloWorld/HelloWorld.java:3: error: ';' expected\n  return \"Hello World !\"\n                         ^\n1 error\n",
+    durationMs: 120,
+  });
+  assert.equal(parsed.status, "Compilation Error");
+  assert.ok(parsed.compilationError);
+});
+
+test("SuiteExecutionManager runs exercises concurrently and preserves ordered results", async () => {
+  const manager = new SuiteExecutionManager();
+  let concurrentPeak = 0;
+  let activeNow = 0;
+
+  const initial = manager.createAndStartSuite({
+    userKey: "suite-concurrency-user",
+    scope: "quest",
+    suiteName: "Java Quest 1",
+    trackKey: "java",
+    language: "java",
+    exercises: [
+      { objectId: 1, exerciseName: "HelloWorld", expectedFiles: ["HelloWorld/HelloWorld.java"] },
+      { objectId: 2, exerciseName: "IntOperations", expectedFiles: ["IntOperations/IntOperations.java"] },
+      { objectId: 3, exerciseName: "IsEven", expectedFiles: ["IsEven/IsEven.java"] },
+      { objectId: 4, exerciseName: "StringConcat", expectedFiles: ["StringConcat/StringConcat.java"] },
+    ],
+    loadSavedWorkspaces: async () =>
+      new Map([
+        ["HelloWorld", { files: { "HelloWorld.java": "class HelloWorld {}" }, activeFile: "HelloWorld.java" }],
+        ["IntOperations", { files: { "IntOperations.java": "class IntOperations {}" }, activeFile: "IntOperations.java" }],
+        ["IsEven", { files: { "IsEven.java": "class IsEven {}" }, activeFile: "IsEven.java" }],
+      ]),
+    executeExercise: async (opts) => {
+      activeNow += 1;
+      concurrentPeak = Math.max(concurrentPeak, activeNow);
+      await new Promise((r) => setTimeout(r, 40));
+      activeNow -= 1;
+      return {
+        jobId: `j-${opts.exerciseSlug}`,
+        exerciseName: opts.exerciseName,
+        exerciseSlug: opts.exerciseSlug,
+        language: "java",
+        mode: "submit",
+        runtimeMode: "oci-sandbox",
+        status: "Passed",
+        queuePosition: null,
+        durationMs: 40,
+        summary: { total: 1, passed: 1, failed: 0, ignored: 0 },
+        tests: [{ name: `${opts.exerciseSlug}Test`, status: "passed", message: null }],
+        compilationError: null,
+        runtimeError: null,
+        internalMessage: null,
+        stdout: "",
+        stderr: "",
+        createdAt: new Date().toISOString(),
+        finishedAt: new Date().toISOString(),
+      };
+    },
+  });
+
+  assert.equal(initial.status, "Running");
+
+  let finalResult = initial;
+  for (let i = 0; i < 40; i++) {
+    await new Promise((r) => setTimeout(r, 25));
+    const cur = manager.getSuiteJob(initial.suiteJobId, "suite-concurrency-user");
+    if (cur && cur.status !== "Running") {
+      finalResult = cur;
+      break;
+    }
+  }
+
+  assert.ok(concurrentPeak >= 2, `Expected concurrent execution (>=2), got ${concurrentPeak}`);
+  assert.equal(finalResult.status, "Failed");
+  assert.equal(finalResult.completedExercises, 4);
+  assert.equal(finalResult.passedExercises, 3);
+  assert.equal(finalResult.notSubmittedExercises, 1);
+  assert.deepEqual(
+    finalResult.exercises.map((e) => e.exerciseSlug),
+    ["HelloWorld", "IntOperations", "IsEven", "StringConcat"]
+  );
+  assert.equal(finalResult.exercises[3].status, "Not Submitted");
+});
+
+test("Live OCI sandbox Java fails fast on Scanner(System.in) without waiting for timeout", async (t) => {
+  const probe = await import("./oci-sandbox.js").then((m) => m.probeOciSandbox());
+  if (!probe.available) {
+    t.skip("Live OCI Java sandbox not active in this environment");
+    return;
+  }
+
+  const started = Date.now();
+  const res = await executeExerciseSubmission({
+    userKey: "live-scanner-fast-fail",
+    exerciseName: "HelloWorld",
+    trackKey: "java",
+    language: "java",
+    mode: "run",
+    sourceCode:
+      'import java.util.Scanner;\npublic class HelloWorld {\n  public static void main(String[] args) {\n    Scanner sc = new Scanner(System.in);\n    System.out.println(sc.nextLine());\n  }\n}\n',
+  });
+  const elapsed = Date.now() - started;
+  assert.equal(res.status, "Failed");
+  assert.ok(elapsed < 5000, `Scanner should fail fast (<5s), took ${elapsed}ms`);
+});
+
+test("sanitizeRunnerStderr strips JVM JAVA_TOOL_OPTIONS boilerplate while preserving genuine stderr", () => {
+  assert.equal(
+    sanitizeRunnerStderr(
+      "Picked up JAVA_TOOL_OPTIONS: -Djava.io.tmpdir=/jail/.tmp\nPicked up JAVA_TOOL_OPTIONS: -Djava.io.tmpdir=/jail/.tmp\n"
+    ),
+    ""
+  );
+  assert.equal(
+    sanitizeRunnerStderr(
+      "Picked up JAVA_TOOL_OPTIONS: -Djava.io.tmpdir=/jail/.tmp\nHelloWorld.java:4: error: ';' expected\n"
+    ),
+    "HelloWorld.java:4: error: ';' expected\n"
+  );
+});

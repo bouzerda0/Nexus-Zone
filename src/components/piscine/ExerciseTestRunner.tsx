@@ -30,6 +30,7 @@ import {
   Save,
   Send,
   Terminal,
+  Trash2,
   X,
   XCircle,
 } from "lucide-react";
@@ -61,7 +62,7 @@ interface ExerciseTestRunnerProps {
 type OutputTab = "output" | "tests" | "errors" | "stderr" | "history";
 type EditorFileTab = "solution" | "main";
 
-const EDITOR_SPLIT_STORAGE_KEY = "nexus_piscine_editor_split_v1";
+const EDITOR_SPLIT_STORAGE_KEY = "nexus_piscine_editor_split_v2";
 
 const LANGUAGE_LABELS: Record<RunnerLanguage, string> = {
   rust: "Rust",
@@ -273,10 +274,15 @@ export function ExerciseTestRunner({
   className = "",
 }: ExerciseTestRunnerProps) {
   const editorId = useId();
+  const boxMeasureRef = useRef<HTMLDivElement>(null);
   const splitBodyRef = useRef<HTMLDivElement>(null);
+  const terminalScrollRef = useRef<HTMLDivElement>(null);
   const verifiedShownForJobRef = useRef<string | null>(null);
   const hasUserEditedRef = useRef(false);
   const dbHydratedKeyRef = useRef<string | null>(null);
+  const triggerLockRef = useRef(false);
+  const pollCountRef = useRef(0);
+  const [boxSize, setBoxSize] = useState({ width: 0, height: 0 });
 
   const [sourceCode, setSourceCode] = useState("");
   const [mainCode, setMainCode] = useState("");
@@ -324,7 +330,7 @@ export function ExerciseTestRunner({
     } catch {
       // ignore
     }
-    return 60;
+    return 54;
   });
 
   const descriptorQuery = trpc.piscineRunner.getDescriptor.useQuery(
@@ -592,6 +598,21 @@ export function ExerciseTestRunner({
     }
   }, [editorPct]);
 
+  // Measure actual box dimensions so toolbar, tabs, status strip, and split respond to resizing
+  useEffect(() => {
+    const el = boxMeasureRef.current;
+    if (!el || typeof ResizeObserver === "undefined") return;
+    const update = () => {
+      const w = Math.round(el.clientWidth);
+      const h = Math.round(el.clientHeight);
+      setBoxSize((prev) => (prev.width === w && prev.height === h ? prev : { width: w, height: h }));
+    };
+    update();
+    const ro = new ResizeObserver(update);
+    ro.observe(el);
+    return () => ro.disconnect();
+  }, [descriptor?.supported]);
+
   // Close Verified modal or Expanded Editor on Escape key
   useEffect(() => {
     if (!verifiedModalData && !isExpanded) return;
@@ -607,12 +628,15 @@ export function ExerciseTestRunner({
 
   const enqueueMutation = trpc.piscineRunner.enqueueRun.useMutation({
     onSuccess: (queuedJob) => {
+      triggerLockRef.current = false;
+      pollCountRef.current = 0;
       setSubmitError(null);
       setLatestResult(queuedJob);
       setActiveJobId(queuedJob.jobId);
       setDrawerCollapsed(false);
     },
     onError: (err) => {
+      triggerLockRef.current = false;
       setSubmitError(err.message || "Unable to submit code for execution.");
       setDrawerCollapsed(false);
       setActiveOutputTab("errors");
@@ -629,7 +653,10 @@ export function ExerciseTestRunner({
       refetchInterval: (query) => {
         const st = query.state.data?.status;
         if (st && st !== "Queued" && st !== "Running") return false;
-        return 400;
+        pollCountRef.current += 1;
+        if (pollCountRef.current <= 12) return 120;
+        if (pollCountRef.current <= 30) return 250;
+        return 450;
       },
       retry: 1,
     }
@@ -638,6 +665,7 @@ export function ExerciseTestRunner({
   useEffect(() => {
     if (!jobStatusQuery.data) return;
     const next = jobStatusQuery.data;
+    if (activeJobId && next.jobId !== activeJobId) return;
     setLatestResult(next);
 
     const effectiveMode = next.mode ?? lastTriggerMode ?? "submit";
@@ -676,7 +704,16 @@ export function ExerciseTestRunner({
         total,
       });
     }
-  }, [jobStatusQuery.data, lastTriggerMode, elapsedSeconds, trpcUtils]);
+  }, [jobStatusQuery.data, activeJobId, lastTriggerMode, elapsedSeconds, trpcUtils]);
+
+  useEffect(() => {
+    if (drawerCollapsed || !terminalScrollRef.current) return;
+    if (activeOutputTab === "output") {
+      terminalScrollRef.current.scrollTop = terminalScrollRef.current.scrollHeight;
+    } else {
+      terminalScrollRef.current.scrollTop = 0;
+    }
+  }, [latestResult, submitError, activeOutputTab, drawerCollapsed]);
 
   const currentStatus: ExecutionStatus = enqueueMutation.isPending
     ? "Queued"
@@ -774,6 +811,14 @@ export function ExerciseTestRunner({
       const bodyRect = splitBodyRef.current.getBoundingClientRect();
       if (bodyRect.height <= 0) return;
 
+      const handle = e.currentTarget;
+      const pointerId = e.pointerId;
+      try {
+        handle.setPointerCapture?.(pointerId);
+      } catch {
+        // ignore if unsupported
+      }
+
       const startY = e.clientY;
       const startPct = editorPct;
       setIsDraggingSplit(true);
@@ -785,21 +830,28 @@ export function ExerciseTestRunner({
 
       const handleMove = (ev: PointerEvent) => {
         const dyPct = ((ev.clientY - startY) / bodyRect.height) * 100;
-        const nextPct = Math.min(84, Math.max(24, Number((startPct + dyPct).toFixed(1))));
+        const nextPct = Math.min(74, Math.max(22, Number((startPct + dyPct).toFixed(1))));
         setEditorPct(nextPct);
         setDrawerCollapsed(false);
       };
 
       const handleUp = () => {
+        try {
+          handle.releasePointerCapture?.(pointerId);
+        } catch {
+          // ignore
+        }
         setIsDraggingSplit(false);
         document.body.style.cursor = prevCursor;
         document.body.style.userSelect = prevSelect;
         window.removeEventListener("pointermove", handleMove);
         window.removeEventListener("pointerup", handleUp);
+        window.removeEventListener("pointercancel", handleUp);
       };
 
       window.addEventListener("pointermove", handleMove);
       window.addEventListener("pointerup", handleUp);
+      window.addEventListener("pointercancel", handleUp);
     },
     [editorPct]
   );
@@ -807,7 +859,16 @@ export function ExerciseTestRunner({
   const handleCopyOutput = async () => {
     let text = "";
     if (activeOutputTab === "output") {
-      text = [latestResult?.stdout, latestResult?.stderr].filter(Boolean).join("\n");
+      text = [
+        latestResult?.stdout,
+        latestResult?.stderr,
+        latestResult?.compilationError,
+        latestResult?.runtimeError,
+        latestResult?.internalMessage,
+        submitError,
+      ]
+        .filter(Boolean)
+        .join("\n");
     } else if (activeOutputTab === "stderr") {
       text = latestResult?.stderr || "";
     } else if (activeOutputTab === "errors") {
@@ -945,6 +1006,9 @@ export function ExerciseTestRunner({
   };
 
   const triggerExecution = (mode: ExecutionMode) => {
+    if (isBusy || triggerLockRef.current) return;
+    triggerLockRef.current = true;
+    pollCountRef.current = 0;
     setSubmitError(null);
     setLastTriggerMode(mode);
     setDrawerCollapsed(false);
@@ -1028,18 +1092,34 @@ export function ExerciseTestRunner({
       latestResult?.internalMessage
   );
 
+  const javaRunClass = (shortMainName || shortPrimaryName).replace(/\.java$/, "");
+
   const runPrefix =
     language === "rust"
       ? "cargo run --"
       : language === "go"
       ? "go run --"
       : language === "java"
-      ? "java ExerciseRunner --"
-      : `node ${shortPrimaryName} --`;
+      ? `java ${javaRunClass}`
+      : `node ${shortPrimaryName}`;
+
+  const executedCommandLine =
+    currentMode === "submit"
+      ? language === "java"
+        ? `junit-runner --exercise ${descriptor.exerciseSlug}`
+        : `test-runner --exercise ${descriptor.exerciseSlug}`
+      : `${runPrefix}${cliArgsText.trim() ? ` ${cliArgsText.trim()}` : ""}`;
+
+  const boxW = boxSize.width;
+  const boxH = boxSize.height;
+  const isNarrowBox = boxW > 0 && boxW < 450;
+  const isCompactBox = boxW > 0 && boxW < 560;
+  const isWideBox = boxW >= 720;
+  const isShortBox = boxH > 0 && boxH < 460;
 
   const ideContainerClass = isExpanded
     ? "fixed inset-3 sm:inset-5 z-50 flex flex-col overflow-hidden shadow-[0_24px_80px_rgba(2,6,23,0.65)]"
-    : `overflow-hidden min-h-[540px] lg:flex-1 ${className}`;
+    : `flex flex-col overflow-hidden h-full min-h-0 flex-1 ${className}`;
 
   const ideCard = (
     <PiscineGlassCard
@@ -1049,8 +1129,17 @@ export function ExerciseTestRunner({
       onFocusCapture={handleContainerFocus}
       onBlurCapture={handleContainerBlur}
     >
+      <div
+        ref={boxMeasureRef}
+        data-box-width={boxW || undefined}
+        className="flex-1 min-h-0 flex flex-col"
+      >
       {/* Top IDE Action Toolbar */}
-      <div className="px-3.5 py-2.5 border-b border-slate-200/70 dark:border-white/[0.08] flex flex-wrap items-center justify-between gap-2 shrink-0">
+      <div
+        className={`${
+          isCompactBox ? "px-3 py-2" : "px-3.5 py-2.5"
+        } border-b border-slate-200/70 dark:border-white/[0.08] flex flex-wrap items-center justify-between gap-2 shrink-0`}
+      >
         <div className="flex items-center gap-2 min-w-0">
           <Terminal
             size={14}
@@ -1075,7 +1164,7 @@ export function ExerciseTestRunner({
                 ? "Active coding timer running (click to pause)"
                 : "Focus editor to run timer (click to resume)"
             }
-            className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg text-xs font-mono tabular-nums border transition-colors cursor-pointer shrink-0 ${
+            className={`inline-flex items-center gap-1.5 px-2 py-1 rounded-lg text-xs font-mono tabular-nums border transition-colors cursor-pointer shrink-0 ${
               isTimerTicking
                 ? "bg-cyan-500/10 border-cyan-500/30 text-cyan-700 dark:text-cyan-300"
                 : "bg-white/50 dark:bg-slate-950/40 border-slate-200/80 dark:border-white/10 text-slate-500 dark:text-slate-400"
@@ -1091,7 +1180,11 @@ export function ExerciseTestRunner({
           </button>
         </div>
 
-        <div className="flex items-center gap-1.5 flex-wrap shrink-0">
+        <div
+          className={`flex items-center gap-1.5 flex-wrap justify-end min-w-0 ${
+            isWideBox ? "w-auto" : "w-full"
+          }`}
+        >
           {language === "java" && (
             <button
               type="button"
@@ -1099,10 +1192,12 @@ export function ExerciseTestRunner({
               disabled={isBusy}
               title="Format Java indentation"
               data-testid="format-code-btn"
-              className={`${PISCINE_BTN_SECONDARY} py-1.5 px-2.5`}
+              className={`${PISCINE_BTN_SECONDARY} ${
+                isNarrowBox ? "py-1.5 px-2" : "py-1.5 px-2.5"
+              }`}
             >
               <Braces size={12} aria-hidden="true" />
-              <span className="hidden sm:inline">Format</span>
+              {!isNarrowBox && <span>Format</span>}
             </button>
           )}
 
@@ -1112,26 +1207,33 @@ export function ExerciseTestRunner({
             disabled={saveWorkspaceMutation.isPending || !isDirty}
             title="Save workspace (Ctrl+S)"
             data-testid="save-workspace-btn"
-            className={`${PISCINE_BTN_SECONDARY} py-1.5 px-2.5`}
+            className={`${PISCINE_BTN_SECONDARY} ${
+              isNarrowBox ? "py-1.5 px-2" : "py-1.5 px-2.5"
+            }`}
           >
             {saveWorkspaceMutation.isPending ? (
               <Loader2 size={12} className="animate-spin" aria-hidden="true" />
             ) : (
               <Save size={12} aria-hidden="true" />
             )}
-            <span className="hidden sm:inline">
-              {saveWorkspaceMutation.isPending ? "Saving..." : isDirty ? "Save" : "Saved"}
-            </span>
+            {!isNarrowBox && (
+              <span>
+                {saveWorkspaceMutation.isPending ? "Saving..." : isDirty ? "Save" : "Saved"}
+              </span>
+            )}
           </button>
 
           <button
             type="button"
             onClick={handleReset}
             disabled={isBusy}
-            className={`${PISCINE_BTN_SECONDARY} py-1.5 px-2.5`}
+            title="Reset workspace to starter code"
+            className={`${PISCINE_BTN_SECONDARY} ${
+              isNarrowBox ? "py-1.5 px-2" : "py-1.5 px-2.5"
+            }`}
           >
             <RotateCcw size={12} aria-hidden="true" />
-            <span className="hidden sm:inline">Reset</span>
+            {!isNarrowBox && <span>Reset</span>}
           </button>
 
           <button
@@ -1154,7 +1256,7 @@ export function ExerciseTestRunner({
             onClick={() => triggerExecution("run")}
             disabled={isBusy || !hasSubmittableCode}
             title="Run main output (Ctrl+Enter)"
-            className={`${PISCINE_BTN_SECONDARY} py-1.5 px-3 border-cyan-500/35 text-cyan-700 dark:text-cyan-300 hover:border-cyan-500/60`}
+            className="inline-flex items-center justify-center gap-1.5 rounded-xl px-2.5 py-1.5 text-xs font-semibold border border-cyan-500/45 bg-cyan-500/12 text-cyan-700 dark:text-cyan-300 hover:bg-cyan-500/20 hover:border-cyan-400/70 transition-colors cursor-pointer disabled:opacity-45 disabled:cursor-not-allowed whitespace-nowrap shrink-0"
           >
             {isBusy && lastTriggerMode === "run" ? (
               <Loader2 size={12} className="animate-spin" aria-hidden="true" />
@@ -1192,9 +1294,9 @@ export function ExerciseTestRunner({
         </div>
       )}
 
-      {/* Editor File Tabs Bar */}
-      <div className="px-3.5 border-b border-slate-200/70 dark:border-white/[0.08] bg-slate-50/60 dark:bg-slate-950/45 flex items-center justify-between gap-2 shrink-0 overflow-x-auto">
-        <div className="flex items-center min-w-0">
+      {/* Editor File Tabs Bar (dedicated scrollable strip — zero collision with metadata) */}
+      <div className="px-3 border-b border-slate-200/70 dark:border-white/[0.08] bg-slate-50/60 dark:bg-slate-950/45 flex items-center justify-between gap-2 shrink-0 min-w-0">
+        <div className="flex-1 min-w-0 flex items-center overflow-x-auto">
           {supportsMultiFile ? (
             <>
               {orderedFileNames.map((fileName) => {
@@ -1215,7 +1317,9 @@ export function ExerciseTestRunner({
                       type="button"
                       onClick={() => setActiveFileName(fileName)}
                       data-testid={testId}
-                      className={`inline-flex items-center gap-1.5 px-3 py-2 border-b-2 text-xs font-mono font-medium transition-colors cursor-pointer min-w-0 shrink-0 ${
+                      className={`inline-flex items-center gap-1.5 ${
+                        isNarrowBox ? "px-2.5 py-1.5" : "px-3 py-2"
+                      } border-b-2 text-xs font-mono font-medium transition-colors cursor-pointer min-w-0 shrink-0 ${
                         isActive
                           ? "border-cyan-500 text-slate-900 dark:text-slate-100 bg-white/50 dark:bg-white/[0.04]"
                           : "border-transparent text-slate-500 dark:text-slate-400 hover:text-slate-800 dark:hover:text-slate-200"
@@ -1382,44 +1486,11 @@ export function ExerciseTestRunner({
           )}
         </div>
 
-        <div className="flex items-center gap-2 text-[11px] text-slate-500 dark:text-slate-400 tabular-nums shrink-0">
-          {saveWorkspaceMutation.isPending ? (
-            <span className="text-cyan-600 dark:text-cyan-400 font-medium hidden sm:inline">
-              Saving...
-            </span>
-          ) : saveError ? (
-            <span
-              className="text-amber-600 dark:text-amber-400 font-medium hidden sm:inline"
-              title={saveError}
-            >
-              Local only
-            </span>
-          ) : isDirty ? (
-            <span className="text-amber-600 dark:text-amber-400 font-medium hidden sm:inline">
-              Unsaved
-            </span>
-          ) : (
-            <span className="text-emerald-600 dark:text-emerald-400 font-medium hidden sm:inline">
-              {formatSavedClock(lastSavedAt)}
-            </span>
-          )}
-          <span className="hidden sm:inline" aria-hidden="true">
-            ·
+        {!isNarrowBox && (
+          <span className="inline-flex items-center pl-2.5 border-l border-slate-200/70 dark:border-white/[0.08] text-[11px] font-mono text-slate-500 dark:text-slate-400 shrink-0">
+            {languageLabel}
           </span>
-          <span data-testid="editor-cursor-pos" className="hidden sm:inline font-mono">
-            Ln {cursorPos.line}, Col {cursorPos.column}
-          </span>
-          <span className="hidden sm:inline" aria-hidden="true">
-            ·
-          </span>
-          <span>{languageLabel}</span>
-          <span aria-hidden="true">·</span>
-          <span>{lineCount} lines</span>
-          <span className="hidden md:inline" aria-hidden="true">
-            ·
-          </span>
-          <span className="hidden md:inline">{byteSize} B</span>
-        </div>
+        )}
       </div>
 
       {newFileError && (
@@ -1431,16 +1502,18 @@ export function ExerciseTestRunner({
       {/* Vertically Resizable IDE Split: Code Editor (Top) + Output Drawer (Bottom) */}
       <div
         ref={splitBodyRef}
+        style={{ ["--editor-pct" as string]: `${editorPct}%` }}
         className="flex-1 min-h-0 flex flex-col overflow-hidden"
       >
         {/* Line-Numbered Colorized Code Editor */}
         <div
-          style={
+          className={
             drawerCollapsed
-              ? { flex: "1 1 0%" }
-              : { height: `${editorPct}%` }
+              ? "flex-1 min-h-[140px] flex bg-[#0b101b] text-slate-100 overflow-hidden"
+              : `[flex-basis:var(--editor-pct)] grow-0 shrink ${
+                  isShortBox ? "min-h-[84px]" : "min-h-[110px]"
+                } flex bg-[#0b101b] text-slate-100 overflow-hidden`
           }
-          className="min-h-[150px] flex bg-[#0b101b] text-slate-100 overflow-hidden"
         >
           <label htmlFor={editorId} className="sr-only">
             Source code for {activeFilePathLabel}
@@ -1467,6 +1540,53 @@ export function ExerciseTestRunner({
           />
         </div>
 
+        {/* Slim Editor Status Strip (cleanly separated from File Tabs — zero overlap) */}
+        <div className="px-3 py-1 bg-[#090d16] border-t border-white/[0.06] flex items-center justify-between gap-2 text-[11px] font-mono text-slate-400 tabular-nums shrink-0 min-w-0">
+          <div className="flex items-center gap-2 min-w-0">
+            <span className="truncate text-slate-300" title={activeFilePathLabel}>
+              {activeFilePathLabel}
+            </span>
+            <span aria-hidden="true" className="text-slate-600">
+              ·
+            </span>
+            {saveWorkspaceMutation.isPending ? (
+              <span className="text-cyan-400 font-medium shrink-0">Saving...</span>
+            ) : saveError ? (
+              <span className="text-amber-400 font-medium shrink-0" title={saveError}>
+                Local only
+              </span>
+            ) : isDirty ? (
+              <span className="text-amber-400 font-medium shrink-0">Unsaved</span>
+            ) : (
+              <span className="text-emerald-400 font-medium shrink-0">
+                {formatSavedClock(lastSavedAt)}
+              </span>
+            )}
+          </div>
+
+          <div className="flex items-center gap-2 shrink-0">
+            <span data-testid="editor-cursor-pos">
+              Ln {cursorPos.line}, Col {cursorPos.column}
+            </span>
+            {!isNarrowBox && (
+              <>
+                <span className="text-slate-600" aria-hidden="true">
+                  ·
+                </span>
+                <span>{lineCount} lines</span>
+              </>
+            )}
+            {!isCompactBox && (
+              <>
+                <span className="text-slate-600" aria-hidden="true">
+                  ·
+                </span>
+                <span>{byteSize} B</span>
+              </>
+            )}
+          </div>
+        </div>
+
         {/* Horizontal Resize Splitter (Editor <-> Output Drawer) */}
         <div
           role="separator"
@@ -1475,11 +1595,11 @@ export function ExerciseTestRunner({
           data-testid="splitter-editor-output"
           onPointerDown={startVerticalSplitDrag}
           onDoubleClick={() => {
-            setEditorPct(60);
+            setEditorPct(54);
             setDrawerCollapsed(false);
           }}
           title="Drag to resize editor and output (double-click to reset)"
-          className="h-2.5 shrink-0 cursor-row-resize border-y border-slate-200/70 dark:border-white/[0.08] bg-slate-100/70 dark:bg-slate-900/70 flex items-center justify-center group select-none"
+          className="flex h-2.5 shrink-0 cursor-row-resize touch-none border-y border-slate-200/70 dark:border-white/[0.08] bg-slate-100/70 dark:bg-slate-900/70 items-center justify-center group select-none"
         >
           <div
             className={`h-1 w-10 rounded-full transition-all ${
@@ -1492,27 +1612,26 @@ export function ExerciseTestRunner({
 
         {/* Bottom Output & Automated Tests Drawer */}
         <div
-          style={
+          className={
             drawerCollapsed
-              ? undefined
-              : { height: `${100 - editorPct}%` }
+              ? "shrink-0 flex flex-col bg-white/45 dark:bg-slate-950/60 overflow-hidden"
+              : `flex-1 ${
+                  isShortBox ? "min-h-[132px]" : "min-h-[168px]"
+                } flex flex-col bg-white/45 dark:bg-slate-950/60 overflow-hidden`
           }
-          className={`flex flex-col min-h-[42px] bg-white/40 dark:bg-slate-950/45 overflow-hidden ${
-            drawerCollapsed ? "shrink-0" : ""
-          }`}
         >
           {/* Output Tab Bar + Actions */}
-          <div className="px-3.5 border-b border-slate-200/70 dark:border-white/[0.08] flex items-center justify-between gap-2 shrink-0 bg-white/45 dark:bg-slate-900/50">
+          <div className="px-3 border-b border-slate-200/70 dark:border-white/[0.08] flex items-center justify-between gap-2 shrink-0 bg-white/50 dark:bg-slate-900/60 min-w-0">
             <div
               role="tablist"
               aria-label="Execution output"
-              className="flex items-center gap-1 overflow-x-auto"
+              className="flex-1 min-w-0 flex items-center gap-0.5 overflow-x-auto"
             >
               {(
                 [
                   {
                     id: "output",
-                    label: "Terminal Output",
+                    label: "Terminal",
                   },
                   {
                     id: "tests",
@@ -1527,6 +1646,7 @@ export function ExerciseTestRunner({
                   {
                     id: "stderr",
                     label: "Stderr",
+                    hasAlert: Boolean(latestResult?.stderr),
                   },
                   {
                     id: "history",
@@ -1546,7 +1666,9 @@ export function ExerciseTestRunner({
                       setActiveOutputTab(tab.id);
                       setDrawerCollapsed(false);
                     }}
-                    className={`inline-flex items-center gap-1.5 px-2.5 py-2 text-xs font-medium border-b-2 transition-colors cursor-pointer whitespace-nowrap shrink-0 ${
+                    className={`inline-flex items-center gap-1.5 ${
+                      isNarrowBox ? "px-2 py-1.5" : "px-2.5 py-2"
+                    } text-xs font-medium border-b-2 transition-colors cursor-pointer whitespace-nowrap shrink-0 ${
                       active
                         ? "border-cyan-500 text-slate-900 dark:text-white"
                         : "border-transparent text-slate-500 dark:text-slate-400 hover:text-slate-900 dark:hover:text-slate-200"
@@ -1569,22 +1691,50 @@ export function ExerciseTestRunner({
               })}
             </div>
 
-            <div className="flex items-center gap-1.5 shrink-0">
-              {(latestResult || activeOutputTab === "history") && (
+            <div className="flex items-center gap-1 pl-2 border-l border-slate-200/70 dark:border-white/[0.08] shrink-0">
+              {drawerCollapsed && currentStatus !== "Idle" && !isNarrowBox && (
+                <div className="flex items-center pr-1.5">
+                  <StatusDisplay
+                    status={currentStatus}
+                    mode={currentMode}
+                    queuePosition={latestResult?.queuePosition ?? null}
+                  />
+                </div>
+              )}
+              {(latestResult || submitError) && !drawerCollapsed && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    setLatestResult(null);
+                    setSubmitError(null);
+                    setLastTriggerMode(null);
+                    setActiveJobId(null);
+                  }}
+                  title="Clear terminal output"
+                  aria-label="Clear terminal output"
+                  className="inline-flex items-center gap-1 px-2 py-1 rounded-md text-[11px] font-medium text-slate-500 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white hover:bg-slate-200/60 dark:hover:bg-white/[0.06] transition-colors cursor-pointer"
+                >
+                  <Trash2 size={11} aria-hidden="true" />
+                  {!isCompactBox && <span>Clear</span>}
+                </button>
+              )}
+              {(latestResult || submitError || activeOutputTab === "history") && (
                 <button
                   type="button"
                   onClick={handleCopyOutput}
+                  title="Copy active output"
+                  aria-label="Copy output"
                   className="inline-flex items-center gap-1 px-2 py-1 rounded-md text-[11px] font-medium text-slate-500 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white hover:bg-slate-200/60 dark:hover:bg-white/[0.06] transition-colors cursor-pointer"
                 >
                   {copiedOutput ? (
                     <>
                       <Check size={11} className="text-emerald-500" aria-hidden="true" />
-                      <span className="text-emerald-500">Copied</span>
+                      {!isCompactBox && <span className="text-emerald-500">Copied</span>}
                     </>
                   ) : (
                     <>
                       <Copy size={11} aria-hidden="true" />
-                      <span className="hidden sm:inline">Copy Output</span>
+                      {!isCompactBox && <span>Copy</span>}
                     </>
                   )}
                 </button>
@@ -1599,260 +1749,349 @@ export function ExerciseTestRunner({
                 {drawerCollapsed ? (
                   <>
                     <ChevronUp size={13} aria-hidden="true" />
-                    <span className="hidden md:inline">Show Terminal</span>
+                    {!isNarrowBox && <span>Show</span>}
                   </>
                 ) : (
                   <>
                     <ChevronDown size={13} aria-hidden="true" />
-                    <span className="hidden md:inline">Hide Terminal</span>
+                    {!isNarrowBox && <span>Hide</span>}
                   </>
                 )}
               </button>
             </div>
           </div>
 
-          {/* Status Strip */}
-          <div
-            className="px-3.5 py-2 border-b border-slate-200/60 dark:border-white/[0.07] bg-white/35 dark:bg-slate-950/35 flex flex-wrap items-center justify-between gap-2 shrink-0"
-            data-testid="runner-status-bar"
-            data-status={currentStatus}
-          >
-            <div className="flex items-center gap-2.5 flex-wrap">
-              <StatusDisplay
-                status={currentStatus}
-                mode={currentMode}
-                queuePosition={latestResult?.queuePosition ?? null}
-              />
-              {latestResult && latestResult.summary.total > 0 && (
-                <>
-                  <span aria-hidden="true" className="text-slate-300 dark:text-slate-700">
-                    ·
-                  </span>
-                  <span className="text-xs text-slate-600 dark:text-slate-300 tabular-nums">
-                    {latestResult.summary.passed} / {latestResult.summary.total} tests passed
-                  </span>
-                </>
-              )}
-            </div>
-
-            <div className="text-[11px] text-slate-500 dark:text-slate-400 tabular-nums">
-              Duration: {formatDuration(latestResult?.durationMs ?? null)}
-            </div>
-          </div>
-
-          {/* Scrollable Output Content */}
           {!drawerCollapsed && (
-            <div className="flex-1 min-h-0 overflow-y-auto p-3.5 text-xs">
-              {activeOutputTab === "history" ? (
-                <div>
-                  {historyQuery.isLoading ? (
-                    <div className="flex items-center gap-2 text-slate-500 dark:text-slate-400">
-                      <Loader2 size={13} className="animate-spin" aria-hidden="true" />
-                      <span>Loading execution history...</span>
-                    </div>
-                  ) : historyQuery.data && historyQuery.data.length > 0 ? (
-                    <ul className="divide-y divide-slate-200/60 dark:divide-white/[0.07]">
-                      {historyQuery.data.map((entry) => (
-                        <li
-                          key={`${entry.id}-${entry.jobId}`}
-                          className="py-2 first:pt-0 last:pb-0 space-y-1"
-                        >
-                          <div className="flex flex-wrap items-center justify-between gap-2">
-                            <div className="flex items-center gap-2 min-w-0">
-                              <span
-                                className={`font-semibold ${
-                                  entry.status === "Passed"
-                                    ? "text-emerald-600 dark:text-emerald-400"
-                                    : entry.status === "Failed" ||
-                                      entry.status === "Compilation Error"
-                                    ? "text-rose-600 dark:text-rose-400"
-                                    : "text-amber-600 dark:text-amber-400"
-                                }`}
-                              >
-                                {entry.status}
-                              </span>
-                              <span className="text-slate-400 dark:text-slate-500 uppercase font-mono text-[10px]">
-                                {entry.mode}
-                              </span>
-                              {entry.totalCount > 0 && (
-                                <span className="text-slate-600 dark:text-slate-300 tabular-nums">
-                                  {entry.passedCount}/{entry.totalCount} passed
-                                </span>
-                              )}
-                            </div>
-                            <div className="flex items-center gap-2 text-[11px] text-slate-500 dark:text-slate-400 tabular-nums shrink-0">
-                              <span>{formatDuration(entry.durationMs)}</span>
-                              <span aria-hidden="true">·</span>
-                              <span>{formatHistoryTimestamp(entry.createdAt)}</span>
-                            </div>
-                          </div>
-                          {entry.errorSummary && (
-                            <pre className="p-2 rounded-md bg-slate-950/90 text-rose-200 font-mono text-[11px] overflow-x-auto whitespace-pre-wrap line-clamp-3">
-                              {entry.errorSummary}
-                            </pre>
-                          )}
-                        </li>
-                      ))}
-                    </ul>
-                  ) : (
-                    <p className="text-slate-500 dark:text-slate-400 italic">
-                      No execution history recorded for this exercise yet.
-                    </p>
+            <>
+              {/* Status Strip */}
+              <div
+                className="px-3.5 py-1.5 border-b border-slate-200/60 dark:border-white/[0.07] bg-white/35 dark:bg-slate-950/40 flex flex-wrap items-center justify-between gap-2 shrink-0"
+                data-testid="runner-status-bar"
+                data-status={currentStatus}
+              >
+                <div className="flex items-center gap-2.5 flex-wrap">
+                  <StatusDisplay
+                    status={currentStatus}
+                    mode={currentMode}
+                    queuePosition={latestResult?.queuePosition ?? null}
+                  />
+                  {latestResult && latestResult.summary.total > 0 && (
+                    <>
+                      <span aria-hidden="true" className="text-slate-300 dark:text-slate-700">
+                        ·
+                      </span>
+                      <span className="text-xs text-slate-600 dark:text-slate-300 tabular-nums">
+                        {latestResult.summary.passed} / {latestResult.summary.total} tests passed
+                      </span>
+                    </>
                   )}
                 </div>
-              ) : !latestResult && !submitError ? (
-                <p className="text-slate-500 dark:text-slate-400 italic">
-                  {isBusy
-                    ? currentMode === "run"
-                      ? "Running your program..."
-                      : "Running official container tests..."
-                    : "Click Run (Ctrl+Enter) to see program output, or Submit (Ctrl+Shift+Enter) to verify official tests."}
-                </p>
-              ) : (
-                <>
-                  {activeOutputTab === "output" && (
-                    <pre
-                      data-testid="terminal-output-content"
-                      className="p-3 rounded-lg bg-slate-950 text-slate-100 font-mono text-[12px] leading-relaxed overflow-x-auto whitespace-pre-wrap min-h-[60px]"
-                    >
-                      {isBusy
-                        ? "Executing inside isolated sandbox..."
-                        : latestResult?.stdout ||
-                          latestResult?.stderr ||
-                          latestResult?.compilationError ||
-                          latestResult?.runtimeError ||
-                          latestResult?.internalMessage ||
-                          "(program produced no output)"}
-                    </pre>
-                  )}
 
-                  {activeOutputTab === "tests" && (
-                    <div>
-                      {latestResult && latestResult.tests.length > 0 ? (
-                        <ul className="divide-y divide-slate-200/60 dark:divide-white/[0.07]">
-                          {latestResult.tests.map((t, idx) => (
-                            <li
-                              key={`${t.name}-${idx}`}
-                              className="py-2 first:pt-0 last:pb-0 space-y-1"
-                            >
-                              <div className="flex items-center justify-between gap-2">
-                                <span className="font-mono text-slate-800 dark:text-slate-200 truncate">
-                                  {t.name}
-                                </span>
+                <div className="text-[11px] text-slate-500 dark:text-slate-400 tabular-nums">
+                  Duration: {formatDuration(latestResult?.durationMs ?? null)}
+                </div>
+              </div>
+
+              {/* Scrollable Output Content */}
+              <div
+                ref={terminalScrollRef}
+                className="flex-1 min-h-0 overflow-y-auto p-3 text-xs"
+              >
+                {activeOutputTab === "history" ? (
+                  <div>
+                    {historyQuery.isLoading ? (
+                      <div className="flex items-center gap-2 text-slate-500 dark:text-slate-400">
+                        <Loader2 size={13} className="animate-spin" aria-hidden="true" />
+                        <span>Loading execution history...</span>
+                      </div>
+                    ) : historyQuery.data && historyQuery.data.length > 0 ? (
+                      <ul className="divide-y divide-slate-200/60 dark:divide-white/[0.07]">
+                        {historyQuery.data.map((entry) => (
+                          <li
+                            key={`${entry.id}-${entry.jobId}`}
+                            className="py-2 first:pt-0 last:pb-0 space-y-1"
+                          >
+                            <div className="flex flex-wrap items-center justify-between gap-2">
+                              <div className="flex items-center gap-2 min-w-0">
                                 <span
-                                  className={`font-medium shrink-0 ${
-                                    t.status === "passed"
+                                  className={`font-semibold ${
+                                    entry.status === "Passed"
                                       ? "text-emerald-600 dark:text-emerald-400"
-                                      : t.status === "failed"
+                                      : entry.status === "Failed" ||
+                                        entry.status === "Compilation Error"
                                       ? "text-rose-600 dark:text-rose-400"
-                                      : "text-slate-400"
+                                      : "text-amber-600 dark:text-amber-400"
                                   }`}
                                 >
-                                  {t.status === "passed"
-                                    ? "PASS"
-                                    : t.status === "failed"
-                                    ? "FAIL"
-                                    : "SKIP"}
+                                  {entry.status}
                                 </span>
+                                <span className="text-slate-400 dark:text-slate-500 uppercase font-mono text-[10px]">
+                                  {entry.mode}
+                                </span>
+                                {entry.totalCount > 0 && (
+                                  <span className="text-slate-600 dark:text-slate-300 tabular-nums">
+                                    {entry.passedCount}/{entry.totalCount} passed
+                                  </span>
+                                )}
                               </div>
-                              {t.message && (
-                                <pre className="mt-1 p-2.5 rounded-lg bg-slate-950/90 text-rose-200 font-mono text-[11px] overflow-x-auto whitespace-pre-wrap">
-                                  {t.message}
-                                </pre>
-                              )}
-                            </li>
-                          ))}
-                        </ul>
-                      ) : (
-                        <p className="text-slate-500 dark:text-slate-400">
-                          {isBusy
-                            ? "Waiting for test cases..."
-                            : hasErrorsContent
-                            ? "No test cases ran. Inspect the Errors tab for details."
-                            : currentMode === "run"
-                            ? "Program ran in Run mode. Click Submit to execute the official test suite."
-                            : "No individual test lines reported."}
-                        </p>
+                              <div className="flex items-center gap-2 text-[11px] text-slate-500 dark:text-slate-400 tabular-nums shrink-0">
+                                <span>{formatDuration(entry.durationMs)}</span>
+                                <span aria-hidden="true">·</span>
+                                <span>{formatHistoryTimestamp(entry.createdAt)}</span>
+                              </div>
+                            </div>
+                            {entry.errorSummary && (
+                              <pre className="p-2 rounded-md bg-[#090d16] text-rose-200 font-mono text-[11px] overflow-x-auto whitespace-pre-wrap line-clamp-3">
+                                {entry.errorSummary}
+                              </pre>
+                            )}
+                          </li>
+                        ))}
+                      </ul>
+                    ) : (
+                      <p className="text-slate-500 dark:text-slate-400 italic">
+                        No execution history recorded for this exercise yet.
+                      </p>
+                    )}
+                  </div>
+                ) : activeOutputTab === "output" ? (
+                  <div
+                    data-testid="terminal-output-content"
+                    className="min-h-full rounded-lg bg-[#090d16] border border-white/[0.08] p-3 font-mono text-[12px] leading-relaxed text-slate-100 space-y-2"
+                  >
+                    <div className="flex items-center justify-between gap-2 text-[11px] text-slate-400 border-b border-white/[0.06] pb-1.5">
+                      <span className="truncate">
+                        <span className="text-cyan-400 select-none">$ </span>
+                        {executedCommandLine}
+                      </span>
+                      {latestResult && !isBusy && (
+                        <span
+                          className={`shrink-0 tabular-nums ${
+                            latestResult.status === "Passed"
+                              ? "text-emerald-400"
+                              : latestResult.status === "Failed" ||
+                                latestResult.status === "Compilation Error"
+                              ? "text-rose-400"
+                              : "text-amber-400"
+                          }`}
+                        >
+                          {latestResult.status === "Passed" ? "exit 0" : latestResult.status}
+                        </span>
                       )}
                     </div>
-                  )}
 
-                  {activeOutputTab === "errors" && (
-                    <div className="space-y-3">
-                      {submitError && (
-                        <pre className="p-3 rounded-lg bg-rose-950/60 text-rose-200 font-mono text-[11px] overflow-x-auto whitespace-pre-wrap">
-                          {submitError}
-                        </pre>
-                      )}
-                      {latestResult?.compilationError && (
-                        <div className="space-y-1">
-                          <p className="font-semibold text-rose-600 dark:text-rose-400">
-                            Compilation Error
-                          </p>
-                          <pre className="p-3 rounded-lg bg-slate-950 text-rose-200 font-mono text-[11px] overflow-x-auto whitespace-pre-wrap">
+                    {!latestResult && !submitError ? (
+                      <div className="text-slate-400 text-[11px] leading-relaxed">
+                        {isBusy
+                          ? currentMode === "run"
+                            ? "Compiling and executing inside isolated sandbox..."
+                            : "Compiling and running official automated tests..."
+                          : "Ready — press Ctrl+Enter to run or Ctrl+Shift+Enter to test."}
+                      </div>
+                    ) : isBusy ? (
+                      <div className="flex items-center gap-2 text-cyan-300 text-[11px]">
+                        <Loader2 size={12} className="animate-spin shrink-0" aria-hidden="true" />
+                        <span>Executing inside isolated sandbox...</span>
+                      </div>
+                    ) : (
+                      <div className="space-y-2">
+                        {latestResult?.stdout && (
+                          <pre className="whitespace-pre-wrap break-words text-slate-100">
+                            {latestResult.stdout}
+                          </pre>
+                        )}
+                        {latestResult?.stderr && (
+                          <pre className="whitespace-pre-wrap break-words text-amber-300 border-t border-white/[0.06] pt-2">
+                            {latestResult.stderr}
+                          </pre>
+                        )}
+                        {latestResult?.compilationError && (
+                          <pre className="whitespace-pre-wrap break-words text-rose-300 border-t border-rose-500/20 pt-2">
                             {latestResult.compilationError}
                           </pre>
-                        </div>
-                      )}
-                      {latestResult?.runtimeError && (
-                        <div className="space-y-1">
-                          <p className="font-semibold text-amber-600 dark:text-amber-400">
-                            Runtime / Timeout Error
-                          </p>
-                          <pre className="p-3 rounded-lg bg-slate-950 text-amber-200 font-mono text-[11px] overflow-x-auto whitespace-pre-wrap">
+                        )}
+                        {latestResult?.runtimeError && (
+                          <pre className="whitespace-pre-wrap break-words text-amber-200 border-t border-amber-500/20 pt-2">
                             {latestResult.runtimeError}
                           </pre>
-                        </div>
-                      )}
-                      {latestResult?.internalMessage && (
-                        <div className="space-y-1">
-                          <p className="font-semibold text-amber-600 dark:text-amber-400">
-                            Execution Environment Notice
-                          </p>
-                          <pre className="p-3 rounded-lg bg-slate-950 text-amber-200 font-mono text-[11px] overflow-x-auto whitespace-pre-wrap">
+                        )}
+                        {latestResult?.internalMessage && (
+                          <pre className="whitespace-pre-wrap break-words text-amber-300 border-t border-white/[0.06] pt-2">
                             {latestResult.internalMessage}
                           </pre>
-                        </div>
-                      )}
-                      {!hasErrorsContent && (
-                        <p className="text-slate-500 dark:text-slate-400">
-                          No compilation or runtime errors reported.
-                        </p>
-                      )}
-                    </div>
-                  )}
+                        )}
+                        {submitError && (
+                          <pre className="whitespace-pre-wrap break-words text-rose-300 border-t border-rose-500/20 pt-2">
+                            {submitError}
+                          </pre>
+                        )}
+                        {!latestResult?.stdout &&
+                          !latestResult?.stderr &&
+                          !latestResult?.compilationError &&
+                          !latestResult?.runtimeError &&
+                          !latestResult?.internalMessage &&
+                          !submitError && (
+                            <div className="text-slate-500 italic text-[11px]">
+                              (program finished with no output)
+                            </div>
+                          )}
+                      </div>
+                    )}
+                  </div>
+                ) : !latestResult && !submitError ? (
+                  <p className="text-slate-500 dark:text-slate-400 italic">
+                    {isBusy
+                      ? currentMode === "run"
+                        ? "Running your program..."
+                        : "Running official container tests..."
+                      : "Click Run (Ctrl+Enter) to see program output, or Submit (Ctrl+Shift+Enter) to verify official tests."}
+                  </p>
+                ) : (
+                  <>
+                    {activeOutputTab === "tests" && (
+                      <div>
+                        {latestResult && latestResult.tests.length > 0 ? (
+                          <ul className="divide-y divide-slate-200/60 dark:divide-white/[0.07]">
+                            {latestResult.tests.map((t, idx) => (
+                              <li
+                                key={`${t.name}-${idx}`}
+                                className="py-2 first:pt-0 last:pb-0 space-y-1"
+                              >
+                                <div className="flex items-center justify-between gap-2">
+                                  <span className="font-mono text-slate-800 dark:text-slate-200 truncate">
+                                    {t.name}
+                                  </span>
+                                  <span
+                                    className={`font-medium shrink-0 ${
+                                      t.status === "passed"
+                                        ? "text-emerald-600 dark:text-emerald-400"
+                                        : t.status === "failed"
+                                        ? "text-rose-600 dark:text-rose-400"
+                                        : "text-slate-400"
+                                    }`}
+                                  >
+                                    {t.status === "passed"
+                                      ? "PASS"
+                                      : t.status === "failed"
+                                      ? "FAIL"
+                                      : "SKIP"}
+                                  </span>
+                                </div>
+                                {t.message && (
+                                  <pre className="mt-1 p-2.5 rounded-lg bg-[#090d16] text-rose-200 font-mono text-[11px] overflow-x-auto whitespace-pre-wrap">
+                                    {t.message}
+                                  </pre>
+                                )}
+                              </li>
+                            ))}
+                          </ul>
+                        ) : (
+                          <p className="text-slate-500 dark:text-slate-400">
+                            {isBusy
+                              ? "Waiting for test cases..."
+                              : hasErrorsContent
+                              ? "No test cases ran. Inspect the Errors or Terminal tab for details."
+                              : currentMode === "run"
+                              ? "Program ran in Run mode. Click Submit to execute the official test suite."
+                              : "No individual test lines reported."}
+                          </p>
+                        )}
+                      </div>
+                    )}
 
-                  {activeOutputTab === "stderr" && (
-                    <pre className="p-3 rounded-lg bg-slate-950 text-slate-200 font-mono text-[11px] overflow-x-auto whitespace-pre-wrap min-h-[60px]">
-                      {latestResult?.stderr || "(no standard error output)"}
-                    </pre>
-                  )}
-                </>
-              )}
-            </div>
+                    {activeOutputTab === "errors" && (
+                      <div className="space-y-3">
+                        {submitError && (
+                          <pre className="p-3 rounded-lg bg-rose-950/60 text-rose-200 font-mono text-[11px] overflow-x-auto whitespace-pre-wrap">
+                            {submitError}
+                          </pre>
+                        )}
+                        {latestResult?.compilationError && (
+                          <div className="space-y-1">
+                            <p className="font-semibold text-rose-600 dark:text-rose-400">
+                              Compilation Error
+                            </p>
+                            <pre className="p-3 rounded-lg bg-[#090d16] text-rose-200 font-mono text-[11px] overflow-x-auto whitespace-pre-wrap">
+                              {latestResult.compilationError}
+                            </pre>
+                          </div>
+                        )}
+                        {latestResult?.runtimeError && (
+                          <div className="space-y-1">
+                            <p className="font-semibold text-amber-600 dark:text-amber-400">
+                              Runtime / Timeout Error
+                            </p>
+                            <pre className="p-3 rounded-lg bg-[#090d16] text-amber-200 font-mono text-[11px] overflow-x-auto whitespace-pre-wrap">
+                              {latestResult.runtimeError}
+                            </pre>
+                          </div>
+                        )}
+                        {latestResult?.internalMessage && (
+                          <div className="space-y-1">
+                            <p className="font-semibold text-amber-600 dark:text-amber-400">
+                              Execution Environment Notice
+                            </p>
+                            <pre className="p-3 rounded-lg bg-[#090d16] text-amber-200 font-mono text-[11px] overflow-x-auto whitespace-pre-wrap">
+                              {latestResult.internalMessage}
+                            </pre>
+                          </div>
+                        )}
+                        {!hasErrorsContent && (
+                          <p className="text-slate-500 dark:text-slate-400">
+                            No compilation or runtime errors reported.
+                          </p>
+                        )}
+                      </div>
+                    )}
+
+                    {activeOutputTab === "stderr" && (
+                      <pre className="p-3 rounded-lg bg-[#090d16] border border-white/[0.08] text-slate-200 font-mono text-[11px] overflow-x-auto whitespace-pre-wrap min-h-[60px]">
+                        {latestResult?.stderr || "(no standard error output)"}
+                      </pre>
+                    )}
+                  </>
+                )}
+              </div>
+
+              {/* Integrated Terminal Command / CLI Arguments Bar for Run Mode */}
+              <div className="px-3 py-1.5 border-t border-white/[0.08] bg-[#090d16] flex items-center gap-2 shrink-0 min-w-0">
+                <span
+                  className={`font-mono text-[11px] font-medium text-cyan-400 shrink-0 truncate ${
+                    isNarrowBox ? "max-w-[38%]" : "max-w-[45%]"
+                  }`}
+                >
+                  $ {runPrefix}
+                </span>
+                <input
+                  type="text"
+                  value={cliArgsText}
+                  onChange={(e) => setCliArgsText(e.target.value)}
+                  onKeyDown={(e) => {
+                    if (e.key === "Enter" && !isBusy && hasSubmittableCode) {
+                      e.preventDefault();
+                      triggerExecution("run");
+                    }
+                  }}
+                  aria-label="CLI arguments for Run mode"
+                  placeholder={isNarrowBox ? "args + Enter..." : "args (e.g. 1 2 'foo') + Enter..."}
+                  className="flex-1 min-w-0 bg-transparent text-[11px] font-mono text-slate-100 placeholder:text-slate-500 focus:outline-none"
+                />
+                <button
+                  type="button"
+                  onClick={() => triggerExecution("run")}
+                  disabled={isBusy || !hasSubmittableCode}
+                  title="Run with these CLI arguments"
+                  aria-label="Run with CLI arguments"
+                  className="inline-flex items-center gap-1 px-2 py-0.5 rounded bg-cyan-500/15 hover:bg-cyan-500/25 border border-cyan-500/30 text-[11px] font-mono text-cyan-300 transition-colors cursor-pointer disabled:opacity-40 disabled:cursor-not-allowed shrink-0"
+                >
+                  <Play size={10} aria-hidden="true" />
+                  <span>Run</span>
+                </button>
+              </div>
+            </>
           )}
-
-          {/* CLI Arguments Bar for Run Mode */}
-          <div className="px-3.5 py-2 border-t border-slate-200/70 dark:border-white/[0.08] bg-white/40 dark:bg-slate-950/60 flex items-center gap-2 shrink-0">
-            <span className="font-mono text-[11px] font-medium text-cyan-700 dark:text-cyan-400 shrink-0">
-              {runPrefix}
-            </span>
-            <input
-              type="text"
-              value={cliArgsText}
-              onChange={(e) => setCliArgsText(e.target.value)}
-              onKeyDown={(e) => {
-                if (e.key === "Enter" && !isBusy && hasSubmittableCode) {
-                  e.preventDefault();
-                  triggerExecution("run");
-                }
-              }}
-              aria-label="CLI arguments for Run mode"
-              placeholder="Optional CLI arguments (e.g. 1 2 3 'foo bar')..."
-              className="flex-1 min-w-0 bg-transparent text-[11px] font-mono text-slate-800 dark:text-slate-200 placeholder:text-slate-400 dark:placeholder:text-slate-500 focus:outline-none"
-            />
-          </div>
         </div>
+      </div>
       </div>
     </PiscineGlassCard>
   );

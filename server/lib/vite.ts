@@ -1,26 +1,32 @@
 import type { Hono } from "hono";
 import type { HttpBindings } from "@hono/node-server";
 import { serveStatic } from "@hono/node-server/serve-static";
-import fs from "fs";
+import fs from "fs/promises";
 import path from "path";
 
 type App = Hono<{ Bindings: HttpBindings }>;
 
 export function serveStaticFiles(app: App) {
   const distPath = path.resolve(process.cwd(), "dist/public");
+  const indexPath = path.resolve(distPath, "index.html");
+  let cachedIndexHtml: string | null = null;
 
   app.use("*", serveStatic({ root: "./dist/public" }));
 
-  app.notFound((c) => {
+  app.notFound(async (c) => {
     const accept = c.req.header("accept") ?? "";
     if (!accept.includes("text/html")) {
       return c.json({ error: "Not Found" }, 404);
     }
-    const indexPath = path.resolve(distPath, "index.html");
-    if (!fs.existsSync(indexPath)) {
+    if (cachedIndexHtml !== null) {
+      return c.html(cachedIndexHtml);
+    }
+    try {
+      const content = await fs.readFile(indexPath, "utf-8");
+      cachedIndexHtml = content;
+      return c.html(content);
+    } catch {
       return c.json({ error: "Not Found" }, 404);
     }
-    const content = fs.readFileSync(indexPath, "utf-8");
-    return c.html(content);
   });
 }

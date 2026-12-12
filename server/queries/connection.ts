@@ -10,6 +10,7 @@ type DbInstance = ReturnType<typeof drizzle<typeof fullSchema>>;
 
 let instance: DbInstance | undefined;
 let startupSchemaPromise: Promise<void> | null = null;
+let startupSchemaDone = false;
 let mockIdCounter = 1;
 
 function createMockDb(): DbInstance {
@@ -113,8 +114,9 @@ export function getDb(): DbInstance {
 
     try {
       new URL(env.databaseUrl);
+      const poolMax = Math.max(4, Number(process.env.PG_POOL_MAX || 10) || 10);
       const client = postgres(env.databaseUrl, {
-        max: 1,
+        max: poolMax,
         idle_timeout: 20,
         connect_timeout: 10,
       });
@@ -190,7 +192,9 @@ export function getDb(): DbInstance {
         } catch {
           // Ignore if users table has not been created yet
         }
-      })();
+      })().finally(() => {
+        startupSchemaDone = true;
+      });
 
       instance = drizzle(client, {
         schema: fullSchema,
@@ -203,8 +207,9 @@ export function getDb(): DbInstance {
 }
 
 export async function ensureStartupSchema(): Promise<void> {
+  if (startupSchemaDone) return;
   getDb();
-  if (!startupSchemaPromise) return;
+  if (!startupSchemaPromise || startupSchemaDone) return;
   await Promise.race([
     startupSchemaPromise,
     new Promise<void>((resolve) => setTimeout(resolve, 2500)),

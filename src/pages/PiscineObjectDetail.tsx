@@ -581,10 +581,13 @@ function PiscineObjectDetailView({ mode }: { mode: "subject" | "exercise" }) {
         minLeftPct={14}
         maxLeftPct={34}
         minCenterPct={24}
-        minRightPct={isExercise ? 28 : 20}
-        maxRightPct={isExercise ? 60 : 40}
+        minRightPct={isExercise ? 26 : 20}
+        maxRightPct={isExercise ? 68 : 40}
+        minPanelHeightPx={360}
+        maxPanelHeightPx={1100}
+        resizableRightHeightOnMobile={isExercise}
         defaultRightHeightClass={
-          isExercise ? "lg:h-[calc(100vh-7.5rem)] min-h-[540px]" : ""
+          isExercise ? "lg:h-[clamp(500px,calc(100vh-19rem),760px)]" : ""
         }
         leftPanel={
           hasLeftNav ? (

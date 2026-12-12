@@ -240,19 +240,17 @@ export async function prepareIsolatedWorkspace(params: {
         const cleanRel = relPath.replace(/^\/+/, "");
         const isRunner = cleanRel.toLowerCase() === "exerciserunner.java";
 
-        if (!isRunner) {
-          const submitRel = `${safeSlug}/${cleanRel}`;
-          const submitPath = resolveSafeWorkspacePath(workspaceDir, submitRel);
-          await fs.mkdir(path.dirname(submitPath), { recursive: true, mode: 0o755 });
-          await fs.writeFile(submitPath, content, { encoding: "utf8", mode: 0o644 });
-          createdFiles.push(submitRel);
-        }
-
         if (mode === "run") {
           const runPath = resolveSafeWorkspacePath(workspaceDir, cleanRel);
           await fs.mkdir(path.dirname(runPath), { recursive: true, mode: 0o755 });
           await fs.writeFile(runPath, content, { encoding: "utf8", mode: 0o644 });
           createdFiles.push(cleanRel);
+        } else if (!isRunner) {
+          const submitRel = `${safeSlug}/${cleanRel}`;
+          const submitPath = resolveSafeWorkspacePath(workspaceDir, submitRel);
+          await fs.mkdir(path.dirname(submitPath), { recursive: true, mode: 0o755 });
+          await fs.writeFile(submitPath, content, { encoding: "utf8", mode: 0o644 });
+          createdFiles.push(submitRel);
         }
       }
 

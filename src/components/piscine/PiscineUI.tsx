@@ -49,7 +49,7 @@ export function PiscineGlassCard({
       }}
       whileHover={interactive ? { y: -5, scale: 1.012 } : undefined}
       whileTap={interactive ? { scale: 0.99 } : undefined}
-      className={`group relative overflow-hidden ${PISCINE_SURFACE} ${
+      className={`group relative overflow-hidden flex flex-col ${PISCINE_SURFACE} ${
         interactive
           ? hoverBorderClass ||
             "hover:border-slate-300/90 dark:hover:border-white/20 hover:shadow-[0_14px_40px_rgba(15,23,42,0.1)] dark:hover:shadow-[0_14px_40px_rgba(0,0,0,0.45)]"
@@ -64,7 +64,7 @@ export function PiscineGlassCard({
           interactive ? "opacity-40 group-hover:opacity-100" : "opacity-50"
         }`}
       />
-      <div className="relative z-10 h-full flex flex-col">{children}</div>
+      <div className="relative z-10 flex-1 min-h-0 flex flex-col">{children}</div>
     </motion.div>
   );
 }

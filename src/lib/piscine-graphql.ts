@@ -286,36 +286,34 @@ export async function discoverPiscines(signal?: AbortSignal): Promise<PiscineDis
     pathArchiveAccessible: false,
   };
 
-  // 1. Fetch core events using guaranteed schema fields first, then probe optional columns separately
-  const baseEventRes = await rawGqlRequest<{ event: any[] }>(
-    `
-    query DiscoverEventsBase {
-      event(order_by: { createdAt: desc }, limit: 1000) {
-        id
-        path
-        createdAt
-        object {
+  // 1. Fetch core events, optional event columns, cohorts, and path probes in a single parallel wave
+  const [
+    baseEventRes,
+    extraEventRes,
+    cohortsByNameRes,
+    cohortsByLabelNameRes,
+    pathRes,
+    pathArchiveRes,
+  ] = await Promise.all([
+    rawGqlRequest<{ event: any[] }>(
+      `
+      query DiscoverEventsBase {
+        event(order_by: { createdAt: desc }, limit: 1000) {
           id
-          name
-          type
-          attrs
+          path
+          createdAt
+          object {
+            id
+            name
+            type
+            attrs
+          }
         }
       }
-    }
-    `,
-    undefined,
-    signal
-  );
-
-  if (!baseEventRes.data?.event) {
-    throw new Error(baseEventRes.errorMessage || "Unable to query Zone01 events");
-  }
-
-  let rawEvents: any[] = baseEventRes.data.event;
-  capabilities.accessibleEntities.push("event(id,path,createdAt,object)");
-
-  // Probe optional endAt / parentId and cohort label fields safely without breaking discovery
-  const [extraEventRes, cohortsByNameRes, cohortsByLabelNameRes] = await Promise.all([
+      `,
+      undefined,
+      signal
+    ),
     rawGqlRequest<{ event: any[] }>(
       `
       query ProbeEventTiming {
@@ -357,7 +355,40 @@ export async function discoverPiscines(signal?: AbortSignal): Promise<PiscineDis
       undefined,
       signal
     ),
+    rawGqlRequest<{ path: any[] }>(
+      `
+      query ProbePaths {
+        path(where: { path: { _ilike: "%piscine%" } }, limit: 200) {
+          id
+          path
+          createdAt
+        }
+      }
+      `,
+      undefined,
+      signal
+    ),
+    rawGqlRequest<{ path_archive: any[] }>(
+      `
+      query ProbePathArchive {
+        path_archive(where: { path: { _ilike: "%piscine%" } }, limit: 200) {
+          id
+          path
+          createdAt
+        }
+      }
+      `,
+      undefined,
+      signal
+    ),
   ]);
+
+  if (!baseEventRes.data?.event) {
+    throw new Error(baseEventRes.errorMessage || "Unable to query Zone01 events");
+  }
+
+  let rawEvents: any[] = baseEventRes.data.event;
+  capabilities.accessibleEntities.push("event(id,path,createdAt,object)");
 
   const extraById = new Map<number, any>();
   if (extraEventRes.data?.event) {
@@ -412,8 +443,18 @@ export async function discoverPiscines(signal?: AbortSignal): Promise<PiscineDis
 
   const eventIds = effectiveRoots.map((e) => Number(e.id)).filter((id) => !Number.isNaN(id));
 
-  // 3. Probe optional registration / path / path_archive tables safely in parallel
-  const [regRes, pathRes, pathArchiveRes, myEventUserRes] = await Promise.all([
+  // 3. Fetch registrations, event_user rows, and exact aggregate counts concurrently
+  const aliasFields =
+    eventIds.length > 0 && eventIds.length <= 40
+      ? eventIds
+          .map(
+            (id) =>
+              `e_${id}: event_user_aggregate(where: { eventId: { _eq: ${id} } }) { aggregate { count } }`
+          )
+          .join("\n")
+      : "";
+
+  const [regRes, myEventUserRes, aggRes] = await Promise.all([
     eventIds.length > 0
       ? rawGqlRequest<{ registration: any[] }>(
           `
@@ -432,32 +473,6 @@ export async function discoverPiscines(signal?: AbortSignal): Promise<PiscineDis
           signal
         )
       : Promise.resolve({ data: null, errorMessage: null, isValidationOrPermissionError: false }),
-    rawGqlRequest<{ path: any[] }>(
-      `
-      query ProbePaths {
-        path(where: { path: { _ilike: "%piscine%" } }, limit: 200) {
-          id
-          path
-          createdAt
-        }
-      }
-      `,
-      undefined,
-      signal
-    ),
-    rawGqlRequest<{ path_archive: any[] }>(
-      `
-      query ProbePathArchive {
-        path_archive(where: { path: { _ilike: "%piscine%" } }, limit: 200) {
-          id
-          path
-          createdAt
-        }
-      }
-      `,
-      undefined,
-      signal
-    ),
     eventIds.length > 0
       ? rawGqlRequest<{ event_user: any[] }>(
           `
@@ -477,6 +492,13 @@ export async function discoverPiscines(signal?: AbortSignal): Promise<PiscineDis
           signal
         )
       : Promise.resolve({ data: { event_user: [] }, errorMessage: null, isValidationOrPermissionError: false }),
+    aliasFields
+      ? rawGqlRequest<Record<string, { aggregate?: { count?: number } }>>(
+          `query CountPiscineParticipants {\n${aliasFields}\n}`,
+          undefined,
+          signal
+        )
+      : Promise.resolve({ data: null, errorMessage: null, isValidationOrPermissionError: false }),
   ]);
 
   if (regRes.data?.registration) {

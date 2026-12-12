@@ -1,4 +1,4 @@
-import { useState, useEffect } from "react";
+import { useState } from "react";
 import { Link, useLocation } from "react-router";
 import { useAuth } from "@/hooks/useAuth";
 import { LogOut, Sun, Moon, Fingerprint, Menu, X, Bell } from "lucide-react";
@@ -6,15 +6,6 @@ import { Avatar, AvatarImage, AvatarFallback } from "@/components/ui/avatar";
 import { motion, AnimatePresence } from "framer-motion";
 import { useTheme } from "@/components/ThemeProvider";
 import { NAV_ITEMS, isNavItemActive } from "@/lib/navigation";
-
-const HEADER_QUERY = `
-{
-  user {
-    login
-    avatarUrl
-  }
-}
-`;
 
 export default function Header() {
   const { user, logout } = useAuth();
@@ -24,45 +15,8 @@ export default function Header() {
   const [isMobileMenuOpen, setIsMobileMenuOpen] = useState(false);
   const [isNotificationsOpen, setIsNotificationsOpen] = useState(false);
 
-  const [username, setUsername] = useState<string>(user?.login || "User");
-  const [avatarUrl, setAvatarUrl] = useState<string>(user?.avatarUrl || "");
-
-  useEffect(() => {
-    if (user?.login) setUsername(user.login);
-    if (user?.avatarUrl) setAvatarUrl(user.avatarUrl);
-  }, [user?.login, user?.avatarUrl]);
-
-  useEffect(() => {
-    const token = localStorage.getItem("jwt");
-    if (!token) return;
-
-    let isActive = true;
-    fetch("https://learn.zone01oujda.ma/api/graphql-engine/v1/graphql", {
-      method: "POST",
-      headers: {
-        "Content-Type": "application/json",
-        Authorization: `Bearer ${token}`,
-      },
-      body: JSON.stringify({ query: HEADER_QUERY }),
-    })
-      .then((res) => (res.ok ? res.json() : null))
-      .then((response) => {
-        if (!isActive) return;
-        if (response?.data?.user?.[0]) {
-          const fetchedUsername = response.data.user[0].login;
-          const fetchedAvatarUrl = response.data.user[0].avatarUrl;
-          setUsername(fetchedUsername || user?.login || "User");
-          setAvatarUrl(fetchedAvatarUrl || user?.avatarUrl || "");
-        }
-      })
-      .catch(() => {
-        // Fallback to cached/JWT user data silently
-      });
-
-    return () => {
-      isActive = false;
-    };
-  }, [user?.login, user?.avatarUrl]);
+  const username = user?.login || "User";
+  const avatarUrl = user?.avatarUrl || "";
 
   // Notifications placeholder
   const notifications: any[] = [];

@@ -21,6 +21,9 @@
     "db:push": "drizzle-kit push",
     "map:sync": "tsx scripts/sync-map.ts",
     "map:sync:headed": "tsx scripts/sync-map.ts --playwright --headed",
+    "java:doctor": "bash scripts/piscine-java.sh doctor",
+    "java:run": "bash scripts/piscine-java.sh run",
+    "java:test": "bash scripts/piscine-java.sh test",
     "start:server": "NODE_ENV=production tsx server/boot.ts"
   },
   "dependencies": {

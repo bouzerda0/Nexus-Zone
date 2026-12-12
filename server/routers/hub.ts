@@ -7,34 +7,29 @@ export const hubRouter = createRouter({
   activityFeed: authedQuery.query(async ({ ctx }) => {
     const db = getDb();
     
-    // 1. Fetch Forum Posts (Only Polls and Events)
-    const fPosts = await db
-      .select()
-      .from(forumPosts)
-      .where(or(eq(forumPosts.postType, "EVENT"), eq(forumPosts.type, "poll")))
-      .orderBy(desc(forumPosts.createdAt))
-      .limit(30);
-
-    // 2. Fetch Matches
-    const matches = await db
-      .select()
-      .from(arenaMatches)
-      .orderBy(desc(arenaMatches.createdAt))
-      .limit(30);
-
-    // 3. Fetch Transit
-    const transit = await db
-      .select()
-      .from(transitPosts)
-      .orderBy(desc(transitPosts.createdAt))
-      .limit(30);
-
-    // 4. Fetch Eats
-    const eats = await db
-      .select()
-      .from(eatsOrderSessions)
-      .orderBy(desc(eatsOrderSessions.createdAt))
-      .limit(30);
+    const [fPosts, matches, transit, eats] = await Promise.all([
+      db
+        .select()
+        .from(forumPosts)
+        .where(or(eq(forumPosts.postType, "EVENT"), eq(forumPosts.type, "poll")))
+        .orderBy(desc(forumPosts.createdAt))
+        .limit(30),
+      db
+        .select()
+        .from(arenaMatches)
+        .orderBy(desc(arenaMatches.createdAt))
+        .limit(30),
+      db
+        .select()
+        .from(transitPosts)
+        .orderBy(desc(transitPosts.createdAt))
+        .limit(30),
+      db
+        .select()
+        .from(eatsOrderSessions)
+        .orderBy(desc(eatsOrderSessions.createdAt))
+        .limit(30),
+    ]);
 
     const userIds = new Set<number>();
     const combined: any[] = [];
@@ -69,27 +64,27 @@ export const hubRouter = createRouter({
     // Fetch users for the items in the top feed
     const finalUserIds = [...new Set(topFeed.map((i) => i.userId))];
 
-    const feedUsers = finalUserIds.length > 0
-      ? await db.select().from(users).where(inArray(users.id, finalUserIds))
-      : [];
+    const pollPostIds = topFeed.filter(i => i.feedType === "FORUM" && i.type === "poll").map(i => i.id);
+    const [feedUsers, polls] = await Promise.all([
+      finalUserIds.length > 0
+        ? db.select().from(users).where(inArray(users.id, finalUserIds))
+        : Promise.resolve([]),
+      pollPostIds.length > 0
+        ? db.select().from(forumPolls).where(inArray(forumPolls.postId, pollPostIds))
+        : Promise.resolve([]),
+    ]);
 
     const userMap = new Map(feedUsers.map((u) => [u.id, u]));
-
-    // Fetch poll data for unknown FORUM items that are polls
-    const pollPostIds = topFeed.filter(i => i.feedType === "FORUM" && i.type === "poll").map(i => i.id);
     
-    let polls: any[] = [];
     let pollOptions: any[] = [];
     let pollVotes: any[] = [];
 
-    if (pollPostIds.length > 0) {
-      polls = await db.select().from(forumPolls).where(inArray(forumPolls.postId, pollPostIds));
-      const pollIds = polls.map(p => p.id);
-      
-      if (pollIds.length > 0) {
-        pollOptions = await db.select().from(forumPollOptions).where(inArray(forumPollOptions.pollId, pollIds));
-        pollVotes = await db.select().from(forumPollVotes).where(inArray(forumPollVotes.pollId, pollIds));
-      }
+    const pollIds = polls.map(p => p.id);
+    if (pollIds.length > 0) {
+      [pollOptions, pollVotes] = await Promise.all([
+        db.select().from(forumPollOptions).where(inArray(forumPollOptions.pollId, pollIds)),
+        db.select().from(forumPollVotes).where(inArray(forumPollVotes.pollId, pollIds)),
+      ]);
     }
 
     return topFeed.map((item) => {
