@@ -1,0 +1,1 @@
+{"data":{"__schema":{"queryType":{"fields":[{"name":"no_queries_available","type":{"name":null,"kind":"NON_NULL","ofType":{"name":"String","kind":"SCALAR"}}}]}}}}
