@@ -40,6 +40,41 @@ export function isUnshareFailureMessage(message?: string | null): boolean {
 
 const rootfsPullLocks = new Map<string, Promise<string>>();
 const javaHarnessLocks = new Map<string, Promise<{ harnessDir: string } | null>>();
+let cachedUnshareBinary: string | null | undefined;
+
+/**
+ * Resolves the `unshare` executable without ever spawning a missing binary.
+ * Serverless hosts (Vercel) do not ship util-linux `unshare`, so callers must
+ * check this first and forward the submission to the remote runner instead.
+ */
+export function resolveUnshareBinary(): string | null {
+  if (cachedUnshareBinary !== undefined) {
+    return cachedUnshareBinary;
+  }
+  const pathEntries = (
+    process.env.PATH || "/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin"
+  ).split(path.delimiter);
+  const candidates = [
+    process.env.UNSHARE_BIN,
+    ...pathEntries.map((entry) => (entry ? path.join(entry, "unshare") : "")),
+    "/usr/bin/unshare",
+    "/bin/unshare",
+    "/usr/sbin/unshare",
+    "/sbin/unshare",
+  ].filter((candidate): candidate is string => Boolean(candidate));
+
+  for (const candidate of candidates) {
+    try {
+      fsSync.accessSync(candidate, fsSync.constants.X_OK);
+      cachedUnshareBinary = candidate;
+      return candidate;
+    } catch {
+      // Try the next candidate.
+    }
+  }
+  cachedUnshareBinary = null;
+  return null;
+}
 
 /**
  * Static, zero-interpolation sandbox setup script executed inside an isolated
@@ -121,8 +156,18 @@ export async function probeOciSandbox(): Promise<OciSandboxAvailability> {
   }
 
   try {
+    const unshareBin = resolveUnshareBinary();
+    if (!unshareBin) {
+      return {
+        available: false,
+        reason: "Isolated container sandbox is unavailable on this host: spawn unshare ENOENT",
+        errorCode: "ENOENT",
+        missingBinary: true,
+        blockedByKernel: false,
+      };
+    }
     await execFileAsync(
-      "unshare",
+      unshareBin,
       ["--pid", "--fork", "--net", "--mount", "/bin/true"],
       { shell: false, timeout: 3000 }
     );
@@ -442,7 +487,12 @@ async function buildJavaTestHarness(
         ...srcs,
       ];
 
-      const child = spawn("unshare", args, {
+      const unshareBin = resolveUnshareBinary();
+      if (!unshareBin) {
+        throw new Error("spawn unshare ENOENT");
+      }
+
+      const child = spawn(unshareBin, args, {
         shell: false,
         stdio: ["ignore", "pipe", "pipe"],
         env: {
@@ -761,8 +811,21 @@ export async function runInOciSandbox(params: {
       ...innerCommand,
     ];
 
+    const unshareBin = resolveUnshareBinary();
+    if (!unshareBin) {
+      return {
+        exitCode: null,
+        signal: null,
+        timedOut: false,
+        stdout: "",
+        stderr: "spawn unshare ENOENT",
+        durationMs: Date.now() - started,
+        spawnError: "spawn unshare ENOENT",
+      };
+    }
+
     return await new Promise<RawProcessResult>((resolve) => {
-      const child = spawn("unshare", args, {
+      const child = spawn(unshareBin, args, {
         shell: false,
         detached: true,
         stdio: ["ignore", "pipe", "pipe"],

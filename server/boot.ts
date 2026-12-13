@@ -279,7 +279,7 @@ async function main(): Promise<void> {
     .then(({ detectHostCapabilities }) => detectHostCapabilities())
     .then((caps) => {
       console.log(
-        `[boot] Runner capabilities | sandboxMode=${caps.sandboxMode} | docker=${caps.docker.available} | unshare=${caps.unshare.available}${caps.unshare.errorCode ? `(${caps.unshare.errorCode})` : ""} | jdk=${caps.jdk.available}${caps.jdk.javacVersion ? `(${caps.jdk.javacVersion})` : ""} | remoteJava=${Boolean(caps.remoteJava?.available)}`
+        `[boot] Runner capabilities | sandboxMode=${caps.sandboxMode} | docker=${caps.docker.available} | unshare=${caps.unshare.available}${caps.unshare.errorCode ? `(${caps.unshare.errorCode})` : ""} | jdk=${caps.jdk.available}${caps.jdk.javacVersion ? `(${caps.jdk.javacVersion})` : ""} | rust=${caps.rustToolchain.available}${caps.rustToolchain.rustcVersion ? `(${caps.rustToolchain.rustcVersion})` : ""} | remoteJava=${Boolean(caps.remoteJava?.available)} | remoteRust=${Boolean(caps.remoteRust?.available)}`
       );
     })
     .catch(() => {});

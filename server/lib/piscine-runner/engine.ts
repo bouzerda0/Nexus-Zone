@@ -19,8 +19,11 @@ import {
 } from "./docker-executor.js";
 import { detectJavaMainClassInDir } from "./java-runner-utils.js";
 import {
+  isMissingToolchainFailureMessage,
   JDK_MISSING_NOTICE,
+  RUST_TOOLCHAIN_MISSING_NOTICE,
   probeLocalJava,
+  probeLocalRust,
   runLocalJava,
 } from "./local-executor.js";
 import {
@@ -55,6 +58,7 @@ export interface EngineDependencies {
   probeOci?: typeof probeOciSandbox;
   runOci?: typeof runInOciSandbox;
   probeLocal?: typeof probeLocalJava;
+  probeLocalRust?: typeof probeLocalRust;
   runLocal?: typeof runLocalJava;
   probeRemote?: typeof probeRemoteWorker;
   runRemote?: typeof runViaRemoteWorker;
@@ -69,7 +73,9 @@ export interface HostRunnerCapabilities {
   docker: Awaited<ReturnType<typeof probeDockerEngine>>;
   unshare: Awaited<ReturnType<typeof probeOciSandbox>>;
   jdk: Awaited<ReturnType<typeof probeLocalJava>>;
+  rustToolchain: Awaited<ReturnType<typeof probeLocalRust>>;
   remoteJava: Awaited<ReturnType<typeof probeRemoteWorker>> | null;
+  remoteRust: Awaited<ReturnType<typeof probeRemoteWorker>> | null;
 }
 
 interface ResolvedRuntimeInfo {
@@ -100,6 +106,7 @@ export async function detectHostCapabilities(
   const probeDocker = deps.probeDocker ?? probeDockerEngine;
   const probeOci = deps.probeOci ?? probeOciSandbox;
   const probeLocal = deps.probeLocal ?? probeLocalJava;
+  const probeRust = deps.probeLocalRust ?? probeLocalRust;
   const probeRemote = deps.probeRemote ?? probeRemoteWorker;
   const checkRemoteConfigured = deps.isRemoteConfigured ?? isRemoteWorkerConfigured;
 
@@ -114,12 +121,15 @@ export async function detectHostCapabilities(
     .trim()
     .toLowerCase();
 
-  const [docker, unshare, jdk, remoteJava] = await Promise.all([
-    probeDocker(),
-    probeOci(),
-    probeLocal(),
-    checkRemoteConfigured("java") ? probeRemote("java") : Promise.resolve(null),
-  ]);
+  const [docker, unshare, jdk, rustToolchain, remoteJava, remoteRust] =
+    await Promise.all([
+      probeDocker(),
+      probeOci(),
+      probeLocal(),
+      probeRust(),
+      checkRemoteConfigured("java") ? probeRemote("java") : Promise.resolve(null),
+      checkRemoteConfigured("rust") ? probeRemote("rust") : Promise.resolve(null),
+    ]);
 
   return {
     sandboxMode,
@@ -127,7 +137,9 @@ export async function detectHostCapabilities(
     docker,
     unshare,
     jdk,
+    rustToolchain,
     remoteJava,
+    remoteRust,
   };
 }
 
@@ -136,6 +148,7 @@ function hasCustomProbeDeps(deps: EngineDependencies): boolean {
     deps.probeDocker ||
       deps.probeOci ||
       deps.probeLocal ||
+      deps.probeLocalRust ||
       deps.probeRemote ||
       deps.isRemoteConfigured ||
       deps.runnerModeOverride ||
@@ -150,6 +163,7 @@ async function resolveAvailableRuntimeUncached(
   const probeDocker = deps.probeDocker ?? probeDockerEngine;
   const probeOci = deps.probeOci ?? probeOciSandbox;
   const probeLocal = deps.probeLocal ?? probeLocalJava;
+  const probeRust = deps.probeLocalRust ?? probeLocalRust;
   const probeRemote = deps.probeRemote ?? probeRemoteWorker;
   const checkRemoteConfigured = deps.isRemoteConfigured ?? isRemoteWorkerConfigured;
 
@@ -175,9 +189,18 @@ async function resolveAvailableRuntimeUncached(
         statusMessage: local.reason || JDK_MISSING_NOTICE,
       };
     }
+    if (language === "rust") {
+      const rust = await probeRust();
+      return {
+        runtimeMode: "unavailable",
+        statusMessage:
+          rust.reason ||
+          "RUNNER_MODE=local does not execute Rust. Set RUNNER_MODE=auto and CODE_RUNNER_URL to forward Rust exercises to the remote runner.",
+      };
+    }
     return {
       runtimeMode: "unavailable",
-      statusMessage: `RUNNER_MODE=local currently supports Java; ${language} requires Docker or OCI sandbox.`,
+      statusMessage: `RUNNER_MODE=local currently supports Java; ${language} requires Docker, OCI sandbox, or the remote runner.`,
     };
   }
 
@@ -253,17 +276,31 @@ async function resolveAvailableRuntimeUncached(
     if (oci.available) {
       return { runtimeMode: "oci-sandbox", statusMessage: null };
     }
+    if (remoteEnabled && oci.missingBinary) {
+      // Hosts without util-linux `unshare` (e.g. Vercel) cannot build the OCI
+      // sandbox, so transparently use the remote isolated runner instead.
+      // Kernel-level blocks (EPERM/EINVAL) stay strict for an explicit pin.
+      const remote = await probeRemote(language);
+      if (remote.available) {
+        return { runtimeMode: "remote-worker", statusMessage: null };
+      }
+      return {
+        runtimeMode: "unavailable",
+        statusMessage: oci.reason || remote.reason || "OCI sandbox unavailable.",
+      };
+    }
     return {
       runtimeMode: "unavailable",
       statusMessage: oci.reason || "OCI sandbox unavailable.",
     };
   }
 
-  const [docker, remote, oci, local] = await Promise.all([
+  const [docker, remote, oci, local, rustToolchain] = await Promise.all([
     probeDocker(),
     remoteEnabled ? probeRemote(language) : Promise.resolve(null),
     probeOci(),
     canTryLocal ? probeLocal() : Promise.resolve(null),
+    language === "rust" ? probeRust() : Promise.resolve(null),
   ]);
 
   if (docker.available) {
@@ -291,7 +328,11 @@ async function resolveAvailableRuntimeUncached(
     runtimeMode: "unavailable",
     statusMessage: canTryLocal
       ? remote?.reason || local?.reason || oci.reason || docker.reason
-      : remote?.reason || oci.reason || docker.reason,
+      : remote?.reason ||
+        oci.reason ||
+        (language === "rust" ? rustToolchain?.reason : null) ||
+        docker.reason ||
+        RUST_TOOLCHAIN_MISSING_NOTICE,
   };
 }
 
@@ -305,7 +346,7 @@ async function resolveAvailableRuntime(
 
   const configuredMode = (process.env.RUNNER_MODE ?? "auto").trim().toLowerCase();
   const sandboxMode = normalizeSandboxMode(process.env.SANDBOX_MODE);
-  const cacheKey = `${configuredMode}::${sandboxMode}::${language === "java" ? "java" : "other"}::${process.env.JAVA_HOME || ""}::${process.env.DOCKER_HOST || ""}::${process.env.JAVA_RUNNER_URL || ""}::${process.env.REMOTE_RUNNER_URL || ""}`;
+  const cacheKey = `${configuredMode}::${sandboxMode}::${language ?? "any"}::${process.env.JAVA_HOME || ""}::${process.env.DOCKER_HOST || ""}::${process.env.CODE_RUNNER_URL || ""}::${process.env.JAVA_RUNNER_URL || ""}::${process.env.CODE_RUNNER_SECRET || ""}::${process.env.JAVA_RUNNER_SECRET || ""}`;
   const now = Date.now();
   const cached = runtimeProbeCache.get(cacheKey);
   if (cached && cached.expiresAt > now) {
@@ -560,21 +601,62 @@ export async function executeExerciseSubmission(
         allowedFunctions: input.allowedFunctions,
         javaMainClass,
       });
+    }
 
-      const sandboxMode = normalizeSandboxMode(
-        deps.sandboxModeOverride ?? process.env.SANDBOX_MODE
-      );
-      const unshareFailed =
-        Boolean(raw.spawnError && isUnshareFailureMessage(raw.spawnError)) ||
-        (raw.exitCode !== 0 && isUnshareFailureMessage(raw.stderr));
+    const sandboxMode = normalizeSandboxMode(
+      deps.sandboxModeOverride ?? process.env.SANDBOX_MODE
+    );
+    const configuredRunnerMode = (
+      deps.runnerModeOverride ??
+      process.env.RUNNER_MODE ??
+      "auto"
+    )
+      .trim()
+      .toLowerCase();
 
+    const localRuntimeFailure =
+      Boolean(
+        raw.spawnError &&
+          (isUnshareFailureMessage(raw.spawnError) ||
+            isMissingToolchainFailureMessage(raw.spawnError))
+      ) ||
+      (raw.exitCode !== 0 &&
+        (isUnshareFailureMessage(raw.stderr) ||
+          isMissingToolchainFailureMessage(raw.stderr)));
+
+    if (
+      localRuntimeFailure &&
+      sandboxMode === "auto" &&
+      (configuredRunnerMode === "auto" || configuredRunnerMode === "remote")
+    ) {
+      const checkRemoteConfigured =
+        deps.isRemoteConfigured ?? isRemoteWorkerConfigured;
+      const probeRemote = deps.probeRemote ?? probeRemoteWorker;
+
+      if (checkRemoteConfigured(target.language)) {
+        const remoteAvailability = await probeRemote(target.language);
+        if (remoteAvailability.available) {
+          runtimeProbeCache.clear();
+          return runRemote({
+            language: target.language,
+            exerciseSlug: target.exerciseSlug,
+            targetFile: target.targetFile,
+            mode,
+            sourceCode: input.sourceCode,
+            files: input.files,
+            mainCode: input.mainCode,
+            runArgs: safeRunArgs,
+            allowedFunctions: input.allowedFunctions,
+          });
+        }
+      }
+
+      // Java can still run directly on hosts that ship a JDK but lack
+      // unshare/user namespaces (e.g. hardened CI containers).
       if (
-        unshareFailed &&
-        sandboxMode === "auto" &&
         target.language === "java" &&
-        (deps.runnerModeOverride ?? process.env.RUNNER_MODE ?? "auto")
-          .trim()
-          .toLowerCase() === "auto"
+        effectiveRuntimeMode !== "direct" &&
+        effectiveRuntimeMode !== "local"
       ) {
         const probeLocal = deps.probeLocal ?? probeLocalJava;
         const localAvail = await probeLocal();

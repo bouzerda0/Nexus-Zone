@@ -21,13 +21,38 @@ const ROOTFS_FETCH_RETRY_COOLDOWN_MS = 60_000;
 const JAVA_RUNTIME_JAR_FILTER = /junit|assertj|opentest4j|apiguardian|byte-buddy/;
 
 export const JDK_MISSING_NOTICE =
-  "JDK (javac/java) is not installed on this host environment. Install OpenJDK (e.g. openjdk-17-jdk-headless) or configure JAVA_RUNNER_URL.";
+  "JDK (javac/java) is not installed on this host environment. Install OpenJDK (e.g. openjdk-17-jdk-headless) or configure CODE_RUNNER_URL.";
+
+export const RUST_TOOLCHAIN_MISSING_NOTICE =
+  "Rust toolchain (rustc/cargo) is not installed on this host environment. Install rustc and cargo or configure CODE_RUNNER_URL.";
 
 export interface LocalJavaAvailability {
   available: boolean;
   javaVersion: string | null;
   javacVersion: string | null;
   reason: string | null;
+}
+
+export interface LocalRustAvailability {
+  available: boolean;
+  rustcVersion: string | null;
+  cargoVersion: string | null;
+  reason: string | null;
+}
+
+/**
+ * True when a child process failed because the host is missing the executable
+ * needed to run an exercise (Vercel/serverless images ship neither `unshare`
+ * nor the language toolchains). Callers use this to transparently forward the
+ * submission to the remote runner instead of surfacing a spawn error.
+ */
+export function isMissingToolchainFailureMessage(message?: string | null): boolean {
+  if (!message) return false;
+  return (
+    /spawn\s+(?:unshare|javac|java|rustc|cargo)\s+ENOENT/i.test(message) ||
+    /ENOENT[^\n]*(?:unshare|javac|java|rustc|cargo)/i.test(message) ||
+    /(?:unshare|javac|javac\.exe|rustc|cargo):\s*(?:command )?not found/i.test(message)
+  );
 }
 
 let cachedLocalProbe: {
@@ -125,6 +150,78 @@ export async function probeLocalJava(): Promise<LocalJavaAvailability> {
 
   cachedLocalProbe = {
     key: javaHomeKey,
+    value: result,
+    expiresAt: Date.now() + LOCAL_PROBE_TTL_MS,
+  };
+  return result;
+}
+
+let cachedRustProbe: {
+  key: string;
+  value: LocalRustAvailability;
+  expiresAt: number;
+} | null = null;
+
+export async function probeLocalRust(): Promise<LocalRustAvailability> {
+  const envKey = `${process.env.CARGO_HOME || ""}::${process.env.RUSTUP_HOME || ""}::${process.env.PATH || ""}`;
+  const now = Date.now();
+  if (
+    cachedRustProbe &&
+    cachedRustProbe.key === envKey &&
+    cachedRustProbe.expiresAt > now
+  ) {
+    return cachedRustProbe.value;
+  }
+
+  // rustup shims need RUSTUP_HOME even though HOME is sandboxed to a temp dir.
+  let rustupHome = (process.env.RUSTUP_HOME || "").trim();
+  if (!rustupHome) {
+    const candidate = path.join(os.homedir(), ".rustup");
+    try {
+      await fs.access(candidate);
+      rustupHome = candidate;
+    } catch {
+      // No rustup installation on this host.
+    }
+  }
+  const env = buildSafeJavaEnv({
+    extraVars: {
+      ...(rustupHome ? { RUSTUP_HOME: rustupHome } : {}),
+      ...(process.env.RUSTUP_TOOLCHAIN
+        ? { RUSTUP_TOOLCHAIN: process.env.RUSTUP_TOOLCHAIN }
+        : {}),
+      ...(process.env.CARGO_HOME ? { CARGO_HOME: process.env.CARGO_HOME } : {}),
+    },
+  });
+  let result: LocalRustAvailability;
+  try {
+    const [rustcRes, cargoRes] = await Promise.all([
+      execFileAsync("rustc", ["--version"], { shell: false, timeout: 2500, env }),
+      execFileAsync("cargo", ["--version"], { shell: false, timeout: 2500, env }),
+    ]);
+    result = {
+      available: true,
+      rustcVersion: (rustcRes.stdout || "").trim().split("\n")[0] || null,
+      cargoVersion: (cargoRes.stdout || "").trim().split("\n")[0] || null,
+      reason: null,
+    };
+  } catch (err: unknown) {
+    const e = err as NodeJS.ErrnoException & { stderr?: string };
+    const detail = (e?.stderr || e?.message || "Rust toolchain not found")
+      .split("\n")[0]
+      .trim();
+    result = {
+      available: false,
+      rustcVersion: null,
+      cargoVersion: null,
+      reason: detail.includes("ENOENT")
+        ? RUST_TOOLCHAIN_MISSING_NOTICE
+        : `${RUST_TOOLCHAIN_MISSING_NOTICE} (${detail})`,
+    };
+  }
+
+  cachedRustProbe = {
+    key: envKey,
     value: result,
     expiresAt: Date.now() + LOCAL_PROBE_TTL_MS,
   };

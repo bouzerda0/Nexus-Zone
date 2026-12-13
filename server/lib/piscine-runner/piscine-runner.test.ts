@@ -378,6 +378,7 @@ test("executeExerciseSubmission returns honest Internal Error when both Docker a
         available: false,
         reason: "OCI sandbox disabled for test",
       }),
+      isRemoteConfigured: () => false,
     }
   );
 
@@ -417,6 +418,7 @@ test("executeExerciseSubmission falls back cleanly to oci-sandbox when Docker is
           durationMs: 120,
         };
       },
+      isRemoteConfigured: () => false,
     }
   );
 
@@ -1591,6 +1593,7 @@ test("SANDBOX_MODE=auto falls back to direct mode on unshare ENOENT/EPERM and su
     },
     {
       sandboxModeOverride: "auto",
+      isRemoteConfigured: () => false,
       probeDocker: async () => ({ available: false, serverVersion: null, reason: "No docker" }),
       probeOci: async () => ({
         available: false,
@@ -1635,6 +1638,7 @@ test("SANDBOX_MODE=auto falls back to direct mode on unshare ENOENT/EPERM and su
     },
     {
       sandboxModeOverride: "auto",
+      isRemoteConfigured: () => false,
       probeDocker: async () => ({ available: false, serverVersion: null, reason: "No docker" }),
       probeOci: async () => ({ available: true, reason: null }),
       runOci: async () => ({
@@ -1705,6 +1709,7 @@ test("SANDBOX_MODE=auto falls back to direct mode on unshare ENOENT/EPERM and su
     },
     {
       sandboxModeOverride: "auto",
+      isRemoteConfigured: () => false,
       probeDocker: async () => ({ available: false, serverVersion: null, reason: "No docker" }),
       probeOci: async () => ({
         available: false,
@@ -1733,7 +1738,7 @@ test("SANDBOX_MODE=auto end-to-end Run & Submit (pass, fail, compile error) with
   const prevJavaRunnerUrl = process.env.JAVA_RUNNER_URL;
   process.env.JAVA_RUNNER_URL = "https://java-runner.example.com";
   assert.equal(isRemoteWorkerConfigured("java"), true);
-  assert.equal(isRemoteWorkerConfigured("rust"), false);
+  assert.equal(isRemoteWorkerConfigured("rust"), true);
   if (prevJavaRunnerUrl === undefined) delete process.env.JAVA_RUNNER_URL;
   else process.env.JAVA_RUNNER_URL = prevJavaRunnerUrl;
 
@@ -1805,6 +1810,7 @@ console.log("DIRECT_RUN_OK");
   try {
     const blockedOciDeps = {
       sandboxModeOverride: "auto",
+      isRemoteConfigured: () => false,
       probeDocker: async () => ({ available: false, serverVersion: null, reason: "No docker" }),
       probeOci: async () => ({
         available: false,

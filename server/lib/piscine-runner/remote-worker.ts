@@ -7,17 +7,40 @@ import type {
 import { parseExecutionOutput, sanitizeRunnerStderr } from "./result-parser.js";
 import { buildSecurityProfile, getRuntimeSpec } from "./runtime-registry.js";
 
+export const DEFAULT_REMOTE_RUNNER_URL = "https://nexus-zone.onrender.com";
+
+/**
+ * Languages implemented by the remote execution service (java-runner). Keep
+ * this in sync with java-runner/server.js so unsupported piscines are not
+ * routed to a runner that would reject them.
+ */
+export const REMOTE_RUNNER_LANGUAGES: ReadonlySet<RunnerLanguage> = new Set([
+  "java",
+  "rust",
+]);
+
+export function isRemoteRunnerLanguage(
+  language?: RunnerLanguage | null
+): boolean {
+  return !language || REMOTE_RUNNER_LANGUAGES.has(language);
+}
+
 export interface RemoteWorkerAvailability {
   available: boolean;
   reason: string | null;
 }
 
 function getRemoteWorkerConfig(
-  language?: RunnerLanguage | null
+  _language?: RunnerLanguage | null
 ): { url: string; secret: string } | null {
-  const javaUrl =
-    language === "java" ? (process.env.JAVA_RUNNER_URL ?? "").trim() : "";
-  const rawUrl = (javaUrl || process.env.REMOTE_RUNNER_URL || "")
+  // Both Java and Rust (and any future runner language) share the same remote
+  // execution service. CODE_RUNNER_URL takes precedence, then the legacy
+  // JAVA_RUNNER_URL, and finally the production Render deployment.
+  const rawUrl = (
+    process.env.CODE_RUNNER_URL ||
+    process.env.JAVA_RUNNER_URL ||
+    DEFAULT_REMOTE_RUNNER_URL
+  )
     .trim()
     .replace(/\/+$/, "");
   if (!rawUrl) return null;
@@ -27,8 +50,8 @@ function getRemoteWorkerConfig(
       return null;
     }
     const secret = (
-      (language === "java" && javaUrl ? process.env.JAVA_RUNNER_SECRET : "") ||
-      process.env.REMOTE_RUNNER_SECRET ||
+      process.env.CODE_RUNNER_SECRET ||
+      process.env.JAVA_RUNNER_SECRET ||
       ""
     ).trim();
     return {
@@ -41,20 +64,28 @@ function getRemoteWorkerConfig(
 }
 
 export function isRemoteWorkerConfigured(language?: RunnerLanguage | null): boolean {
+  if (!isRemoteRunnerLanguage(language)) return false;
   return getRemoteWorkerConfig(language) !== null;
+}
+
+export function getRemoteRunnerUrl(): string | null {
+  return getRemoteWorkerConfig()?.url ?? null;
 }
 
 export async function probeRemoteWorker(
   language?: RunnerLanguage | null
 ): Promise<RemoteWorkerAvailability> {
+  if (!isRemoteRunnerLanguage(language)) {
+    return {
+      available: false,
+      reason: `Remote runner does not support ${language} exercises.`,
+    };
+  }
   const cfg = getRemoteWorkerConfig(language);
   if (!cfg) {
     return {
       available: false,
-      reason:
-        language === "java"
-          ? "JAVA_RUNNER_URL / REMOTE_RUNNER_URL is not configured."
-          : "Remote runner worker URL is not configured.",
+      reason: "Remote runner worker URL is not configured.",
     };
   }
 
@@ -83,6 +114,40 @@ export async function probeRemoteWorker(
   }
 }
 
+function buildUnavailableResult(params: {
+  language: RunnerLanguage;
+  exerciseSlug: string;
+  targetFile: string;
+  mode: ExecutionMode;
+  startedAt: string;
+  message: string;
+}): ExerciseExecutionResult {
+  const runtime = getRuntimeSpec(params.language);
+  return {
+    jobId: `remote-err-${Date.now().toString(36)}`,
+    status: "Internal Error",
+    mode: params.mode,
+    runtimeMode: "remote-worker",
+    language: params.language,
+    exerciseSlug: params.exerciseSlug,
+    targetFile: params.targetFile,
+    dockerImage: runtime.dockerImage,
+    durationMs: 0,
+    queuePosition: null,
+    summary: { total: 0, passed: 0, failed: 0, ignored: 0 },
+    tests: [],
+    compilationError: null,
+    runtimeError: null,
+    stdout: "",
+    stderr: "",
+    internalMessage: params.message,
+    createdAt: params.startedAt,
+    startedAt: params.startedAt,
+    finishedAt: new Date().toISOString(),
+    securityProfile: buildSecurityProfile(runtime),
+  };
+}
+
 export async function runViaRemoteWorker(params: {
   language: RunnerLanguage;
   exerciseSlug: string;
@@ -99,79 +164,67 @@ export async function runViaRemoteWorker(params: {
   const startedAt = new Date().toISOString();
 
   if (!cfg) {
-    return {
-      jobId: "unavailable",
-      status: "Internal Error",
-      mode: params.mode,
-      runtimeMode: "unavailable",
+    return buildUnavailableResult({
       language: params.language,
       exerciseSlug: params.exerciseSlug,
       targetFile: params.targetFile,
-      dockerImage: runtime.dockerImage,
-      durationMs: 0,
-      queuePosition: null,
-      summary: { total: 0, passed: 0, failed: 0, ignored: 0 },
-      tests: [],
-      compilationError: null,
-      runtimeError: null,
-      stdout: "",
-      stderr: "",
-      internalMessage: "Remote runner worker URL is not configured.",
-      createdAt: startedAt,
+      mode: params.mode,
       startedAt,
-      finishedAt: new Date().toISOString(),
-      securityProfile: buildSecurityProfile(runtime),
-    };
+      message: "Remote runner worker URL is not configured.",
+    });
   }
 
   const headers: Record<string, string> = {
     "Content-Type": "application/json",
   };
+  // Only attach credentials when an explicit shared secret is configured.
   if (cfg.secret) {
     headers.Authorization = `Bearer ${cfg.secret}`;
   }
 
-  const res = await fetch(`${cfg.url}/execute`, {
-    method: "POST",
-    headers,
-    body: JSON.stringify(params),
-    signal: AbortSignal.timeout(runtime.timeoutMs + 10_000),
-  });
-
-  if (!res.ok) {
-    const bodyText = await res.text().catch(() => "");
-    return {
-      jobId: `remote-err-${Date.now().toString(36)}`,
-      status: "Internal Error",
-      mode: params.mode,
-      runtimeMode: "remote-worker",
+  let res: Response;
+  try {
+    res = await fetch(`${cfg.url}/execute`, {
+      method: "POST",
+      headers,
+      body: JSON.stringify(params),
+      signal: AbortSignal.timeout(runtime.timeoutMs + 10_000),
+    });
+  } catch (err: unknown) {
+    return buildUnavailableResult({
       language: params.language,
       exerciseSlug: params.exerciseSlug,
       targetFile: params.targetFile,
-      dockerImage: runtime.dockerImage,
-      durationMs: 0,
-      queuePosition: null,
-      summary: { total: 0, passed: 0, failed: 0, ignored: 0 },
-      tests: [],
-      compilationError: null,
-      runtimeError: null,
-      stdout: "",
-      stderr: "",
-      internalMessage: `Remote runner worker error (${res.status}): ${bodyText.slice(0, 400)}`,
-      createdAt: startedAt,
+      mode: params.mode,
       startedAt,
-      finishedAt: new Date().toISOString(),
-      securityProfile: buildSecurityProfile(runtime),
-    };
+      message: `Remote runner worker unreachable: ${
+        err instanceof Error ? err.message : "connection failed"
+      }`,
+    });
+  }
+
+  if (!res.ok) {
+    const bodyText = await res.text().catch(() => "");
+    return buildUnavailableResult({
+      language: params.language,
+      exerciseSlug: params.exerciseSlug,
+      targetFile: params.targetFile,
+      mode: params.mode,
+      startedAt,
+      message: `Remote runner worker error (${res.status}): ${bodyText.slice(0, 400)}`,
+    });
   }
 
   const payload = (await res.json()) as Partial<ExerciseExecutionResult> & {
+    ok?: boolean;
+    error?: string;
     stdout?: string;
     stderr?: string;
     exitCode?: number | null;
     durationMs?: number | null;
     timedOut?: boolean;
     spawnError?: string;
+    phase?: string;
   };
 
   if (payload.status && payload.summary && Array.isArray(payload.tests)) {
@@ -181,7 +234,9 @@ export async function runViaRemoteWorker(params: {
     };
   }
 
-  const cleanStderr = sanitizeRunnerStderr(payload.stderr ?? "");
+  const cleanStderr = sanitizeRunnerStderr(
+    payload.stderr ?? payload.error ?? (payload.ok === false ? "Remote execution failed." : "")
+  );
   const raw: RawProcessResult = {
     exitCode: typeof payload.exitCode === "number" ? payload.exitCode : null,
     signal: null,
