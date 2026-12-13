@@ -6,6 +6,7 @@ import { motion, useReducedMotion } from "framer-motion";
 import { Home, Activity, Loader2, Map as MapIcon, UserPlus, Users, Waves } from "lucide-react";
 import { EmptyState } from "@/components/EmptyState";
 import { HubFeatureCard, type HubModuleItem } from "@/components/HubFeatureCard";
+import { AnnouncementsFeed } from "@/components/AnnouncementsFeed";
 import { HUB_EASE_OUT, hubContainerVariants } from "@/components/hub-motion";
 
 const modules: HubModuleItem[] = [
@@ -109,7 +110,14 @@ export default function Hub() {
           <EmptyState title="Demo Mode" description="Real data is not loaded in this dimension." icon={Activity} className="mt-12 w-full" />
         </motion.div>
       ) : (
-      <div className="w-full max-w-[872px] mt-12">
+      <div className="w-full max-w-[872px] mt-12 flex flex-col gap-8">
+        <motion.div
+          initial={prefersReducedMotion ? { opacity: 0 } : { opacity: 0, y: 20 }}
+          animate={{ opacity: 1, y: 0 }}
+          transition={{ duration: 0.5, delay: 0.28, ease: HUB_EASE_OUT }}
+        >
+          <AnnouncementsFeed />
+        </motion.div>
         <motion.div
           initial={prefersReducedMotion ? { opacity: 0 } : { opacity: 0, y: 20 }}
           animate={{ opacity: 1, y: 0 }}

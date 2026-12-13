@@ -1,7 +1,7 @@
 import { desc, sql } from "drizzle-orm";
 import { getDb, ensureStartupSchema } from "../queries/connection.js";
 import { env } from "./env.js";
-import { announcements, notifications } from "../../db/schema.js";
+import { announcements } from "../../db/schema.js";
 
 const DISCORD_API_BASE = "https://discord.com/api/v10";
 const DEFAULT_CHANNEL_ID = "1581790831805730830";
@@ -245,35 +245,9 @@ export async function syncDiscordAnnouncements(options?: {
       return { ok: false, reason: "api_error", message: "Failed to persist announcements." };
     }
 
-    // Create notification-bell entries only for brand-new announcements
-    const knownIds = new Set(insertedRows.map((r) => r.discordMessageId));
-    const existingIds = new Set(
-      (
-        await db
-          .select({ discordMessageId: announcements.discordMessageId })
-          .from(announcements)
-      ).map((r) => r.discordMessageId)
-    );
-    const newOnly = normalized.filter((n) => knownIds.has(n.discordMessageId) && !existingIds.has(n.discordMessageId));
-
-    if (newOnly.length > 0) {
-      try {
-        await db
-          .insert(notifications)
-          .values(
-            newOnly.map((n) => ({
-              userId: 0,
-              senderId: 0,
-              type: "announcement",
-              externalId: `discord-${n.discordMessageId}`,
-            }))
-          )
-          .onConflictDoNothing();
-      } catch {
-        // notifications table has a rigid shape tied to users/squadPosts —
-        // announcement bell integration is best-effort only.
-      }
-    }
+    // The legacy notifications table requires user/post foreign keys that
+    // announcements don't have, so bell integration is intentionally skipped;
+    // the feed below is the canonical surface for announcements.
 
     return { ok: true, syncedCount: insertedRows.length, reason: "synced" };
   };
