@@ -19,6 +19,10 @@ RUN apt-get update \
   && useradd --system --uid 10001 --gid runner \
     --create-home --home-dir /home/runner --shell /usr/sbin/nologin runner
 
+# Pre-build the default Class Data Sharing archive so short-lived `java`
+# executions skip most class loading work (roughly halves cold start).
+RUN java -Xshare:dump
+
 # Debian bookworm only ships rustc 1.63, which cannot compile the official test
 # crates (edition 2024 / Cargo.lock v4). Install a current stable toolchain.
 ENV RUSTUP_HOME=/opt/rustup \

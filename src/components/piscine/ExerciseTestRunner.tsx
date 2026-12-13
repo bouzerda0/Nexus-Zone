@@ -265,6 +265,28 @@ function StatusDisplay({
   }
 }
 
+let piscineWarmupRequested = false;
+
+/**
+ * Fire-and-forget: wake the remote runner while the student is still reading
+ * the exercise. Nothing in the UI waits on this request.
+ */
+function requestPiscineWarmupOnce(): void {
+  if (piscineWarmupRequested || typeof window === "undefined") return;
+  piscineWarmupRequested = true;
+  const controller = new AbortController();
+  const timer = window.setTimeout(() => controller.abort(), 4_000);
+  void fetch("/api/piscine/warmup", {
+    method: "POST",
+    signal: controller.signal,
+    keepalive: true,
+  })
+    .catch(() => {
+      // The remote runner may still be waking up; Run/Submit will retry.
+    })
+    .finally(() => window.clearTimeout(timer));
+}
+
 export function ExerciseTestRunner({
   exerciseName,
   trackKey,
@@ -273,6 +295,10 @@ export function ExerciseTestRunner({
   objectId,
   className = "",
 }: ExerciseTestRunnerProps) {
+  useEffect(() => {
+    requestPiscineWarmupOnce();
+  }, []);
+
   const editorId = useId();
   const boxMeasureRef = useRef<HTMLDivElement>(null);
   const splitBodyRef = useRef<HTMLDivElement>(null);

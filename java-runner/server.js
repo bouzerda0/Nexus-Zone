@@ -32,8 +32,12 @@ const RUST_TESTS_ROOT = (
   process.env.RUST_TESTS_ROOT || "/opt/rust-tests"
 ).trim();
 
-const JAVAC_FLAGS = ["-encoding", "UTF-8", "-Xlint:none"];
+const JAVAC_FLAGS = ["-encoding", "UTF-8", "-g:lines", "-Xlint:none"];
 const JAVA_JVM_FLAGS = [
+  // The runner containers are pre-built with a CDS archive (java -Xshare:dump)
+  // so short-lived executions skip most class-loading work.
+  "-Xshare:on",
+  "-XX:+UseSerialGC",
   "-XX:+TieredCompilation",
   "-XX:TieredStopAtLevel=1",
   "-Xms16m",
@@ -465,6 +469,18 @@ async function writeExecFiles(execRoot, files) {
   }
 }
 
+/**
+ * Removes a per-execution directory without delaying the HTTP response. The
+ * cleanup runs on the next tick so the response can be flushed first; Render
+ * Free instances are CPU-starved and synchronous cleanup noticeably adds
+ * latency to Run/Submit.
+ */
+function cleanupExecRoot(execRoot) {
+  setImmediate(() => {
+    fs.rm(execRoot, { recursive: true, force: true }).catch(() => {});
+  });
+}
+
 async function handleRunJava(body) {
   const started = Date.now();
   const files = collectIncomingFiles(body);
@@ -545,7 +561,7 @@ async function handleRunJava(body) {
       phase: "run",
     };
   } finally {
-    await fs.rm(execRoot, { recursive: true, force: true }).catch(() => {});
+    cleanupExecRoot(execRoot);
   }
 }
 
@@ -830,7 +846,7 @@ async function handleRunRust(body) {
       spawnError: execRes.spawnError,
     };
   } finally {
-    await fs.rm(execRoot, { recursive: true, force: true }).catch(() => {});
+    cleanupExecRoot(execRoot);
   }
 }
 
@@ -865,7 +881,7 @@ function scrubExecPaths(value) {
 }
 
 function createJavaRunnerServer() {
-  return http.createServer(async (req, res) => {
+  const server = http.createServer(async (req, res) => {
     const urlPath = (req.url || "/").split("?")[0];
 
     if (req.method === "GET" && urlPath === "/health") {
@@ -902,6 +918,12 @@ function createJavaRunnerServer() {
 
     return sendJson(res, 404, { ok: false, error: "Not found" });
   });
+
+  // Vercel keeps a connection pool to the runner; keep idle sockets alive
+  // longer than the platform's reuse window to avoid repeated TLS handshakes.
+  server.keepAliveTimeout = 65_000;
+  server.headersTimeout = 66_000;
+  return server;
 }
 
 if (require.main === module) {

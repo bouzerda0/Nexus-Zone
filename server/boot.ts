@@ -15,6 +15,7 @@ import { appRouter } from "./router.js";
 import { createContext } from "./context.js";
 import { env } from "./lib/env.js";
 import { registerMapHttpRoutes } from "./routers/map.js";
+import { registerPiscineWarmupRoutes } from "./routers/piscineWarmup.js";
 import {
   isBuiltinSyncEnabled,
   startBuiltinMapSync,
@@ -205,6 +206,7 @@ app.use(bodyLimit({ maxSize: 50 * 1024 * 1024 }));
 app.get("/api/hello", (c) => c.json({ hello: "world", ts: Date.now() }));
 
 registerMapHttpRoutes(app);
+registerPiscineWarmupRoutes(app);
 
 app.use("/api/trpc/*", async (c) => {
   return fetchRequestHandler({
