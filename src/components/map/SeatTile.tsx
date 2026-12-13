@@ -44,18 +44,27 @@ export function SeatTile({
           type="button"
           data-seat-id={seatId}
           data-occupied="false"
+          data-highlighted={highlighted ? "true" : "false"}
           title={seatId}
           aria-label={`Workstation ${seatId}, ${rowLabel} Seat ${position}, Available`}
           initial={{ opacity: 0, scale: 0.9 }}
-          animate={{ opacity: dimmed ? 0.2 : 1, scale: 1 }}
+          animate={{ opacity: dimmed ? 0.2 : 1, scale: highlighted ? 1.08 : 1 }}
           exit={{ opacity: 0, scale: 0.9 }}
           transition={{ duration: 0.16, ease: [0.16, 1, 0.3, 1] }}
-          className="group relative w-8 h-8 sm:w-9 sm:h-9 rounded-[5px] border border-slate-300/75 dark:border-white/10 bg-slate-200/55 dark:bg-white/[0.03] hover:border-slate-400 dark:hover:border-white/25 transition-colors duration-150 flex items-center justify-center focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-cyan-500"
+          className={`group relative w-8 h-8 sm:w-9 sm:h-9 rounded-[5px] border transition-colors duration-150 flex items-center justify-center focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-cyan-500 ${
+            highlighted
+              ? "z-20 border-amber-400 bg-amber-500/15 ring-[2px] ring-amber-400/90 shadow-[0_0_14px_rgba(251,191,36,0.45)]"
+              : "border-slate-300/75 dark:border-white/10 bg-slate-200/55 dark:bg-white/[0.03] hover:border-slate-400 dark:hover:border-white/25"
+          }`}
         >
           <Monitor
             size={12}
             aria-hidden="true"
-            className="text-slate-400/55 dark:text-slate-600/70 group-hover:text-slate-600 dark:group-hover:text-slate-400 transition-colors"
+            className={
+              highlighted
+                ? "text-amber-500 dark:text-amber-300 transition-colors"
+                : "text-slate-400/55 dark:text-slate-600/70 group-hover:text-slate-600 dark:group-hover:text-slate-400 transition-colors"
+            }
           />
         </motion.button>
       ) : (

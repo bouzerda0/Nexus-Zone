@@ -1,4 +1,5 @@
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
+import { useSearchParams } from "react-router";
 import { Lock, LogOut, RefreshCw, Search, ShieldCheck, X } from "lucide-react";
 import {
   PiscineGlassCard,
@@ -11,9 +12,24 @@ import { Zone01AuthModal } from "@/components/map/Zone01AuthModal";
 import type { BuildingNumber } from "@contracts/nexus-map";
 
 export default function CampusMap() {
-  const [building, setBuilding] = useState<BuildingNumber>(1);
-  const [searchQuery, setSearchQuery] = useState("");
+  const [searchParams] = useSearchParams();
+  const paramBuilding = searchParams.get("building") === "2" ? 2 : 1;
+  const paramQuery = searchParams.get("q") || "";
+
+  const [building, setBuilding] = useState<BuildingNumber>(paramBuilding);
+  const [searchQuery, setSearchQuery] = useState(paramQuery);
   const [auditorsOnly, setAuditorsOnly] = useState(false);
+
+  useEffect(() => {
+    const bParam = searchParams.get("building");
+    if (bParam === "1" || bParam === "2") {
+      setBuilding(Number(bParam) as BuildingNumber);
+    }
+    const qParam = searchParams.get("q");
+    if (qParam !== null) {
+      setSearchQuery(qParam);
+    }
+  }, [searchParams]);
 
   const {
     seats,
@@ -177,8 +193,8 @@ export default function CampusMap() {
               type="search"
               value={searchQuery}
               onChange={(e) => setSearchQuery(e.target.value)}
-              placeholder="Search student..."
-              aria-label="Search student by login or full name"
+              placeholder="Search student, row, or seat..."
+              aria-label="Search student, row, or workstation seat"
               className="w-full h-9 pl-9 pr-8 rounded-xl bg-white/75 dark:bg-slate-900/60 border border-slate-200/80 dark:border-white/10 text-xs sm:text-sm text-slate-900 dark:text-slate-100 placeholder:text-slate-400 dark:placeholder:text-slate-500 outline-none focus:border-cyan-500/70 focus:ring-2 focus:ring-cyan-500/15 transition-all"
             />
             {searchQuery && (
