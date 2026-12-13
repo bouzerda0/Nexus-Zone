@@ -1,11 +1,12 @@
 import { useState } from "react";
 import { Link, useLocation } from "react-router";
 import { useAuth } from "@/hooks/useAuth";
-import { LogOut, Sun, Moon, Fingerprint, Menu, X, Bell } from "lucide-react";
+import { LogOut, Sun, Moon, Fingerprint, Menu, X, Bell, Search } from "lucide-react";
 import { Avatar, AvatarImage, AvatarFallback } from "@/components/ui/avatar";
 import { motion, AnimatePresence } from "framer-motion";
 import { useTheme } from "@/components/ThemeProvider";
 import { NAV_ITEMS, isNavItemActive } from "@/lib/navigation";
+import { openGlobalSearch } from "@/lib/global-search";
 
 export default function Header() {
   const { user, logout } = useAuth();
@@ -125,8 +126,25 @@ export default function Header() {
           </ul>
         </nav>
 
-        {/* RIGHT SIDE: User Avatar & Auth (Aligned to top right with Tailwind) */}
+        {/* RIGHT SIDE: Quick Search, Theme, Notifications & Auth */}
         <div className="flex items-center gap-2 sm:gap-3 justify-self-end shrink-0">
+          <button
+            type="button"
+            data-testid="global-search-trigger"
+            aria-label="Open global search (Cmd+K)"
+            onClick={openGlobalSearch}
+            className="inline-flex items-center gap-2 h-8 md:h-9 px-2.5 md:px-3 rounded-full border transition-colors cursor-pointer whitespace-nowrap shrink-0 text-xs"
+            style={{
+              background: "hsl(var(--foreground) / 0.05)",
+              color: "hsl(var(--foreground) / 0.72)",
+              borderColor: "hsl(var(--foreground) / 0.1)"
+            }}
+          >
+            <Search size={14} aria-hidden="true" />
+            <span className="hidden lg:inline">Search</span>
+            <kbd className="hidden sm:inline-block font-mono text-[10px] opacity-70">⌘K</kbd>
+          </button>
+
           <motion.button
             id="theme-toggle"
             aria-label="Toggle theme"
@@ -266,6 +284,22 @@ export default function Header() {
               })}
 
               <div className="h-[1px] w-full my-2" style={{ background: "hsl(var(--border) / 0.5)" }} />
+
+              <button
+                type="button"
+                onClick={() => { setIsMobileMenuOpen(false); openGlobalSearch(); }}
+                className="flex items-center justify-between gap-3 px-4 py-3 rounded-xl transition-colors duration-300 w-full text-left"
+                style={{
+                  background: "hsl(var(--foreground) / 0.04)",
+                  color: "hsl(var(--foreground) / 0.85)",
+                }}
+              >
+                <span className="flex items-center gap-3 font-semibold text-base">
+                  <Search size={18} aria-hidden="true" />
+                  <span>Quick Search</span>
+                </span>
+                <kbd className="font-mono text-xs opacity-65">⌘K</kbd>
+              </button>
 
               <button
                 onClick={() => { setIsMobileMenuOpen(false); logout(); }}

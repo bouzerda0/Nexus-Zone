@@ -162,10 +162,17 @@ function PiscineDetailPage() {
   const [leaderboardView, setLeaderboardView] = useState<"table" | "cards">("table");
 
   // Program UI controls
-  const [programSearch, setProgramSearch] = useState("");
+  const [programSearch, setProgramSearch] = useState(() => searchParams.get("q") || "");
   const [programTypeFilter, setProgramTypeFilter] = useState<string>("All");
   const [programStatusFilter, setProgramStatusFilter] = useState<string>("All");
   const [expandedNodes, setExpandedNodes] = useState<Record<string, boolean>>({});
+
+  useEffect(() => {
+    const qParam = searchParams.get("q");
+    if (qParam !== null) {
+      setProgramSearch(qParam);
+    }
+  }, [searchParams]);
 
   useEffect(() => {
     if (programData?.programRoots) {

@@ -13,12 +13,26 @@ interface SeatRowProps {
   labelSide?: "left" | "right" | "top";
 }
 
-function matchesSearch(seat: SeatPresence | undefined, q: string): boolean {
-  if (!seat || !q) return false;
+function matchesSearch(
+  seatId: string,
+  rowId: string,
+  building: BuildingNumber,
+  seat: SeatPresence | undefined,
+  q: string
+): boolean {
+  if (!q) return false;
+  const rowLower = rowId.toLowerCase();
+  const seatLower = seatId.toLowerCase();
+  const isPureRowQuery = /^r\d{1,2}$/.test(q);
+  const matchesPhysicalLocation = isPureRowQuery
+    ? rowLower === q
+    : seatLower.includes(q) || rowLower === q || `z${building}${rowLower}` === q;
+
+  if (matchesPhysicalLocation) return true;
+  if (!seat) return false;
   return (
     seat.login.toLowerCase().includes(q) ||
-    seat.fullName.toLowerCase().includes(q) ||
-    seat.seatId.toLowerCase().includes(q)
+    seat.fullName.toLowerCase().includes(q)
   );
 }
 
@@ -56,7 +70,13 @@ export function SeatRow({
         const seatId = buildSeatId(building, row.id, pos);
         const occupant = seatsById.get(seatId);
 
-        const isSearchMatch = matchesSearch(occupant, normalizedQuery);
+        const isSearchMatch = matchesSearch(
+          seatId,
+          row.id,
+          building,
+          occupant,
+          normalizedQuery
+        );
         const failsAuditorFilter =
           auditorsOnly && (!occupant || !occupant.isAuditor);
         const failsSearchFilter = hasSearch && !isSearchMatch;

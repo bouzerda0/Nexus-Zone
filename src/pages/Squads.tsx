@@ -19,7 +19,7 @@ export default function Squads() {
   const utils = trpc.useUtils();
   const [searchParams, setSearchParams] = useSearchParams();
   // State
-  const [searchQuery, setSearchQuery] = useState("");
+  const [searchQuery, setSearchQuery] = useState(() => searchParams.get("q") || "");
   const [statusFilter, setStatusFilter] = useState("All Squads");
   const [languageFilter, setLanguageFilter] = useState("All");
   const [isLangOpen, setIsLangOpen] = useState(false);
@@ -244,6 +244,11 @@ export default function Squads() {
 
   // Handle URL Parameters
   useEffect(() => {
+    const qParam = searchParams.get("q");
+    if (qParam !== null) {
+      setSearchQuery(qParam);
+    }
+
     const manageId = searchParams.get("manage");
 
     if (manageId && squads.length > 0) {

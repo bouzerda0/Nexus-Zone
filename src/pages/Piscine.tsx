@@ -1,5 +1,5 @@
-import { useMemo, useState } from "react";
-import { useNavigate } from "react-router";
+import { useEffect, useMemo, useState } from "react";
+import { useNavigate, useSearchParams } from "react-router";
 import { AnimatePresence, motion } from "framer-motion";
 import {
   Waves,
@@ -40,9 +40,17 @@ export default function Piscine() {
 
 function PiscineOverviewPage() {
   const navigate = useNavigate();
+  const [searchParams] = useSearchParams();
   const { data, isLoading, error, refetch, isFetching } = usePiscineDiscovery();
 
-  const [searchQuery, setSearchQuery] = useState("");
+  const [searchQuery, setSearchQuery] = useState(() => searchParams.get("q") || "");
+
+  useEffect(() => {
+    const qParam = searchParams.get("q");
+    if (qParam !== null) {
+      setSearchQuery(qParam);
+    }
+  }, [searchParams]);
   const [selectedTech, setSelectedTech] = useState<string>("All");
   const [statusFilter, setStatusFilter] = useState<string>("All");
   const [viewMode, setViewMode] = useState<"grouped" | "sessions">("grouped");
