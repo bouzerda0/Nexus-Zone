@@ -1893,3 +1893,127 @@ console.log("DIRECT_RUN_OK");
     else process.env.DATABASE_URL = prevDbUrl;
   }
 });
+
+test("java-runner microservice executes Java with RUNNER_SECRET auth and matches JAVA_RUNNER_URL + JAVA_RUNNER_SECRET contract", async () => {
+  const { spawn } = await import("node:child_process");
+  const { createServer } = await import("node:net");
+
+  const freePort = await new Promise<number>((resolve, reject) => {
+    const srv = createServer();
+    srv.listen(0, "127.0.0.1", () => {
+      const addr = srv.address();
+      if (!addr || typeof addr === "string") {
+        srv.close();
+        reject(new Error("Could not allocate ephemeral port"));
+        return;
+      }
+      const p = addr.port;
+      srv.close(() => resolve(p));
+    });
+  });
+
+  const secret = "test-java-runner-secret-123";
+  const child = spawn("node", [path.resolve("java-runner/server.js")], {
+    env: {
+      PATH: process.env.PATH || "/usr/local/bin:/usr/bin:/bin",
+      PORT: String(freePort),
+      RUNNER_SECRET: secret,
+    },
+    stdio: ["ignore", "pipe", "pipe"],
+  });
+
+  const baseUrl = `http://127.0.0.1:${freePort}`;
+  const prevUrl = process.env.JAVA_RUNNER_URL;
+  const prevSecret = process.env.JAVA_RUNNER_SECRET;
+
+  try {
+    // Wait for java-runner to listen
+    let ready = false;
+    for (let i = 0; i < 30; i++) {
+      try {
+        const res = await fetch(`${baseUrl}/health`);
+        if (res.ok) {
+          const json = (await res.json()) as { ok?: boolean; java?: boolean };
+          assert.equal(json.ok, true);
+          assert.equal(json.java, true);
+          ready = true;
+          break;
+        }
+      } catch {
+        // Retry
+      }
+      await new Promise((r) => setTimeout(r, 100));
+    }
+    assert.equal(ready, true, "java-runner should start and answer GET /health");
+
+    // Unauthorized request must fail with 401
+    const unauthRes = await fetch(`${baseUrl}/run`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        files: { "Main.java": 'public class Main { public static void main(String[] a) { System.out.println("hi"); } }' },
+      }),
+    });
+    assert.equal(unauthRes.status, 401);
+
+    // Authorized POST / executes Java cleanly
+    const rootRes = await fetch(`${baseUrl}/`, {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json",
+        Authorization: `Bearer ${secret}`,
+      },
+      body: JSON.stringify({
+        files: {
+          "Main.java":
+            'public class Main { public static void main(String[] args) { System.out.println("RUNNER_OK:" + String.join(",", args)); } }',
+        },
+        runArgs: ["one", "two"],
+      }),
+    });
+    assert.equal(rootRes.status, 200);
+    const rootJson = (await rootRes.json()) as {
+      stdout: string;
+      stderr: string;
+      exitCode: number;
+      durationMs: number;
+    };
+    assert.equal(rootJson.exitCode, 0);
+    assert.match(rootJson.stdout, /RUNNER_OK:one,two/);
+    assert.ok(typeof rootJson.durationMs === "number");
+
+    // remote-worker.ts integration via JAVA_RUNNER_URL + JAVA_RUNNER_SECRET
+    process.env.JAVA_RUNNER_URL = baseUrl;
+    process.env.JAVA_RUNNER_SECRET = secret;
+    const { probeRemoteWorker, runViaRemoteWorker } = await import("./remote-worker.js");
+
+    const probe = await probeRemoteWorker("java");
+    assert.equal(probe.available, true);
+
+    const execResult = await runViaRemoteWorker({
+      language: "java",
+      exerciseSlug: "HelloWorld",
+      targetFile: "HelloWorld.java",
+      mode: "run",
+      sourceCode:
+        'public class HelloWorld { public static String helloWorld() { return "Hello World !"; } }',
+      mainCode:
+        'public class ExerciseRunner { public static void main(String[] args) { System.out.println(HelloWorld.helloWorld()); } }',
+    });
+    assert.equal(execResult.runtimeMode, "remote-worker");
+    assert.equal(execResult.status, "Passed");
+    assert.match(execResult.stdout, /Hello World !/);
+
+    const leftovers = (await fs.readdir(os.tmpdir())).filter((name) =>
+      name.startsWith("exec-")
+    );
+    assert.equal(leftovers.length, 0);
+  } finally {
+    child.kill("SIGKILL");
+    if (prevUrl === undefined) delete process.env.JAVA_RUNNER_URL;
+    else process.env.JAVA_RUNNER_URL = prevUrl;
+    if (prevSecret === undefined) delete process.env.JAVA_RUNNER_SECRET;
+    else process.env.JAVA_RUNNER_SECRET = prevSecret;
+  }
+});
+

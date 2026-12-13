@@ -1,8 +1,10 @@
 import type {
   ExecutionMode,
   ExerciseExecutionResult,
+  RawProcessResult,
   RunnerLanguage,
 } from "./types.js";
+import { parseExecutionOutput, sanitizeRunnerStderr } from "./result-parser.js";
 import { buildSecurityProfile, getRuntimeSpec } from "./runtime-registry.js";
 
 export interface RemoteWorkerAvailability {
@@ -163,9 +165,55 @@ export async function runViaRemoteWorker(params: {
     };
   }
 
-  const result = (await res.json()) as ExerciseExecutionResult;
+  const payload = (await res.json()) as Partial<ExerciseExecutionResult> & {
+    stdout?: string;
+    stderr?: string;
+    exitCode?: number | null;
+    durationMs?: number | null;
+    timedOut?: boolean;
+    spawnError?: string;
+  };
+
+  if (payload.status && payload.summary && Array.isArray(payload.tests)) {
+    return {
+      ...(payload as ExerciseExecutionResult),
+      runtimeMode: "remote-worker",
+    };
+  }
+
+  const cleanStderr = sanitizeRunnerStderr(payload.stderr ?? "");
+  const raw: RawProcessResult = {
+    exitCode: typeof payload.exitCode === "number" ? payload.exitCode : null,
+    signal: null,
+    timedOut: Boolean(payload.timedOut),
+    stdout: payload.stdout ?? "",
+    stderr: cleanStderr,
+    durationMs: typeof payload.durationMs === "number" ? payload.durationMs : 0,
+    spawnError: payload.spawnError,
+  };
+  const parsed = parseExecutionOutput(params.language, raw, params.mode);
+
   return {
-    ...result,
+    jobId: `remote-${params.language}-${Date.now().toString(36)}`,
+    status: parsed.status,
+    mode: params.mode,
     runtimeMode: "remote-worker",
+    language: params.language,
+    exerciseSlug: params.exerciseSlug,
+    targetFile: params.targetFile,
+    dockerImage: runtime.dockerImage,
+    durationMs: raw.durationMs,
+    queuePosition: null,
+    summary: parsed.summary,
+    tests: parsed.tests,
+    compilationError: parsed.compilationError,
+    runtimeError: parsed.runtimeError,
+    stdout: raw.stdout,
+    stderr: cleanStderr,
+    internalMessage: parsed.internalMessage,
+    createdAt: startedAt,
+    startedAt,
+    finishedAt: new Date().toISOString(),
+    securityProfile: buildSecurityProfile(runtime),
   };
 }
