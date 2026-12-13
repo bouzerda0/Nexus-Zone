@@ -471,3 +471,30 @@ export const piscineExecutionHistory = pgTable("piscine_execution_history", {
 
 export type PiscineExecutionHistoryRecord = typeof piscineExecutionHistory.$inferSelect;
 export type InsertPiscineExecutionHistoryRecord = typeof piscineExecutionHistory.$inferInsert;
+// ─── Discord Announcements Feed ──────────────────────────────────────
+
+export const announcements = pgTable("announcements", {
+  id: serial("id").primaryKey(),
+  discordMessageId: varchar("discord_message_id", { length: 64 })
+    .notNull()
+    .unique(),
+  authorName: varchar("author_name", { length: 255 }).notNull(),
+  authorAvatar: text("author_avatar"),
+  content: text("content").notNull().default(""),
+  attachments: jsonb("attachments")
+    .$type<Array<{ url: string; filename: string; contentType?: string }>>()
+    .notNull()
+    .default([]),
+  embeds: jsonb("embeds")
+    .$type<Array<{ title?: string; description?: string; url?: string; imageUrl?: string }>>()
+    .notNull()
+    .default([]),
+  publishedAt: timestamp("published_at").notNull(),
+  createdAt: timestamp("created_at").defaultNow().notNull(),
+}, (table) => [
+  index("announcements_discord_message_id_idx").on(table.discordMessageId),
+  index("announcements_published_at_idx").on(table.publishedAt),
+]);
+
+export type AnnouncementRecord = typeof announcements.$inferSelect;
+export type InsertAnnouncementRecord = typeof announcements.$inferInsert;
