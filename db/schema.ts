@@ -7,6 +7,7 @@ import {
   serial,
   integer,
   uniqueIndex,
+  index,
   decimal,
   boolean,
   jsonb,
