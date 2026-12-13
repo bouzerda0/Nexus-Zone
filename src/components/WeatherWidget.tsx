@@ -32,6 +32,35 @@ const getWeatherDetails = (code: number) => {
 
 const WEATHER_CACHE_TTL_MS = 5 * 60_000;
 let weatherMemoryCache: { data: WeatherData; expiresAt: number } | null = null;
+let weatherInFlight: Promise<WeatherData> | null = null;
+
+async function fetchWeatherOnce(): Promise<WeatherData> {
+  if (weatherMemoryCache && weatherMemoryCache.expiresAt > Date.now()) {
+    return weatherMemoryCache.data;
+  }
+  if (weatherInFlight) {
+    return weatherInFlight;
+  }
+  weatherInFlight = (async () => {
+    try {
+      const response = await fetch(
+        "https://api.open-meteo.com/v1/forecast?latitude=34.6814&longitude=-1.9086&current=temperature_2m,weather_code,wind_speed_10m&timezone=auto"
+      );
+      if (!response.ok) throw new Error("Failed to fetch");
+      const json = await response.json();
+      const next: WeatherData = {
+        temperature: json.current.temperature_2m,
+        weatherCode: json.current.weather_code,
+        windSpeed: json.current.wind_speed_10m,
+      };
+      weatherMemoryCache = { data: next, expiresAt: Date.now() + WEATHER_CACHE_TTL_MS };
+      return next;
+    } finally {
+      weatherInFlight = null;
+    }
+  })();
+  return weatherInFlight;
+}
 
 export function WeatherWidget() {
   const [data, setData] = useState<WeatherData | null>(() => {
@@ -44,42 +73,36 @@ export function WeatherWidget() {
   const [error, setError] = useState(false);
 
   useEffect(() => {
-    const controller = new AbortController();
+    let cancelled = false;
     if (weatherMemoryCache && weatherMemoryCache.expiresAt > Date.now()) {
       setData(weatherMemoryCache.data);
       setLoading(false);
-      return () => controller.abort();
+      return () => {
+        cancelled = true;
+      };
     }
 
-    const fetchWeather = async () => {
+    const loadWeather = async () => {
       try {
-        const response = await fetch(
-          "https://api.open-meteo.com/v1/forecast?latitude=34.6814&longitude=-1.9086&current=temperature_2m,weather_code,wind_speed_10m&timezone=auto",
-          { signal: controller.signal }
-        );
-        if (!response.ok) throw new Error("Failed to fetch");
-        const json = await response.json();
-        const next: WeatherData = {
-          temperature: json.current.temperature_2m,
-          weatherCode: json.current.weather_code,
-          windSpeed: json.current.wind_speed_10m,
-        };
-        weatherMemoryCache = { data: next, expiresAt: Date.now() + WEATHER_CACHE_TTL_MS };
-        if (!controller.signal.aborted) {
+        const next = await fetchWeatherOnce();
+        if (!cancelled) {
           setData(next);
         }
-      } catch (err: any) {
-        if (err?.name === "AbortError") return;
-        setError(true);
+      } catch {
+        if (!cancelled) {
+          setError(true);
+        }
       } finally {
-        if (!controller.signal.aborted) {
+        if (!cancelled) {
           setLoading(false);
         }
       }
     };
 
-    fetchWeather();
-    return () => controller.abort();
+    void loadWeather();
+    return () => {
+      cancelled = true;
+    };
   }, []);
 
   if (loading) {

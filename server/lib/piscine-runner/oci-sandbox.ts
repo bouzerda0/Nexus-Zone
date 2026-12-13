@@ -26,6 +26,16 @@ const OCI_SANDBOX_PARENT = path.join(os.tmpdir(), "nexus-oci-sandboxes");
 export interface OciSandboxAvailability {
   available: boolean;
   reason: string | null;
+  errorCode?: string | null;
+  missingBinary?: boolean;
+  blockedByKernel?: boolean;
+}
+
+export function isUnshareFailureMessage(message?: string | null): boolean {
+  if (!message) return false;
+  return /\bunshare\b|ENOENT|EPERM|EINVAL|Operation not permitted|Invalid argument|mount\s+--bind/i.test(
+    message
+  );
 }
 
 const rootfsPullLocks = new Map<string, Promise<string>>();
@@ -104,6 +114,9 @@ export async function probeOciSandbox(): Promise<OciSandboxAvailability> {
     return {
       available: false,
       reason: "Isolated OCI namespace sandbox requires a Linux host.",
+      errorCode: "UNSUPPORTED_PLATFORM",
+      missingBinary: false,
+      blockedByKernel: false,
     };
   }
 
@@ -114,15 +127,38 @@ export async function probeOciSandbox(): Promise<OciSandboxAvailability> {
       { shell: false, timeout: 3000 }
     );
     await fs.access("/usr/sbin/chroot", fsSync.constants.X_OK);
-    return { available: true, reason: null };
+    return {
+      available: true,
+      reason: null,
+      errorCode: null,
+      missingBinary: false,
+      blockedByKernel: false,
+    };
   } catch (err: unknown) {
     const e = err as NodeJS.ErrnoException & { stderr?: string };
     const detail = (e?.stderr || e?.message || "unshare namespace probe failed")
       .split("\n")[0]
       .trim();
+    const errorCode =
+      typeof e?.code === "string"
+        ? e.code
+        : /Operation not permitted/i.test(detail)
+          ? "EPERM"
+          : /Invalid argument/i.test(detail)
+            ? "EINVAL"
+            : null;
+    const missingBinary = errorCode === "ENOENT" || /\bENOENT\b/.test(detail);
+    const blockedByKernel =
+      errorCode === "EPERM" ||
+      errorCode === "EINVAL" ||
+      errorCode === "EACCES" ||
+      /Operation not permitted|Invalid argument|user namespace/i.test(detail);
     return {
       available: false,
       reason: `Isolated container sandbox is unavailable on this host: ${detail}`,
+      errorCode,
+      missingBinary,
+      blockedByKernel,
     };
   }
 }

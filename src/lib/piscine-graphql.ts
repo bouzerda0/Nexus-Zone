@@ -547,26 +547,13 @@ export async function discoverPiscines(signal?: AbortSignal): Promise<PiscineDis
   }
 
   const exactCountOverrides = new Map<number, number>();
-  // Probe exact counts via event_user_aggregate for sessions in case any session has > 5000 total rows across all events
-  if (eventIds.length > 0 && eventIds.length <= 40) {
-    const aliasFields = eventIds
-      .map(
-        (id) =>
-          `e_${id}: event_user_aggregate(where: { eventId: { _eq: ${id} } }) { aggregate { count } }`
-      )
-      .join("\n");
-    const aggRes = await rawGqlRequest<Record<string, { aggregate?: { count?: number } }>>(
-      `query CountPiscineParticipants {\n${aliasFields}\n}`,
-      undefined,
-      signal
-    );
-    if (aggRes.data) {
-      capabilities.accessibleEntities.push("event_user_aggregate");
-      for (const id of eventIds) {
-        const cnt = aggRes.data[`e_${id}`]?.aggregate?.count;
-        if (typeof cnt === "number" && cnt > (participantSetByEvent.get(id)?.size ?? 0)) {
-          exactCountOverrides.set(id, cnt);
-        }
+  // Use concurrent event_user_aggregate counts in case any session has > 5000 rows
+  if (aggRes.data) {
+    capabilities.accessibleEntities.push("event_user_aggregate");
+    for (const id of eventIds) {
+      const cnt = aggRes.data[`e_${id}`]?.aggregate?.count;
+      if (typeof cnt === "number" && cnt > (participantSetByEvent.get(id)?.size ?? 0)) {
+        exactCountOverrides.set(id, cnt);
       }
     }
   }

@@ -18,8 +18,16 @@ import {
   runInWarmDockerContainer,
 } from "./docker-executor.js";
 import { detectJavaMainClassInDir } from "./java-runner-utils.js";
-import { probeLocalJava, runLocalJava } from "./local-executor.js";
-import { probeOciSandbox, runInOciSandbox } from "./oci-sandbox.js";
+import {
+  JDK_MISSING_NOTICE,
+  probeLocalJava,
+  runLocalJava,
+} from "./local-executor.js";
+import {
+  isUnshareFailureMessage,
+  probeOciSandbox,
+  runInOciSandbox,
+} from "./oci-sandbox.js";
 import {
   isRemoteWorkerConfigured,
   probeRemoteWorker,
@@ -38,6 +46,8 @@ import type {
   RunnerRuntimeMode,
 } from "./types.js";
 
+export type SandboxMode = "auto" | "unshare" | "direct";
+
 export interface EngineDependencies {
   queue?: ExecutionQueue;
   probeDocker?: typeof probeDockerEngine;
@@ -50,6 +60,16 @@ export interface EngineDependencies {
   runRemote?: typeof runViaRemoteWorker;
   isRemoteConfigured?: typeof isRemoteWorkerConfigured;
   runnerModeOverride?: string;
+  sandboxModeOverride?: string;
+}
+
+export interface HostRunnerCapabilities {
+  sandboxMode: SandboxMode;
+  runnerMode: string;
+  docker: Awaited<ReturnType<typeof probeDockerEngine>>;
+  unshare: Awaited<ReturnType<typeof probeOciSandbox>>;
+  jdk: Awaited<ReturnType<typeof probeLocalJava>>;
+  remoteJava: Awaited<ReturnType<typeof probeRemoteWorker>> | null;
 }
 
 interface ResolvedRuntimeInfo {
@@ -66,6 +86,51 @@ const runtimeProbeCache = new Map<
 >();
 const pendingRuntimeProbes = new Map<string, Promise<ResolvedRuntimeInfo>>();
 
+export function normalizeSandboxMode(raw?: string | null): SandboxMode {
+  const normalized = (raw ?? "auto").trim().toLowerCase();
+  if (normalized === "unshare" || normalized === "direct") {
+    return normalized;
+  }
+  return "auto";
+}
+
+export async function detectHostCapabilities(
+  deps: EngineDependencies = {}
+): Promise<HostRunnerCapabilities> {
+  const probeDocker = deps.probeDocker ?? probeDockerEngine;
+  const probeOci = deps.probeOci ?? probeOciSandbox;
+  const probeLocal = deps.probeLocal ?? probeLocalJava;
+  const probeRemote = deps.probeRemote ?? probeRemoteWorker;
+  const checkRemoteConfigured = deps.isRemoteConfigured ?? isRemoteWorkerConfigured;
+
+  const sandboxMode = normalizeSandboxMode(
+    deps.sandboxModeOverride ?? process.env.SANDBOX_MODE
+  );
+  const runnerMode = (
+    deps.runnerModeOverride ??
+    process.env.RUNNER_MODE ??
+    "auto"
+  )
+    .trim()
+    .toLowerCase();
+
+  const [docker, unshare, jdk, remoteJava] = await Promise.all([
+    probeDocker(),
+    probeOci(),
+    probeLocal(),
+    checkRemoteConfigured("java") ? probeRemote("java") : Promise.resolve(null),
+  ]);
+
+  return {
+    sandboxMode,
+    runnerMode,
+    docker,
+    unshare,
+    jdk,
+    remoteJava,
+  };
+}
+
 function hasCustomProbeDeps(deps: EngineDependencies): boolean {
   return Boolean(
     deps.probeDocker ||
@@ -73,7 +138,8 @@ function hasCustomProbeDeps(deps: EngineDependencies): boolean {
       deps.probeLocal ||
       deps.probeRemote ||
       deps.isRemoteConfigured ||
-      deps.runnerModeOverride
+      deps.runnerModeOverride ||
+      deps.sandboxModeOverride
   );
 }
 
@@ -94,6 +160,9 @@ async function resolveAvailableRuntimeUncached(
   )
     .trim()
     .toLowerCase();
+  const sandboxMode = normalizeSandboxMode(
+    deps.sandboxModeOverride ?? process.env.SANDBOX_MODE
+  );
 
   if (configuredMode === "local") {
     if (!language || language === "java") {
@@ -103,7 +172,7 @@ async function resolveAvailableRuntimeUncached(
       }
       return {
         runtimeMode: "unavailable",
-        statusMessage: local.reason || "Local JDK is unavailable.",
+        statusMessage: local.reason || JDK_MISSING_NOTICE,
       };
     }
     return {
@@ -113,7 +182,7 @@ async function resolveAvailableRuntimeUncached(
   }
 
   if (configuredMode === "remote") {
-    const remote = await probeRemote();
+    const remote = await probeRemote(language);
     if (remote.available) {
       return { runtimeMode: "remote-worker", statusMessage: null };
     }
@@ -150,12 +219,49 @@ async function resolveAvailableRuntimeUncached(
     };
   }
 
-  const remoteEnabled = checkRemoteConfigured();
+  const remoteEnabled = checkRemoteConfigured(language);
   const canTryLocal = !language || language === "java";
+
+  if (sandboxMode === "direct") {
+    const [remote, local] = await Promise.all([
+      remoteEnabled ? probeRemote(language) : Promise.resolve(null),
+      canTryLocal ? probeLocal() : Promise.resolve(null),
+    ]);
+
+    if (local?.available) {
+      return { runtimeMode: "direct", statusMessage: null };
+    }
+    if (remote?.available) {
+      return { runtimeMode: "remote-worker", statusMessage: null };
+    }
+    if (!canTryLocal) {
+      return {
+        runtimeMode: "unavailable",
+        statusMessage:
+          remote?.reason ||
+          `SANDBOX_MODE=direct only supports Java; ${language} requires Docker or OCI sandbox.`,
+      };
+    }
+    return {
+      runtimeMode: "unavailable",
+      statusMessage: remote?.reason || local?.reason || JDK_MISSING_NOTICE,
+    };
+  }
+
+  if (sandboxMode === "unshare") {
+    const oci = await probeOci();
+    if (oci.available) {
+      return { runtimeMode: "oci-sandbox", statusMessage: null };
+    }
+    return {
+      runtimeMode: "unavailable",
+      statusMessage: oci.reason || "OCI sandbox unavailable.",
+    };
+  }
 
   const [docker, remote, oci, local] = await Promise.all([
     probeDocker(),
-    remoteEnabled ? probeRemote() : Promise.resolve(null),
+    remoteEnabled ? probeRemote(language) : Promise.resolve(null),
     probeOci(),
     canTryLocal ? probeLocal() : Promise.resolve(null),
   ]);
@@ -178,12 +284,14 @@ async function resolveAvailableRuntimeUncached(
   }
 
   if (local?.available) {
-    return { runtimeMode: "local", statusMessage: null };
+    return { runtimeMode: "direct", statusMessage: null };
   }
 
   return {
     runtimeMode: "unavailable",
-    statusMessage: remote?.reason || oci.reason || docker.reason,
+    statusMessage: canTryLocal
+      ? remote?.reason || local?.reason || oci.reason || docker.reason
+      : remote?.reason || oci.reason || docker.reason,
   };
 }
 
@@ -196,7 +304,8 @@ async function resolveAvailableRuntime(
   }
 
   const configuredMode = (process.env.RUNNER_MODE ?? "auto").trim().toLowerCase();
-  const cacheKey = `${configuredMode}::${language === "java" ? "java" : "other"}::${process.env.JAVA_HOME || ""}::${process.env.DOCKER_HOST || ""}::${process.env.REMOTE_RUNNER_URL || ""}`;
+  const sandboxMode = normalizeSandboxMode(process.env.SANDBOX_MODE);
+  const cacheKey = `${configuredMode}::${sandboxMode}::${language === "java" ? "java" : "other"}::${process.env.JAVA_HOME || ""}::${process.env.DOCKER_HOST || ""}::${process.env.JAVA_RUNNER_URL || ""}::${process.env.REMOTE_RUNNER_URL || ""}`;
   const now = Date.now();
   const cached = runtimeProbeCache.get(cacheKey);
   if (cached && cached.expiresAt > now) {
@@ -384,6 +493,7 @@ export async function executeExerciseSubmission(
         ? await detectJavaMainClassInDir(workspace.workspaceDir)
         : null;
 
+    let effectiveRuntimeMode: RunnerRuntimeMode = runtimeMode;
     let jobId: string;
     let raw: RawProcessResult;
 
@@ -427,8 +537,8 @@ export async function executeExerciseSubmission(
         jobId = invocation.containerName;
         raw = await runDocker(invocation);
       }
-    } else if (runtimeMode === "local") {
-      jobId = `nexus-local-${target.language}-${Date.now().toString(36)}`;
+    } else if (runtimeMode === "local" || runtimeMode === "direct") {
+      jobId = `nexus-${runtimeMode}-${target.language}-${Date.now().toString(36)}`;
       raw = await runLocal({
         runtime: target.runtime,
         workspaceDir: workspace.workspaceDir,
@@ -450,6 +560,38 @@ export async function executeExerciseSubmission(
         allowedFunctions: input.allowedFunctions,
         javaMainClass,
       });
+
+      const sandboxMode = normalizeSandboxMode(
+        deps.sandboxModeOverride ?? process.env.SANDBOX_MODE
+      );
+      const unshareFailed =
+        Boolean(raw.spawnError && isUnshareFailureMessage(raw.spawnError)) ||
+        (raw.exitCode !== 0 && isUnshareFailureMessage(raw.stderr));
+
+      if (
+        unshareFailed &&
+        sandboxMode === "auto" &&
+        target.language === "java" &&
+        (deps.runnerModeOverride ?? process.env.RUNNER_MODE ?? "auto")
+          .trim()
+          .toLowerCase() === "auto"
+      ) {
+        const probeLocal = deps.probeLocal ?? probeLocalJava;
+        const localAvail = await probeLocal();
+        if (localAvail.available) {
+          runtimeProbeCache.clear();
+          effectiveRuntimeMode = "direct";
+          jobId = `nexus-direct-${target.language}-${Date.now().toString(36)}`;
+          raw = await runLocal({
+            runtime: target.runtime,
+            workspaceDir: workspace.workspaceDir,
+            exerciseSlug: target.exerciseSlug,
+            mode,
+            runArgs: safeRunArgs,
+            mainClass: javaMainClass,
+          });
+        }
+      }
     }
 
     const cleanStderr = sanitizeRunnerStderr(raw.stderr);
@@ -463,7 +605,7 @@ export async function executeExerciseSubmission(
       jobId,
       status: parsed.status,
       mode,
-      runtimeMode,
+      runtimeMode: effectiveRuntimeMode,
       language: target.language,
       exerciseSlug: target.exerciseSlug,
       targetFile: target.targetFile,

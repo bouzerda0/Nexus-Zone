@@ -1,4 +1,5 @@
 import { execFile, spawn } from "node:child_process";
+import crypto from "node:crypto";
 import fs from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
@@ -6,16 +7,21 @@ import { promisify } from "node:util";
 import {
   collectJavaFilesFromDir,
   detectJavaMainClass,
-  FAST_JAVA_JVM_FLAGS,
-  JAVAC_FAST_FLAGS,
+  DIRECT_JAVA_JVM_FLAGS,
+  DIRECT_JAVAC_FAST_FLAGS,
   validateJavaMainClass,
 } from "./java-runner-utils.js";
+import { ensureOciRootfs } from "./oci-sandbox.js";
 import type { ExecutionMode, LanguageRuntimeSpec, RawProcessResult } from "./types.js";
 
 const execFileAsync = promisify(execFile);
 const MAX_STREAM_BYTES = 128 * 1024;
 const LOCAL_PROBE_TTL_MS = 20_000;
+const ROOTFS_FETCH_RETRY_COOLDOWN_MS = 60_000;
 const JAVA_RUNTIME_JAR_FILTER = /junit|assertj|opentest4j|apiguardian|byte-buddy/;
+
+export const JDK_MISSING_NOTICE =
+  "JDK (javac/java) is not installed on this host environment. Install OpenJDK (e.g. openjdk-17-jdk-headless) or configure JAVA_RUNNER_URL.";
 
 export interface LocalJavaAvailability {
   available: boolean;
@@ -30,33 +36,74 @@ let cachedLocalProbe: {
   expiresAt: number;
 } | null = null;
 let cachedTestsUtilityJars: { root: string; jars: string[] } | null = null;
+let lastRootfsFetchFailureAt = 0;
 const localHarnessLocks = new Map<string, Promise<string | null>>();
 
-function getLocalJavaEnv(): NodeJS.ProcessEnv {
-  const env: NodeJS.ProcessEnv = { ...process.env };
+/**
+ * Constructs a strictly minimal environment for child `javac` / `java` processes.
+ * Host secrets (DATABASE_URL, JWT_SECRET, API keys, etc.) are never forwarded.
+ */
+export function buildSafeJavaEnv(opts?: {
+  tmpDir?: string;
+  extraVars?: Record<string, string>;
+}): NodeJS.ProcessEnv {
   const javaHome = (process.env.JAVA_HOME || "").trim();
+  const basePath =
+    process.env.PATH || "/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin";
+  const safePath = javaHome
+    ? `${path.join(javaHome, "bin")}${path.delimiter}${basePath}`
+    : basePath;
+  const tmpDir = opts?.tmpDir || os.tmpdir();
+
+  const env: NodeJS.ProcessEnv = {
+    PATH: safePath,
+    LANG: process.env.LANG || "C.UTF-8",
+    LC_ALL: process.env.LC_ALL || "C.UTF-8",
+    HOME: tmpDir,
+    TMPDIR: tmpDir,
+    TEMP: tmpDir,
+    TMP: tmpDir,
+  };
+
   if (javaHome) {
-    env.PATH = `${path.join(javaHome, "bin")}${path.delimiter}${env.PATH || ""}`;
+    env.JAVA_HOME = javaHome;
+  }
+  if (opts?.extraVars) {
+    for (const [key, value] of Object.entries(opts.extraVars)) {
+      env[key] = value;
+    }
   }
   return env;
+}
+
+function getDirectTimeoutMs(runtime: LanguageRuntimeSpec): number {
+  const configured = Number(process.env.DIRECT_JAVA_TIMEOUT_MS || 8000);
+  const clamped = Number.isFinite(configured) && configured >= 3000 ? configured : 8000;
+  return Math.min(runtime.timeoutMs, clamped);
 }
 
 export async function probeLocalJava(): Promise<LocalJavaAvailability> {
   const javaHomeKey = `${(process.env.JAVA_HOME || "").trim()}::${process.env.PATH || ""}`;
   const now = Date.now();
-  if (cachedLocalProbe && cachedLocalProbe.key === javaHomeKey && cachedLocalProbe.expiresAt > now) {
+  if (
+    cachedLocalProbe &&
+    cachedLocalProbe.key === javaHomeKey &&
+    cachedLocalProbe.expiresAt > now
+  ) {
     return cachedLocalProbe.value;
   }
 
-  const env = getLocalJavaEnv();
+  const env = buildSafeJavaEnv();
   let result: LocalJavaAvailability;
   try {
     const [javacRes, javaRes] = await Promise.all([
       execFileAsync("javac", ["-version"], { shell: false, timeout: 2500, env }),
       execFileAsync("java", ["-version"], { shell: false, timeout: 2500, env }),
     ]);
-    const javacVersion = (javacRes.stdout || javacRes.stderr || "").trim().split("\n")[0] || null;
-    const javaVersion = (javaRes.stderr || javaRes.stdout || "").trim().split("\n")[0] || null;
+    const javacVersion =
+      (javacRes.stdout || javacRes.stderr || "").trim().split("\n")[0] || null;
+    const javaVersion =
+      (javaRes.stderr || javaRes.stdout || "").trim().split("\n")[0] || null;
     result = {
       available: true,
       javaVersion,
@@ -70,7 +117,9 @@ export async function probeLocalJava(): Promise<LocalJavaAvailability> {
       available: false,
       javaVersion: null,
       javacVersion: null,
-      reason: `Local JDK (java/javac) is unavailable: ${detail}`,
+      reason: detail.includes("ENOENT")
+        ? JDK_MISSING_NOTICE
+        : `${JDK_MISSING_NOTICE} (${detail})`,
     };
   }
 
@@ -159,13 +208,20 @@ function spawnCapped(
   });
 }
 
-async function collectJarsRecursive(rootDir: string, out: string[] = []): Promise<string[]> {
+async function collectJarsRecursive(
+  rootDir: string,
+  out: string[] = []
+): Promise<string[]> {
   const entries = await fs.readdir(rootDir, { withFileTypes: true }).catch(() => []);
   for (const entry of entries) {
     const full = path.join(rootDir, entry.name);
     if (entry.isDirectory()) {
       await collectJarsRecursive(full, out);
-    } else if (entry.isFile() && entry.name.endsWith(".jar") && JAVA_RUNTIME_JAR_FILTER.test(entry.name)) {
+    } else if (
+      entry.isFile() &&
+      entry.name.endsWith(".jar") &&
+      JAVA_RUNTIME_JAR_FILTER.test(entry.name)
+    ) {
       out.push(full);
     }
   }
@@ -202,13 +258,16 @@ async function ensureLocalCompiledHarness(params: {
     }
 
     const srcs = [runnerMain];
-    await fs.access(stopExt).then(() => srcs.push(stopExt)).catch(() => {});
+    await fs
+      .access(stopExt)
+      .then(() => srcs.push(stopExt))
+      .catch(() => {});
 
     await fs.mkdir(harnessDir, { recursive: true, mode: 0o755 });
     const cp = extraClasspath.join(path.delimiter);
     const res = await spawnCapped(
       "javac",
-      [...JAVAC_FAST_FLAGS, "-d", harnessDir, ...(cp ? ["-cp", cp] : []), ...srcs],
+      [...DIRECT_JAVAC_FAST_FLAGS, "-d", harnessDir, ...(cp ? ["-cp", cp] : []), ...srcs],
       { cwd: cachedAppRoot, env, timeoutMs: 15_000 }
     );
     if (res.exitCode !== 0 || res.timedOut || res.spawnError) {
@@ -224,7 +283,74 @@ async function ensureLocalCompiledHarness(params: {
   return task;
 }
 
+async function scanCandidateTestDir(
+  dir: string,
+  cachedAppRoot: string,
+  baseExtraClasspath: string[],
+  junitJar: string,
+  env: NodeJS.ProcessEnv
+) {
+  const extraClasspath = [...baseExtraClasspath];
+  const entries = await fs.readdir(dir, { withFileTypes: true });
+  const javaFiles = entries
+    .filter((e) => e.isFile() && e.name.endsWith(".java"))
+    .map((e) => path.join(dir, e.name));
+  if (javaFiles.length === 0) return null;
+
+  const runnerSupportFiles: string[] = [];
+  let precompiledHarnessDir: string | null = null;
+  let usesTestRunnerMain = false;
+
+  if (!junitJar && extraClasspath.length === 0) {
+    const utilityRoot = path.join(cachedAppRoot, "tests_utility");
+    let cachedJars: string[];
+    if (cachedTestsUtilityJars && cachedTestsUtilityJars.root === utilityRoot) {
+      cachedJars = cachedTestsUtilityJars.jars;
+    } else {
+      cachedJars = await collectJarsRecursive(utilityRoot);
+      if (cachedJars.length > 0) {
+        cachedTestsUtilityJars = { root: utilityRoot, jars: cachedJars };
+      }
+    }
+
+    if (cachedJars.length > 0) {
+      extraClasspath.push(...cachedJars);
+      precompiledHarnessDir = await ensureLocalCompiledHarness({
+        cachedAppRoot,
+        extraClasspath,
+        env,
+      });
+      if (precompiledHarnessDir) {
+        usesTestRunnerMain = true;
+      } else {
+        const runnerMain = path.join(cachedAppRoot, "tests", "TestRunnerMain.java");
+        const stopExt = path.join(cachedAppRoot, "tests", "StopAfterFailureExtension.java");
+        try {
+          await fs.access(runnerMain);
+          runnerSupportFiles.push(runnerMain);
+          usesTestRunnerMain = true;
+          await fs
+            .access(stopExt)
+            .then(() => runnerSupportFiles.push(stopExt))
+            .catch(() => {});
+        } catch {
+          // No TestRunnerMain present
+        }
+      }
+    }
+  }
+
+  return {
+    testFiles: javaFiles,
+    extraClasspath,
+    runnerSupportFiles,
+    precompiledHarnessDir,
+    usesTestRunnerMain,
+  };
+}
+
 async function resolveLocalTestArtifacts(
+  runtime: LanguageRuntimeSpec,
   exerciseSlug: string,
   env: NodeJS.ProcessEnv
 ): Promise<{
@@ -253,61 +379,42 @@ async function resolveLocalTestArtifacts(
 
   for (const dir of candidateTestRoots) {
     try {
-      const entries = await fs.readdir(dir, { withFileTypes: true });
-      const javaFiles = entries
-        .filter((e) => e.isFile() && e.name.endsWith(".java"))
-        .map((e) => path.join(dir, e.name));
-      if (javaFiles.length > 0) {
-        const runnerSupportFiles: string[] = [];
-        let precompiledHarnessDir: string | null = null;
-        let usesTestRunnerMain = false;
-
-        if (!junitJar && extraClasspath.length === 0) {
-          const utilityRoot = path.join(cachedAppRoot, "tests_utility");
-          let cachedJars: string[];
-          if (cachedTestsUtilityJars && cachedTestsUtilityJars.root === utilityRoot) {
-            cachedJars = cachedTestsUtilityJars.jars;
-          } else {
-            cachedJars = await collectJarsRecursive(utilityRoot);
-            if (cachedJars.length > 0) {
-              cachedTestsUtilityJars = { root: utilityRoot, jars: cachedJars };
-            }
-          }
-
-          if (cachedJars.length > 0) {
-            extraClasspath.push(...cachedJars);
-            precompiledHarnessDir = await ensureLocalCompiledHarness({
-              cachedAppRoot,
-              extraClasspath,
-              env,
-            });
-            if (precompiledHarnessDir) {
-              usesTestRunnerMain = true;
-            } else {
-              const runnerMain = path.join(cachedAppRoot, "tests", "TestRunnerMain.java");
-              const stopExt = path.join(cachedAppRoot, "tests", "StopAfterFailureExtension.java");
-              try {
-                await fs.access(runnerMain);
-                runnerSupportFiles.push(runnerMain);
-                usesTestRunnerMain = true;
-                await fs.access(stopExt).then(() => runnerSupportFiles.push(stopExt)).catch(() => {});
-              } catch {
-                // No TestRunnerMain present
-              }
-            }
-          }
-        }
-
-        return {
-          testFiles: javaFiles,
-          extraClasspath,
-          runnerSupportFiles,
-          precompiledHarnessDir,
-          usesTestRunnerMain,
-        };
-      }
+      const found = await scanCandidateTestDir(
+        dir,
+        cachedAppRoot,
+        extraClasspath,
+        junitJar,
+        env
+      );
+      if (found) return found;
     } catch {
       // Directory not present
+    }
+  }
+
+  // If unshare was blocked/unavailable on this host, ensureOciRootfs (pure fetch + tar)
+  // can still stage the official Java JUnit suites + jars into OCI_CACHE_ROOT.
+  const canAutoFetchTestRootfs =
+    !junitJar &&
+    !envCp &&
+    !process.env.JAVA_TESTS_DIR &&
+    process.env.NEXUS_SKIP_OCI_TEST_FETCH !== "1" &&
+    Date.now() - lastRootfsFetchFailureAt > ROOTFS_FETCH_RETRY_COOLDOWN_MS;
+
+  if (canAutoFetchTestRootfs) {
+    try {
+      await ensureOciRootfs(runtime);
+      const cachedTestDir = path.join(cachedAppRoot, "tests", `${exerciseSlug}_test`);
+      const found = await scanCandidateTestDir(
+        cachedTestDir,
+        cachedAppRoot,
+        extraClasspath,
+        junitJar,
+        env
+      );
+      if (found) return found;
+    } catch {
+      lastRootfsFetchFailureAt = Date.now();
     }
   }
 
@@ -328,10 +435,23 @@ export async function runLocalJava(params: {
   runArgs?: string[];
   mainClass?: string | null;
 }): Promise<RawProcessResult> {
-  const { runtime, workspaceDir, exerciseSlug, mode = "submit", runArgs = [], mainClass } = params;
+  const {
+    runtime,
+    workspaceDir,
+    exerciseSlug,
+    mode = "submit",
+    runArgs = [],
+    mainClass,
+  } = params;
   const started = Date.now();
-  const env = getLocalJavaEnv();
-  const outDir = await fs.mkdtemp(path.join(os.tmpdir(), "nexus-java-out-"));
+  const execRoot = path.join(os.tmpdir(), `java-exec-${crypto.randomUUID()}`);
+  const outDir = path.join(execRoot, "out");
+  const tmpDir = path.join(execRoot, "tmp");
+  await fs.mkdir(outDir, { recursive: true, mode: 0o700 });
+  await fs.mkdir(tmpDir, { recursive: true, mode: 0o700 });
+
+  const env = buildSafeJavaEnv({ tmpDir });
+  const timeoutMs = getDirectTimeoutMs(runtime);
 
   try {
     if (mode === "run") {
@@ -352,8 +472,8 @@ export async function runLocalJava(params: {
       const sourcePaths = targetFiles.map((f) => path.join(workspaceDir, f.relPath));
       const compileRes = await spawnCapped(
         "javac",
-        [...JAVAC_FAST_FLAGS, "-d", outDir, ...sourcePaths],
-        { cwd: workspaceDir, env, timeoutMs: runtime.timeoutMs }
+        [...DIRECT_JAVAC_FAST_FLAGS, "-d", outDir, ...sourcePaths],
+        { cwd: workspaceDir, env, timeoutMs }
       );
       if (compileRes.timedOut || compileRes.spawnError || compileRes.exitCode !== 0) {
         return {
@@ -367,8 +487,15 @@ export async function runLocalJava(params: {
       );
       const execRes = await spawnCapped(
         "java",
-        [...FAST_JAVA_JVM_FLAGS, "-cp", outDir, resolvedMain, ...runArgs],
-        { cwd: workspaceDir, env, timeoutMs: runtime.timeoutMs }
+        [
+          ...DIRECT_JAVA_JVM_FLAGS,
+          `-Djava.io.tmpdir=${tmpDir}`,
+          "-cp",
+          outDir,
+          resolvedMain,
+          ...runArgs,
+        ],
+        { cwd: workspaceDir, env, timeoutMs }
       );
       return {
         ...execRes,
@@ -395,7 +522,7 @@ export async function runLocalJava(params: {
       runnerSupportFiles,
       precompiledHarnessDir,
       usesTestRunnerMain,
-    } = await resolveLocalTestArtifacts(exerciseSlug, env);
+    } = await resolveLocalTestArtifacts(runtime, exerciseSlug, env);
     if (testFiles.length === 0) {
       return {
         exitCode: 1,
@@ -418,7 +545,7 @@ export async function runLocalJava(params: {
     const studentPaths = studentEntries.map((f) => path.join(studentDir, f.relPath));
 
     const compileArgs = [
-      ...JAVAC_FAST_FLAGS,
+      ...DIRECT_JAVAC_FAST_FLAGS,
       "-d",
       outDir,
       ...(cpEntries.length > 1 ? ["-cp", cpFlag] : []),
@@ -429,7 +556,7 @@ export async function runLocalJava(params: {
     const compileRes = await spawnCapped("javac", compileArgs, {
       cwd: workspaceDir,
       env,
-      timeoutMs: runtime.timeoutMs,
+      timeoutMs,
     });
     if (compileRes.timedOut || compileRes.spawnError || compileRes.exitCode !== 0) {
       return {
@@ -446,23 +573,37 @@ export async function runLocalJava(params: {
       await fs.writeFile(path.join(outDir, ".exit"), String(passExitCode), "utf8");
       const execRes = await spawnCapped(
         "java",
-        [...FAST_JAVA_JVM_FLAGS, "-cp", cpFlag, "TestRunnerMain", "--select-class", testClassName],
+        [
+          ...DIRECT_JAVA_JVM_FLAGS,
+          `-Djava.io.tmpdir=${tmpDir}`,
+          "-cp",
+          cpFlag,
+          "TestRunnerMain",
+          "--select-class",
+          testClassName,
+        ],
         {
           cwd: outDir,
-          env: { ...env, EXERCISE: exerciseSlug },
-          timeoutMs: runtime.timeoutMs,
+          env: buildSafeJavaEnv({ tmpDir, extraVars: { EXERCISE: exerciseSlug } }),
+          timeoutMs,
         }
       );
       return {
         ...execRes,
-        exitCode: execRes.exitCode === passExitCode ? 0 : execRes.exitCode === 0 ? 1 : execRes.exitCode,
+        exitCode:
+          execRes.exitCode === passExitCode
+            ? 0
+            : execRes.exitCode === 0
+              ? 1
+              : execRes.exitCode,
         durationMs: Date.now() - started,
       };
     }
 
     const runTestArgs = junitJar
       ? [
-          ...FAST_JAVA_JVM_FLAGS,
+          ...DIRECT_JAVA_JVM_FLAGS,
+          `-Djava.io.tmpdir=${tmpDir}`,
           "-jar",
           junitJar,
           "--class-path",
@@ -471,18 +612,24 @@ export async function runLocalJava(params: {
           testClassName,
           "--disable-banner",
         ]
-      : [...FAST_JAVA_JVM_FLAGS, "-cp", cpFlag, testClassName];
+      : [
+          ...DIRECT_JAVA_JVM_FLAGS,
+          `-Djava.io.tmpdir=${tmpDir}`,
+          "-cp",
+          cpFlag,
+          testClassName,
+        ];
 
     const execRes = await spawnCapped("java", runTestArgs, {
       cwd: workspaceDir,
       env,
-      timeoutMs: runtime.timeoutMs,
+      timeoutMs,
     });
     return {
       ...execRes,
       durationMs: Date.now() - started,
     };
   } finally {
-    await fs.rm(outDir, { recursive: true, force: true }).catch(() => {});
+    await fs.rm(execRoot, { recursive: true, force: true }).catch(() => {});
   }
 }

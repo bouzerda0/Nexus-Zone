@@ -26,7 +26,7 @@ const PROFILE_CACHE_TTL_MS = 60_000;
 let profileMemoryCache: { token: string; data: CachedProfile; expiresAt: number } | null = null;
 let profileInFlight: { token: string; promise: Promise<CachedProfile | null> } | null = null;
 
-async function fetchUserProfileOnce(token: string, signal?: AbortSignal): Promise<CachedProfile | null> {
+async function fetchUserProfileOnce(token: string): Promise<CachedProfile | null> {
   const now = Date.now();
   if (
     profileMemoryCache &&
@@ -51,7 +51,6 @@ async function fetchUserProfileOnce(token: string, signal?: AbortSignal): Promis
             Authorization: "Bearer " + token,
           },
           body: JSON.stringify({ query: USER_PROFILE_QUERY }),
-          signal,
         }
       );
       if (!res.ok) return null;
@@ -133,10 +132,9 @@ export function useAuth(options?: UseAuthOptions) {
   // Fetch avatar and name from Zone01 GraphQL (deduplicated & TTL-cached across all hook consumers)
   useEffect(() => {
     if (!token || !jwtUser) return;
-    const controller = new AbortController();
     let cancelled = false;
 
-    void fetchUserProfileOnce(token, controller.signal).then((data) => {
+    void fetchUserProfileOnce(token).then((data) => {
       if (!cancelled && data) {
         setProfile(data);
       }
@@ -144,7 +142,6 @@ export function useAuth(options?: UseAuthOptions) {
 
     return () => {
       cancelled = true;
-      controller.abort();
     };
   }, [token, jwtUser]);
 

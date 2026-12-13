@@ -42,6 +42,7 @@ import {
 } from "./result-parser.js";
 import { ExecutionQueue, ExecutionQueueError } from "./queue.js";
 import { executeExerciseSubmission } from "./engine.js";
+import { buildSafeJavaEnv } from "./local-executor.js";
 import {
   aggregateSuiteOutcome,
   extractSubmittableFilesForExercise,
@@ -1406,19 +1407,52 @@ test("SuiteExecutionManager runs exercises concurrently and preserves ordered re
     ],
     loadSavedWorkspaces: async () =>
       new Map([
-        ["HelloWorld", { files: { "HelloWorld.java": "class HelloWorld {}" }, activeFile: "HelloWorld.java" }],
-        ["IntOperations", { files: { "IntOperations.java": "class IntOperations {}" }, activeFile: "IntOperations.java" }],
-        ["IsEven", { files: { "IsEven.java": "class IsEven {}" }, activeFile: "IsEven.java" }],
+        [
+          "HelloWorld",
+          {
+            trackKey: "java",
+            exerciseSlug: "helloworld",
+            objectId: 1,
+            files: { "HelloWorld.java": "class HelloWorld {}" } as Record<string, string>,
+            activeFile: "HelloWorld.java",
+            updatedAt: new Date().toISOString(),
+          },
+        ],
+        [
+          "IntOperations",
+          {
+            trackKey: "java",
+            exerciseSlug: "intoperations",
+            objectId: 2,
+            files: { "IntOperations.java": "class IntOperations {}" } as Record<string, string>,
+            activeFile: "IntOperations.java",
+            updatedAt: new Date().toISOString(),
+          },
+        ],
+        [
+          "IsEven",
+          {
+            trackKey: "java",
+            exerciseSlug: "iseven",
+            objectId: 3,
+            files: { "IsEven.java": "class IsEven {}" } as Record<string, string>,
+            activeFile: "IsEven.java",
+            updatedAt: new Date().toISOString(),
+          },
+        ],
       ]),
     executeExercise: async (opts) => {
       activeNow += 1;
       concurrentPeak = Math.max(concurrentPeak, activeNow);
       await new Promise((r) => setTimeout(r, 40));
       activeNow -= 1;
+      const nowIso = new Date().toISOString();
       return {
         jobId: `j-${opts.exerciseSlug}`,
         exerciseName: opts.exerciseName,
         exerciseSlug: opts.exerciseSlug,
+        targetFile: `${opts.exerciseName}.java`,
+        dockerImage: "eclipse-temurin:17-jdk-alpine",
         language: "java",
         mode: "submit",
         runtimeMode: "oci-sandbox",
@@ -1426,14 +1460,26 @@ test("SuiteExecutionManager runs exercises concurrently and preserves ordered re
         queuePosition: null,
         durationMs: 40,
         summary: { total: 1, passed: 1, failed: 0, ignored: 0 },
-        tests: [{ name: `${opts.exerciseSlug}Test`, status: "passed", message: null }],
+        tests: [{ name: `${opts.exerciseSlug}Test`, status: "passed" }],
         compilationError: null,
         runtimeError: null,
         internalMessage: null,
         stdout: "",
         stderr: "",
-        createdAt: new Date().toISOString(),
-        finishedAt: new Date().toISOString(),
+        createdAt: nowIso,
+        startedAt: nowIso,
+        finishedAt: nowIso,
+        securityProfile: {
+          networkDisabled: true,
+          readOnlyRootfs: true,
+          nonRootUser: "65534:65534",
+          dropAllCapabilities: true,
+          noNewPrivileges: true,
+          cpus: "1.0",
+          memory: "256m",
+          pidsLimit: 64,
+          timeoutMs: 8000,
+        },
       };
     },
   });
@@ -1497,4 +1543,353 @@ test("sanitizeRunnerStderr strips JVM JAVA_TOOL_OPTIONS boilerplate while preser
     ),
     "HelloWorld.java:4: error: ';' expected\n"
   );
+});
+
+test("buildSafeJavaEnv excludes host secrets and uses isolated temp directory", () => {
+  const prevDb = process.env.DATABASE_URL;
+  const prevJwt = process.env.JWT_SECRET;
+  const prevAppSecret = process.env.APP_SECRET;
+  process.env.DATABASE_URL = "postgres://secret-user:secret-pass@localhost/db";
+  process.env.JWT_SECRET = "super-secret-jwt";
+  process.env.APP_SECRET = "super-secret-app";
+
+  try {
+    const safeEnv = buildSafeJavaEnv({ tmpDir: "/tmp/java-exec-test-tmp" });
+    assert.equal(safeEnv.DATABASE_URL, undefined);
+    assert.equal(safeEnv.JWT_SECRET, undefined);
+    assert.equal(safeEnv.APP_SECRET, undefined);
+    assert.equal(safeEnv.TMPDIR, "/tmp/java-exec-test-tmp");
+    assert.equal(safeEnv.HOME, "/tmp/java-exec-test-tmp");
+    assert.ok(safeEnv.PATH);
+  } finally {
+    if (prevDb === undefined) delete process.env.DATABASE_URL;
+    else process.env.DATABASE_URL = prevDb;
+    if (prevJwt === undefined) delete process.env.JWT_SECRET;
+    else process.env.JWT_SECRET = prevJwt;
+    if (prevAppSecret === undefined) delete process.env.APP_SECRET;
+    else process.env.APP_SECRET = prevAppSecret;
+  }
+});
+
+test("SANDBOX_MODE=auto falls back to direct mode on unshare ENOENT/EPERM and surfaces clear JDK notice when javac is absent", async () => {
+  const { DIRECT_JAVA_JVM_FLAGS } = await import("./java-runner-utils.js");
+  assert.ok(DIRECT_JAVA_JVM_FLAGS.includes("-Xms16m"));
+  assert.ok(DIRECT_JAVA_JVM_FLAGS.includes("-Xmx128m"));
+  assert.ok(DIRECT_JAVA_JVM_FLAGS.includes("-XX:TieredStopAtLevel=1"));
+
+  // 1. unshare blocked (EPERM) + JDK available -> automatically routes to "direct"
+  let directCalled = false;
+  const directPass = await executeExerciseSubmission(
+    {
+      userKey: "sandbox-auto-fallback",
+      exerciseName: "HelloWorld",
+      trackKey: "java",
+      language: "java",
+      mode: "submit",
+      sourceCode:
+        'public class HelloWorld { public static String helloWorld() { return "Hello World !"; } }',
+    },
+    {
+      sandboxModeOverride: "auto",
+      probeDocker: async () => ({ available: false, serverVersion: null, reason: "No docker" }),
+      probeOci: async () => ({
+        available: false,
+        reason: "Isolated container sandbox is unavailable on this host: spawn unshare ENOENT",
+        errorCode: "ENOENT",
+        missingBinary: true,
+      }),
+      probeLocal: async () => ({
+        available: true,
+        javaVersion: 'openjdk version "17.0.12"',
+        javacVersion: "javac 17.0.12",
+        reason: null,
+      }),
+      runLocal: async () => {
+        directCalled = true;
+        return {
+          exitCode: 0,
+          signal: null,
+          timedOut: false,
+          stdout: "[         1 tests successful      ]\n[         0 tests failed          ]\n",
+          stderr: "",
+          durationMs: 75,
+        };
+      },
+    }
+  );
+  assert.equal(directCalled, true);
+  assert.equal(directPass.runtimeMode, "direct");
+  assert.equal(directPass.status, "Passed");
+
+  // 2. Runtime unshare spawn error while SANDBOX_MODE=auto -> seamlessly retries in direct mode
+  let runtimeFallbackCalled = false;
+  const runtimeFallback = await executeExerciseSubmission(
+    {
+      userKey: "sandbox-runtime-fallback",
+      exerciseName: "HelloWorld",
+      trackKey: "java",
+      language: "java",
+      mode: "run",
+      sourceCode:
+        'public class HelloWorld { public static void main(String[] a) { System.out.println("ok"); } }',
+    },
+    {
+      sandboxModeOverride: "auto",
+      probeDocker: async () => ({ available: false, serverVersion: null, reason: "No docker" }),
+      probeOci: async () => ({ available: true, reason: null }),
+      runOci: async () => ({
+        exitCode: null,
+        signal: null,
+        timedOut: false,
+        stdout: "",
+        stderr: "",
+        durationMs: 5,
+        spawnError: "spawn unshare ENOENT",
+      }),
+      probeLocal: async () => ({
+        available: true,
+        javaVersion: 'openjdk version "17.0.12"',
+        javacVersion: "javac 17.0.12",
+        reason: null,
+      }),
+      runLocal: async () => {
+        runtimeFallbackCalled = true;
+        return {
+          exitCode: 0,
+          signal: null,
+          timedOut: false,
+          stdout: "ok\n",
+          stderr: "",
+          durationMs: 42,
+        };
+      },
+    }
+  );
+  assert.equal(runtimeFallbackCalled, true);
+  assert.equal(runtimeFallback.runtimeMode, "direct");
+  assert.equal(runtimeFallback.status, "Passed");
+  assert.match(runtimeFallback.stdout, /ok/);
+
+  // 3. SANDBOX_MODE=unshare refuses fallback when unshare is blocked (EPERM)
+  const strictUnshare = await executeExerciseSubmission(
+    {
+      userKey: "sandbox-strict-unshare",
+      exerciseName: "HelloWorld",
+      trackKey: "java",
+      language: "java",
+      mode: "run",
+      sourceCode: 'public class HelloWorld { public static void main(String[] a) {} }',
+    },
+    {
+      sandboxModeOverride: "unshare",
+      probeOci: async () => ({
+        available: false,
+        reason: "Isolated container sandbox is unavailable on this host: unshare failed: Operation not permitted",
+        errorCode: "EPERM",
+        blockedByKernel: true,
+      }),
+    }
+  );
+  assert.equal(strictUnshare.runtimeMode, "unavailable");
+  assert.match(strictUnshare.internalMessage || "", /Operation not permitted/);
+
+  // 4. Both unshare and javac missing -> surfaces actionable JDK notice, NOT unshare ENOENT
+  const missingJdk = await executeExerciseSubmission(
+    {
+      userKey: "sandbox-missing-jdk",
+      exerciseName: "HelloWorld",
+      trackKey: "java",
+      language: "java",
+      mode: "submit",
+      sourceCode: 'public class HelloWorld {}',
+    },
+    {
+      sandboxModeOverride: "auto",
+      probeDocker: async () => ({ available: false, serverVersion: null, reason: "No docker" }),
+      probeOci: async () => ({
+        available: false,
+        reason: "Isolated container sandbox is unavailable on this host: spawn unshare ENOENT",
+        errorCode: "ENOENT",
+        missingBinary: true,
+      }),
+      probeLocal: async () => ({
+        available: false,
+        javaVersion: null,
+        javacVersion: null,
+        reason:
+          "JDK (javac/java) is not installed on this host environment. Install OpenJDK (e.g. openjdk-17-jdk-headless) or configure JAVA_RUNNER_URL.",
+      }),
+    }
+  );
+  assert.equal(missingJdk.runtimeMode, "unavailable");
+  assert.match(
+    missingJdk.internalMessage || "",
+    /JDK \(javac\/java\) is not installed on this host environment/
+  );
+});
+
+test("SANDBOX_MODE=auto end-to-end Run & Submit (pass, fail, compile error) with real direct executor and JAVA_RUNNER_URL", async () => {
+  const { isRemoteWorkerConfigured } = await import("./remote-worker.js");
+  const prevJavaRunnerUrl = process.env.JAVA_RUNNER_URL;
+  process.env.JAVA_RUNNER_URL = "https://java-runner.example.com";
+  assert.equal(isRemoteWorkerConfigured("java"), true);
+  assert.equal(isRemoteWorkerConfigured("rust"), false);
+  if (prevJavaRunnerUrl === undefined) delete process.env.JAVA_RUNNER_URL;
+  else process.env.JAVA_RUNNER_URL = prevJavaRunnerUrl;
+
+  const { probeLocalJava, runLocalJava } = await import("./local-executor.js");
+  const realJdk = await probeLocalJava();
+
+  const prevJavaHome = process.env.JAVA_HOME;
+  const prevJunitJar = process.env.JUNIT_PLATFORM_CONSOLE_JAR;
+  const prevDbUrl = process.env.DATABASE_URL;
+  process.env.DATABASE_URL = "postgres://should-never-leak";
+
+  let shimRoot: string | null = null;
+  if (!realJdk.available) {
+    shimRoot = await fs.mkdtemp(path.join(os.tmpdir(), "nexus-direct-jdk "));
+    const binDir = path.join(shimRoot, "bin");
+    await fs.mkdir(binDir, { recursive: true });
+    const junitJar = path.join(shimRoot, "junit.jar");
+    await fs.writeFile(junitJar, "stub", "utf8");
+
+    await fs.writeFile(
+      path.join(binDir, "javac"),
+      `#!/usr/bin/env node
+const fs = require("node:fs");
+const path = require("node:path");
+const args = process.argv.slice(2);
+if (args.includes("-version")) { console.log("javac 17.0.12"); process.exit(0); }
+if (process.env.DATABASE_URL) { console.error("LEAKED SECRET"); process.exit(9); }
+const outDir = args[args.indexOf("-d") + 1];
+const srcs = args.filter((a) => a.endsWith(".java"));
+for (const s of srcs) {
+  const txt = fs.readFileSync(s, "utf8");
+  if (txt.includes("syntax_err")) {
+    console.error(path.basename(s) + ":2: error: ';' expected");
+    process.exit(1);
+  }
+  fs.mkdirSync(outDir, { recursive: true });
+  fs.writeFileSync(path.join(outDir, path.basename(s) + ".compiled"), txt, "utf8");
+}
+`,
+      { mode: 0o755 }
+    );
+    await fs.writeFile(
+      path.join(binDir, "java"),
+      `#!/usr/bin/env node
+const fs = require("node:fs");
+const path = require("node:path");
+const args = process.argv.slice(2);
+if (args.includes("-version")) { console.error('openjdk version "17.0.12"'); process.exit(0); }
+if (process.env.DATABASE_URL) { console.error("LEAKED SECRET"); process.exit(9); }
+if (args.includes("-jar")) {
+  const outDir = args[args.indexOf("--class-path") + 1].split(path.delimiter)[0];
+  const code = fs.readFileSync(path.join(outDir, "HelloWorld.java.compiled"), "utf8");
+  if (code.includes("Hello World !")) {
+    console.log("[         1 tests successful      ]\\n[         0 tests failed          ]");
+    process.exit(0);
+  }
+  console.log("[         0 tests successful      ]\\n[         1 tests failed          ]\\nFailures:\\n  1) helloWorld() -> AssertionFailedError: expected: <Hello World !> but was: <Wrong>");
+  process.exit(1);
+}
+console.log("DIRECT_RUN_OK");
+`,
+      { mode: 0o755 }
+    );
+
+    process.env.JAVA_HOME = shimRoot;
+    process.env.JUNIT_PLATFORM_CONSOLE_JAR = junitJar;
+  }
+
+  try {
+    const blockedOciDeps = {
+      sandboxModeOverride: "auto",
+      probeDocker: async () => ({ available: false, serverVersion: null, reason: "No docker" }),
+      probeOci: async () => ({
+        available: false,
+        reason: "Isolated container sandbox is unavailable on this host: spawn unshare ENOENT",
+        errorCode: "ENOENT",
+        missingBinary: true,
+      }),
+      probeLocal: probeLocalJava,
+      runLocal: runLocalJava,
+    };
+
+    const runRes = await executeExerciseSubmission(
+      {
+        userKey: "e2e-direct",
+        exerciseName: "HelloWorld",
+        trackKey: "java",
+        language: "java",
+        mode: "run",
+        sourceCode:
+          'public class HelloWorld { public static void main(String[] args) { System.out.println("DIRECT_RUN_OK"); } }',
+      },
+      blockedOciDeps
+    );
+    assert.equal(runRes.runtimeMode, "direct");
+    assert.equal(runRes.status, "Passed");
+    assert.match(runRes.stdout, /DIRECT_RUN_OK/);
+
+    const submitPass = await executeExerciseSubmission(
+      {
+        userKey: "e2e-direct",
+        exerciseName: "HelloWorld",
+        trackKey: "java",
+        language: "java",
+        mode: "submit",
+        sourceCode:
+          'public class HelloWorld { public static String helloWorld() { return "Hello World !"; } }',
+      },
+      blockedOciDeps
+    );
+    assert.equal(submitPass.runtimeMode, "direct");
+    assert.equal(submitPass.status, "Passed");
+    assert.equal(submitPass.summary.passed, 1);
+
+    const submitFail = await executeExerciseSubmission(
+      {
+        userKey: "e2e-direct",
+        exerciseName: "HelloWorld",
+        trackKey: "java",
+        language: "java",
+        mode: "submit",
+        sourceCode:
+          'public class HelloWorld { public static String helloWorld() { return "Wrong"; } }',
+      },
+      blockedOciDeps
+    );
+    assert.equal(submitFail.runtimeMode, "direct");
+    assert.equal(submitFail.status, "Failed");
+    assert.equal(submitFail.summary.failed, 1);
+
+    const compileErr = await executeExerciseSubmission(
+      {
+        userKey: "e2e-direct",
+        exerciseName: "HelloWorld",
+        trackKey: "java",
+        language: "java",
+        mode: "run",
+        sourceCode:
+          "public class HelloWorld { public static void main(String[] args) { syntax_err } }",
+      },
+      blockedOciDeps
+    );
+    assert.equal(compileErr.runtimeMode, "direct");
+    assert.equal(compileErr.status, "Compilation Error");
+
+    const leftovers = (await fs.readdir(os.tmpdir())).filter((name) =>
+      name.startsWith("java-exec-")
+    );
+    assert.equal(leftovers.length, 0);
+  } finally {
+    if (shimRoot) await fs.rm(shimRoot, { recursive: true, force: true }).catch(() => {});
+    if (prevJavaHome === undefined) delete process.env.JAVA_HOME;
+    else process.env.JAVA_HOME = prevJavaHome;
+    if (prevJunitJar === undefined) delete process.env.JUNIT_PLATFORM_CONSOLE_JAR;
+    else process.env.JUNIT_PLATFORM_CONSOLE_JAR = prevJunitJar;
+    if (prevDbUrl === undefined) delete process.env.DATABASE_URL;
+    else process.env.DATABASE_URL = prevDbUrl;
+  }
 });

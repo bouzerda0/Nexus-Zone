@@ -10,33 +10,49 @@ export interface RemoteWorkerAvailability {
   reason: string | null;
 }
 
-function getRemoteWorkerConfig(): { url: string; secret: string } | null {
-  const rawUrl = (process.env.REMOTE_RUNNER_URL ?? "").trim().replace(/\/+$/, "");
+function getRemoteWorkerConfig(
+  language?: RunnerLanguage | null
+): { url: string; secret: string } | null {
+  const javaUrl =
+    language === "java" ? (process.env.JAVA_RUNNER_URL ?? "").trim() : "";
+  const rawUrl = (javaUrl || process.env.REMOTE_RUNNER_URL || "")
+    .trim()
+    .replace(/\/+$/, "");
   if (!rawUrl) return null;
   try {
     const parsed = new URL(rawUrl);
     if (parsed.protocol !== "https:" && parsed.protocol !== "http:") {
       return null;
     }
+    const secret = (
+      (language === "java" && javaUrl ? process.env.JAVA_RUNNER_SECRET : "") ||
+      process.env.REMOTE_RUNNER_SECRET ||
+      ""
+    ).trim();
     return {
       url: parsed.toString().replace(/\/+$/, ""),
-      secret: (process.env.REMOTE_RUNNER_SECRET ?? "").trim(),
+      secret,
     };
   } catch {
     return null;
   }
 }
 
-export function isRemoteWorkerConfigured(): boolean {
-  return getRemoteWorkerConfig() !== null;
+export function isRemoteWorkerConfigured(language?: RunnerLanguage | null): boolean {
+  return getRemoteWorkerConfig(language) !== null;
 }
 
-export async function probeRemoteWorker(): Promise<RemoteWorkerAvailability> {
-  const cfg = getRemoteWorkerConfig();
+export async function probeRemoteWorker(
+  language?: RunnerLanguage | null
+): Promise<RemoteWorkerAvailability> {
+  const cfg = getRemoteWorkerConfig(language);
   if (!cfg) {
     return {
       available: false,
-      reason: "Remote runner worker URL is not configured.",
+      reason:
+        language === "java"
+          ? "JAVA_RUNNER_URL / REMOTE_RUNNER_URL is not configured."
+          : "Remote runner worker URL is not configured.",
     };
   }
 
@@ -76,7 +92,7 @@ export async function runViaRemoteWorker(params: {
   runArgs?: string[];
   allowedFunctions?: string[];
 }): Promise<ExerciseExecutionResult> {
-  const cfg = getRemoteWorkerConfig();
+  const cfg = getRemoteWorkerConfig(params.language);
   const runtime = getRuntimeSpec(params.language);
   const startedAt = new Date().toISOString();
 

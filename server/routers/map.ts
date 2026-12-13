@@ -20,7 +20,6 @@ import {
   verifyMapSessionCookie,
   verifyNexusBearerAuth,
   verifySecretToken,
-  verifyZone01IntraJwt,
 } from "../lib/nexus-map.js";
 import { env } from "../lib/env.js";
 import {

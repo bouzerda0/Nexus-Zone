@@ -28,7 +28,7 @@ export async function authenticatedFetch(
 
   const controller = new AbortController();
   const timeoutId = setTimeout(() => {
-    controller.abort();
+    controller.abort(new DOMException(`Request to ${url} timed out after 5s`, "AbortError"));
     console.error(`[API CLIENT] ⏱️ Timeout: Request to ${url} took longer than 5 seconds.`);
   }, 5000);
 

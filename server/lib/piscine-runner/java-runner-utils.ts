@@ -154,6 +154,22 @@ export const JAVAC_FAST_FLAGS = [
   "UTF-8",
 ] as const;
 
+export const DIRECT_JAVA_JVM_FLAGS = [
+  "-XX:+TieredCompilation",
+  "-XX:TieredStopAtLevel=1",
+  "-Xms16m",
+  "-Xmx128m",
+] as const;
+
+export const DIRECT_JAVAC_FAST_FLAGS = [
+  "-J-XX:+TieredCompilation",
+  "-J-XX:TieredStopAtLevel=1",
+  "-J-Xms16m",
+  "-J-Xmx128m",
+  "-encoding",
+  "UTF-8",
+] as const;
+
 /**
  * Static, zero-interpolation POSIX sh runner executed inside Docker or OCI sandbox
  * for Java `run` mode. Receives `mainClass` as `$1` and forwards remaining `$@` args.

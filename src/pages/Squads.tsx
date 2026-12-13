@@ -47,7 +47,7 @@ export default function Squads() {
   const currentUser = user?.login || user?.username || "";
 
   useEffect(() => {
-    const controller = new AbortController();
+    let cancelled = false;
     const token = localStorage.getItem("jwt");
     const cacheKey = `${token || ""}:${currentUser}`;
     const cached = squadsCache.get(cacheKey);
@@ -55,7 +55,9 @@ export default function Squads() {
       setSquads(cached.data);
       setBoardLoading(false);
       setBoardError(false);
-      return () => controller.abort();
+      return () => {
+        cancelled = true;
+      };
     }
 
     const fetchProjects = async () => {
@@ -71,7 +73,6 @@ export default function Squads() {
             Authorization: `Bearer ${token}`,
           },
           body: JSON.stringify({ query }),
-          signal: controller.signal,
         }).then(res => {
           if (!res.ok) throw new Error(`HTTP error! status: ${res.status}`);
           return res.json();
@@ -218,23 +219,25 @@ export default function Squads() {
         });
 
         squadsCache.set(cacheKey, { data: mappedProjects, expiresAt: Date.now() + SQUADS_CACHE_TTL_MS });
-        if (!controller.signal.aborted) {
+        if (!cancelled) {
           setSquads(mappedProjects);
         }
       } catch (err: any) {
-        if (err?.name === "AbortError") return;
+        if (cancelled) return;
         console.error("Fetch error:", err);
         setBoardError(true);
         setBoardErrorDetail(err);
       } finally {
-        if (!controller.signal.aborted) {
+        if (!cancelled) {
           setBoardLoading(false);
         }
       }
     };
 
-    fetchProjects();
-    return () => controller.abort();
+    void fetchProjects();
+    return () => {
+      cancelled = true;
+    };
   }, [currentUser]);
 
 

@@ -42,6 +42,7 @@ export type RunnerRuntimeMode =
   | "oci-sandbox"
   | "remote-worker"
   | "local"
+  | "direct"
   | "unavailable";
 
 export interface ExerciseExecutionResult {

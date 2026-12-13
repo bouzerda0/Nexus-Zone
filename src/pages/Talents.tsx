@@ -79,12 +79,14 @@ function TalentsPage() {
   const [selectedCohort, setSelectedCohort] = useState("All");
 
   useEffect(() => {
-    const controller = new AbortController();
+    let cancelled = false;
     const token = localStorage.getItem("jwt");
     if (token && talentsMemoryCache && talentsMemoryCache.token === token && talentsMemoryCache.expiresAt > Date.now()) {
       setTalents(talentsMemoryCache.data);
       setLoading(false);
-      return () => controller.abort();
+      return () => {
+        cancelled = true;
+      };
     }
 
     const fetchTalents = async () => {
@@ -100,7 +102,6 @@ function TalentsPage() {
             Authorization: `Bearer ${token}`,
           },
           body: JSON.stringify({ query: TALENTS_QUERY }),
-          signal: controller.signal,
         });
 
         if (!res.ok) throw new Error(`HTTP error! status: ${res.status}`);
@@ -146,22 +147,24 @@ function TalentsPage() {
         parsedTalents.sort((a, b) => b.level - a.level);
 
         talentsMemoryCache = { token, data: parsedTalents, expiresAt: Date.now() + TALENTS_CACHE_TTL_MS };
-        if (!controller.signal.aborted) {
+        if (!cancelled) {
           setTalents(parsedTalents);
         }
       } catch (err: any) {
-        if (err?.name === "AbortError") return;
+        if (cancelled) return;
         console.error("Fetch Talents Error:", err);
         setError(err.message || "An unexpected error occurred while fetching talents");
       } finally {
-        if (!controller.signal.aborted) {
+        if (!cancelled) {
           setLoading(false);
         }
       }
     };
 
-    fetchTalents();
-    return () => controller.abort();
+    void fetchTalents();
+    return () => {
+      cancelled = true;
+    };
   }, []);
 
   const filteredTalents = useMemo(() => {

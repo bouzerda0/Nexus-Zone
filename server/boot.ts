@@ -275,6 +275,15 @@ async function main(): Promise<void> {
   process.on("SIGINT", () => shutdown("SIGINT"));
   process.on("SIGTERM", () => shutdown("SIGTERM"));
 
+  void import("./lib/piscine-runner/engine.js")
+    .then(({ detectHostCapabilities }) => detectHostCapabilities())
+    .then((caps) => {
+      console.log(
+        `[boot] Runner capabilities | sandboxMode=${caps.sandboxMode} | docker=${caps.docker.available} | unshare=${caps.unshare.available}${caps.unshare.errorCode ? `(${caps.unshare.errorCode})` : ""} | jdk=${caps.jdk.available}${caps.jdk.javacVersion ? `(${caps.jdk.javacVersion})` : ""} | remoteJava=${Boolean(caps.remoteJava?.available)}`
+      );
+    })
+    .catch(() => {});
+
   if (isBuiltinSyncEnabled()) {
     console.log("[boot] Launching asynchronous built-in map sync worker...");
     void startBuiltinMapSync().catch((err) => {

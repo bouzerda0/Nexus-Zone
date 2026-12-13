@@ -4,6 +4,11 @@ FROM mcr.microsoft.com/playwright:v1.49.0-jammy
 
 WORKDIR /app
 
+# Ensure OpenJDK (javac/java) is present for direct/sandboxed Java execution
+RUN apt-get update \
+  && apt-get install -y --no-install-recommends openjdk-17-jdk-headless \
+  && rm -rf /var/lib/apt/lists/*
+
 # Install Node dependencies (supports repos with or without package-lock.json)
 COPY package.json package-lock.json* ./
 RUN if [ -f package-lock.json ]; then npm ci; else npm install; fi \
@@ -16,6 +21,7 @@ RUN npm run build:backend
 ENV NODE_ENV=production \
     PORT=8080 \
     BACKEND_ONLY=true \
+    SANDBOX_MODE=auto \
     ENABLE_MAP_MOCK=false \
     ENABLE_BUILTIN_SYNC=true \
     ZONE01_SYNC_MODE=playwright \
