@@ -76,7 +76,8 @@ export type ProfileLoginResponse =
       user: string;
       synced: number;
       updatedAt: string;
-      source?: "rsc-action" | "ssr-html";
+      cached?: boolean;
+      source?: "rsc-action" | "ssr-html" | "cache";
       mapSessionToken?: string;
       mapState: CampusMapStateResponse;
     }

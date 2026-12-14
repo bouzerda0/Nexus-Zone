@@ -188,17 +188,6 @@ app.get("/api/auth/callback", async (c) => {
 // ─── Security & CORS ─────────────────────────────────────────────────
 app.use("*", secureHeaders());
 
-const importCorsPolicy = cors({
-  origin: (origin) => {
-    if (!origin) return null;
-    if (origin === "https://profile.zone01oujda.ma") return origin;
-    return isAllowedOrigin(origin) ? origin : null;
-  },
-  credentials: true,
-  allowMethods: ["POST", "OPTIONS"],
-  allowHeaders: ["Content-Type", "Authorization", "x-map-sync-secret"],
-});
-
 const corsPolicy = cors({
   origin: (origin) => (isAllowedOrigin(origin) ? origin : null),
   credentials: true,
@@ -212,13 +201,7 @@ const corsPolicy = cors({
   ],
 });
 
-app.use("/api/map/import", importCorsPolicy);
-app.use("/api/*", async (c, next) => {
-  if (c.req.path === "/api/map/import") {
-    return next();
-  }
-  return corsPolicy(c, next);
-});
+app.use("/api/*", corsPolicy);
 app.use("/health", corsPolicy);
 
 app.use(bodyLimit({ maxSize: 50 * 1024 * 1024 }));

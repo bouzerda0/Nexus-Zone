@@ -40,7 +40,6 @@ export default function CampusMap() {
     connectionStatus,
     isLoading,
     isRefreshing,
-    isAuthRequired,
     authenticatedUser,
     isError,
     errorMessage,

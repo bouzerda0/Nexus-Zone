@@ -10,12 +10,10 @@ import {
   getLiveMapForBuilding,
   loginAndSyncZone01Map,
   MAP_SESSION_COOKIE_NAME,
-  parseCombinedZone01Payloads,
   parseZone01MapPayload,
   pullZone01CampusMap,
   signMapSessionCookie,
   syncCampusSeats,
-  syncZone01WithCookie,
   verifyBearerSecret,
   verifyMapSessionCookie,
   verifyNexusBearerAuth,
@@ -216,6 +214,7 @@ export async function handlePostZone01Login(c: Context) {
     .object({
       username: z.string().trim().min(1, "Username is required."),
       password: z.string().min(1, "Password is required."),
+      jwt: z.string().trim().min(1).optional(),
     })
     .safeParse(body);
 
@@ -230,9 +229,14 @@ export async function handlePostZone01Login(c: Context) {
     );
   }
 
+  const authHeader = c.req.header("authorization");
+  const bearerMatch = authHeader?.match(/^Bearer\s+(.+)$/i);
+  const jwt = parsed.data.jwt ?? bearerMatch?.[1]?.trim();
+
   const result = await loginAndSyncZone01Map({
     username: parsed.data.username,
     password: parsed.data.password,
+    jwt,
   });
 
   if (!result.ok) {
@@ -259,83 +263,12 @@ export async function handlePostZone01Login(c: Context) {
       user: result.login,
       synced: result.synced,
       updatedAt: result.updatedAt,
+      ...(result.cached ? { cached: true } : {}),
       source: result.source,
       mapSessionToken,
       mapState: {
         ...mapState,
         authenticatedUser: result.login,
-      },
-    },
-    200
-  );
-}
-
-export async function handlePostZone01Cookie(c: Context) {
-  applyNoStoreHeaders(c);
-  if (!isTrustedRequestOrigin(c)) {
-    return c.json({ ok: false, message: "Untrusted request origin." }, 403);
-  }
-
-  let body: unknown;
-  try {
-    body = await c.req.json();
-  } catch {
-    return c.json(
-      { ok: false, code: "INVALID_INPUT", message: "Invalid JSON request body." },
-      400
-    );
-  }
-
-  const parsed = z
-    .object({
-      cookie: z.string().trim().min(1, "Cookie string is required."),
-    })
-    .safeParse(body);
-
-  if (!parsed.success) {
-    return c.json(
-      {
-        ok: false,
-        code: "INVALID_INPUT",
-        message: "Provide a valid Zone01 profile cookie string.",
-      },
-      400
-    );
-  }
-
-  const result = await syncZone01WithCookie({
-    zone01Cookie: parsed.data.cookie,
-  });
-
-  if (!result.ok) {
-    return c.json(
-      {
-        ok: false,
-        code: result.code,
-        message: result.message,
-      },
-      result.status
-    );
-  }
-
-  const mapSessionToken = await attachMapSessionCookie(
-    c,
-    "profile-cookie",
-    result.cookieHeader
-  );
-
-  const mapState = await getCampusMapState();
-  return c.json(
-    {
-      ok: true,
-      user: "profile-cookie",
-      synced: result.synced,
-      updatedAt: result.updatedAt,
-      source: result.source,
-      mapSessionToken,
-      mapState: {
-        ...mapState,
-        authenticatedUser: "profile-cookie",
       },
     },
     200
@@ -509,113 +442,6 @@ export async function handleCronMapSync(c: Context) {
   return c.json(result, 200);
 }
 
-async function importMapSnapshotPayload(c: Context, options?: { importedByFallback?: string; requireAuth?: boolean }) {
-  applyNoStoreHeaders(c);
-
-  const expectedSecret = (process.env.MAP_SYNC_SECRET ?? env.mapSyncSecret)?.trim() ?? "";
-  const hasSecretAuth = expectedSecret ? isSecretAuthorized(c, [expectedSecret]) : false;
-
-  let importedBy = options?.importedByFallback ?? "sync-secret";
-  if (!hasSecretAuth) {
-    const sessionUser = await resolveMapSessionUser(c);
-    if (sessionUser) {
-      importedBy = sessionUser.login;
-    } else if (options?.requireAuth) {
-      return c.json(
-        {
-          ok: false,
-          error:
-            "Unauthorized: sign in with a valid Zone01 session or provide MAP_SYNC_SECRET.",
-        },
-        401
-      );
-    } else {
-      importedBy = "crowdsourced";
-    }
-  }
-
-  let rawBody = "";
-  try {
-    rawBody = await c.req.text();
-  } catch {
-    return c.json({ ok: false, error: "Unable to read request body." }, 400);
-  }
-
-  if (!rawBody.trim()) {
-    return c.json({ ok: false, error: "Empty snapshot body." }, 400);
-  }
-
-  let buildingScope = parseOptionalBuilding(c.req.query("building"));
-  const trimmed = rawBody.trim();
-  const candidates: unknown[] = [];
-
-  if (trimmed.startsWith("{") || trimmed.startsWith("[")) {
-    try {
-      const parsed = JSON.parse(trimmed) as unknown;
-      if (parsed && typeof parsed === "object" && !Array.isArray(parsed)) {
-        const obj = parsed as Record<string, unknown>;
-        if (!buildingScope && (obj.building === 1 || obj.building === 2)) {
-          buildingScope = obj.building;
-        }
-        if (Array.isArray(obj.rawTexts)) candidates.push(...obj.rawTexts);
-        if (typeof obj.rawText === "string" && obj.rawText.trim()) candidates.push(obj.rawText);
-        if (typeof obj.html === "string" && obj.html.trim()) candidates.push(obj.html);
-        if ("clusters" in obj || "seats" in obj) candidates.push(obj);
-      } else {
-        candidates.push(parsed);
-      }
-    } catch {
-      candidates.push(rawBody);
-    }
-  } else {
-    candidates.push(rawBody);
-  }
-
-  if (candidates.length === 0) {
-    return c.json(
-      { ok: false, error: "No Zone01 map payload found in request body." },
-      400
-    );
-  }
-
-  try {
-    const seats = parseCombinedZone01Payloads(candidates);
-    if (seats.length === 0) {
-      return c.json({ ok: false, error: "No active workstation occupancy was found in the submitted snapshot." }, 400);
-    }
-    const result = await syncCampusSeats(seats, buildingScope, { syncedBy: importedBy });
-    const mapState = await getCampusMapState();
-    return c.json(
-      {
-        ...result,
-        user: importedBy,
-        importedBy,
-        mapState: { ...mapState, authenticatedUser: importedBy },
-      },
-      200
-    );
-  } catch (err) {
-    return c.json(
-      {
-        ok: false,
-        error:
-          err instanceof Error
-            ? err.message
-            : "Could not extract Zone01 campus seats from snapshot.",
-      },
-      400
-    );
-  }
-}
-
-export async function handlePostMapImport(c: Context) {
-  return importMapSnapshotPayload(c, { requireAuth: false });
-}
-
-export async function handlePostMapPushSnapshot(c: Context) {
-  return importMapSnapshotPayload(c, { importedByFallback: "bookmarklet", requireAuth: false });
-}
-
 export async function handleGetHealth(c: Context) {
   applyNoStoreHeaders(c);
   const health = await checkMapDatabaseHealth();
@@ -623,18 +449,6 @@ export async function handleGetHealth(c: Context) {
 }
 
 export function registerMapHttpRoutes(app: Hono<{ Bindings: HttpBindings }>): void {
-  const pushSnapshotCors = cors({
-    origin: (origin) => {
-      if (!origin) return "https://profile.zone01oujda.ma";
-      if (origin === "https://profile.zone01oujda.ma" || origin === "https://learn.zone01oujda.ma") return origin;
-      const trusted = /^(https?:\/\/localhost(:\d+)?|https?:\/\/127\.0\.0\.1(:\d+)?)$/.test(origin) || origin.endsWith(".nexus-01.xyz") || origin === "https://nexus-01.xyz" || origin === "https://www.nexus-01.xyz";
-      return trusted ? origin : "";
-    },
-    allowMethods: ["POST", "OPTIONS"],
-    allowHeaders: ["Content-Type", "Authorization", "X-Map-Session"],
-    maxAge: 86400,
-  });
-
   app.get("/api/health", handleGetHealth);
   app.get("/health", handleGetHealth);
   app.get("/api/map/session", handleGetMapSession);
@@ -643,14 +457,10 @@ export function registerMapHttpRoutes(app: Hono<{ Bindings: HttpBindings }>): vo
   app.get("/api/map/live", handleGetMapLive);
   app.post("/api/map/zone01-login", handlePostZone01Login);
   app.post("/api/map/profile-login", handlePostZone01Login);
-  app.post("/api/map/zone01-cookie", handlePostZone01Cookie);
   app.post("/api/map/refresh", handlePostMapRefresh);
   app.post("/api/map/logout", handlePostMapLogout);
   app.post("/api/map/sync", handlePostMapSync);
   app.post("/api/map/pull", handlePostMapPull);
-  app.post("/api/map/import", handlePostMapImport);
-  app.options("/api/map/push-snapshot", pushSnapshotCors);
-  app.post("/api/map/push-snapshot", pushSnapshotCors, handlePostMapPushSnapshot);
   app.get("/api/cron/map-sync", handleCronMapSync);
 }
 

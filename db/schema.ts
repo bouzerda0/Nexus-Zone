@@ -480,4 +480,115 @@ export const mapSnapshots = pgTable("map_snapshots", {
 });
 
 export type CampusMapMetaRow = typeof campusMapMeta.$inferSelect;
+export type CampusMapMetaRecord = typeof campusMapMeta.$inferSelect;
 export type MapSnapshot = typeof mapSnapshots.$inferSelect;
+
+// ─── Module 9: Piscine IDE Workspaces & Execution History ────────────
+
+export const piscineWorkspaces = pgTable(
+  "piscine_workspaces",
+  {
+    id: serial("id").primaryKey(),
+    userKey: varchar("user_key", { length: 128 }).notNull(),
+    trackKey: varchar("track_key", { length: 32 }).notNull(),
+    exerciseSlug: varchar("exercise_slug", { length: 128 }).notNull(),
+    objectId: integer("object_id"),
+    files: jsonb("files").$type<Record<string, string>>().notNull(),
+    activeFile: varchar("active_file", { length: 160 }).notNull(),
+    createdAt: timestamp("created_at").defaultNow().notNull(),
+    updatedAt: timestamp("updated_at")
+      .defaultNow()
+      .notNull()
+      .$onUpdate(() => new Date()),
+  },
+  (table) => [
+    uniqueIndex("piscine_workspace_user_track_ex_idx").on(
+      table.userKey,
+      table.trackKey,
+      table.exerciseSlug
+    ),
+  ]
+);
+
+export type PiscineWorkspaceRecord = typeof piscineWorkspaces.$inferSelect;
+export type InsertPiscineWorkspaceRecord = typeof piscineWorkspaces.$inferInsert;
+
+export const piscineExecutionHistory = pgTable("piscine_execution_history", {
+  id: serial("id").primaryKey(),
+  userKey: varchar("user_key", { length: 128 }).notNull(),
+  trackKey: varchar("track_key", { length: 32 }).notNull(),
+  exerciseSlug: varchar("exercise_slug", { length: 128 }).notNull(),
+  scope: varchar("scope", { length: 24 }).notNull().default("exercise"),
+  jobId: varchar("job_id", { length: 128 }).notNull(),
+  mode: varchar("mode", { length: 16 }).notNull(),
+  status: varchar("status", { length: 32 }).notNull(),
+  passedCount: integer("passed_count").notNull().default(0),
+  failedCount: integer("failed_count").notNull().default(0),
+  totalCount: integer("total_count").notNull().default(0),
+  durationMs: integer("duration_ms"),
+  errorSummary: text("error_summary"),
+  createdAt: timestamp("created_at").defaultNow().notNull(),
+});
+
+export type PiscineExecutionHistoryRecord = typeof piscineExecutionHistory.$inferSelect;
+export type InsertPiscineExecutionHistoryRecord = typeof piscineExecutionHistory.$inferInsert;
+
+// ─── Module 10: Discord Announcements Feed ────────────────────────────
+
+export interface AnnouncementAttachment {
+  url: string;
+  filename: string;
+  contentType: string | null;
+}
+
+export interface AnnouncementEmbed {
+  title: string | null;
+  description: string | null;
+  url: string | null;
+  imageUrl: string | null;
+}
+
+export const announcements = pgTable(
+  "announcements",
+  {
+    id: serial("id").primaryKey(),
+    discordMessageId: varchar("discord_message_id", { length: 64 })
+      .notNull()
+      .unique(),
+    authorName: varchar("author_name", { length: 255 }).notNull(),
+    authorAvatar: text("author_avatar"),
+    content: text("content").default("").notNull(),
+    attachments: jsonb("attachments")
+      .$type<AnnouncementAttachment[]>()
+      .default(sql`'[]'::jsonb`)
+      .notNull(),
+    embeds: jsonb("embeds")
+      .$type<AnnouncementEmbed[]>()
+      .default(sql`'[]'::jsonb`)
+      .notNull(),
+    publishedAt: timestamp("published_at").notNull(),
+    createdAt: timestamp("created_at").defaultNow().notNull(),
+  },
+  (table) => [
+    index("announcements_published_at_idx").on(table.publishedAt),
+  ]
+);
+
+export type AnnouncementRecord = typeof announcements.$inferSelect;
+export type InsertAnnouncementRecord = typeof announcements.$inferInsert;
+
+export const announcementsMeta = pgTable("announcements_meta", {
+  id: integer("id").primaryKey().default(1),
+  lastSyncedAt: timestamp("last_synced_at").defaultNow().notNull(),
+});
+
+// ─── System Configuration (key-value store) ─────────────────────────
+
+export const systemConfig = pgTable("system_config", {
+  key: text("key").primaryKey(),
+  value: text("value").notNull(),
+  updatedAt: timestamp("updated_at", { withTimezone: true }).defaultNow(),
+});
+
+export type SystemConfigRecord = typeof systemConfig.$inferSelect;
+export type InsertSystemConfigRecord = typeof systemConfig.$inferInsert;

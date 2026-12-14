@@ -1,4 +1,4 @@
-import { ProxyAgent, fetch as undiciFetch } from "undici";
+import { Agent, ProxyAgent, fetch as undiciFetch } from "undici";
 import {
   extractClustersFromRscText,
   parseZone01MapPayload,
@@ -11,6 +11,71 @@ export const ZONE01_LOGIN_URL = `${ZONE01_PROFILE_BASE_URL}/login`;
 export const DEFAULT_ZONE01_NEXT_ACTION = "7faf1d4d7905fd4eb07018460e5c94cddfd38d3846";
 export const DEFAULT_ZONE01_USER_AGENT =
   "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36";
+
+const BROWSER_TLS_CIPHERS = [
+  "TLS_AES_128_GCM_SHA256",
+  "TLS_AES_256_GCM_SHA384",
+  "TLS_CHACHA20_POLY1305_SHA256",
+  "ECDHE-ECDSA-AES128-GCM-SHA256",
+  "ECDHE-RSA-AES128-GCM-SHA256",
+  "ECDHE-ECDSA-AES256-GCM-SHA384",
+  "ECDHE-RSA-AES256-GCM-SHA384",
+  "ECDHE-ECDSA-CHACHA20-POLY1305",
+  "ECDHE-RSA-CHACHA20-POLY1305",
+].join(":");
+
+const BROWSER_TLS_OPTIONS = {
+  minVersion: "TLSv1.2" as const,
+  ciphers: BROWSER_TLS_CIPHERS,
+  ecdhCurve: "X25519:P-256:P-384",
+};
+
+const nativeGlobalFetch = globalThis.fetch;
+let directBrowserAgent: Agent | null = null;
+const proxyAgentCache = new Map<string, ProxyAgent>();
+
+function getDirectBrowserAgent(): Agent {
+  if (!directBrowserAgent) {
+    directBrowserAgent = new Agent({
+      allowH2: true,
+      connect: BROWSER_TLS_OPTIONS,
+    });
+  }
+  return directBrowserAgent;
+}
+
+export function buildBrowserHeaders(options: {
+  userAgent?: string;
+  mode?: "navigate" | "cors";
+  dest?: "document" | "empty" | "script";
+  site?: "none" | "same-origin";
+  referer?: string;
+  includeOrigin?: boolean;
+  extra?: Record<string, string>;
+}): Record<string, string> {
+  const userAgent = options.userAgent?.trim() || DEFAULT_ZONE01_USER_AGENT;
+  const headers: Record<string, string> = {
+    "user-agent": userAgent,
+    "accept-language": "en-US,en;q=0.9",
+    "sec-ch-ua": '"Google Chrome";v="131", "Chromium";v="131", "Not_A Brand";v="24"',
+    "sec-ch-ua-mobile": "?0",
+    "sec-ch-ua-platform": '"Linux"',
+    "sec-fetch-site": options.site ?? "same-origin",
+    "sec-fetch-mode": options.mode ?? "cors",
+    "sec-fetch-dest": options.dest ?? "empty",
+    priority: "u=1, i",
+  };
+  if (options.includeOrigin) {
+    headers.origin = ZONE01_PROFILE_BASE_URL;
+  }
+  if (options.referer) {
+    headers.referer = options.referer;
+  }
+  if (options.extra) {
+    Object.assign(headers, options.extra);
+  }
+  return headers;
+}
 
 export class Zone01AuthError extends Error {
   status?: number;
@@ -39,8 +104,6 @@ export interface Zone01FetchConfig {
   bearerToken?: string;
 }
 
-const proxyAgentCache = new Map<string, ProxyAgent>();
-
 export function createZone01Fetch(options?: {
   proxyUrl?: string;
   fetchImpl?: typeof fetch;
@@ -52,12 +115,29 @@ export function createZone01Fetch(options?: {
   const resolvedProxyUrl =
     options?.proxyUrl?.trim() || process.env.ZONE01_PROXY_URL?.trim() || "";
   if (!resolvedProxyUrl) {
-    return globalThis.fetch;
+    if (globalThis.fetch !== nativeGlobalFetch) {
+      return globalThis.fetch;
+    }
+    const agent = getDirectBrowserAgent();
+    return ((input: RequestInfo | URL, init?: RequestInit) => {
+      const target = input instanceof Request ? input.url : input;
+      return undiciFetch(
+        target,
+        {
+          ...(init ?? {}),
+          dispatcher: agent,
+        } as Parameters<typeof undiciFetch>[1]
+      ) as unknown as Promise<Response>;
+    }) as typeof fetch;
   }
 
   let agent = proxyAgentCache.get(resolvedProxyUrl);
   if (!agent) {
-    agent = new ProxyAgent(resolvedProxyUrl);
+    agent = new ProxyAgent({
+      uri: resolvedProxyUrl,
+      allowH2: true,
+      requestTls: BROWSER_TLS_OPTIONS,
+    });
     proxyAgentCache.set(resolvedProxyUrl, agent);
   }
 
@@ -177,14 +257,19 @@ export async function fetchZone01ClusterSeats(
     cachedDiscoveredNextAction ||
     DEFAULT_ZONE01_NEXT_ACTION;
 
-  const headers: Record<string, string> = {
+  const headers = buildBrowserHeaders({
+    userAgent,
+    mode: "cors",
+    dest: "empty",
+    site: "same-origin",
+    includeOrigin: true,
+    referer: ZONE01_MAP_URL,
+    extra: {
       accept: "text/x-component",
       "content-type": "text/plain;charset=UTF-8",
       "next-action": nextAction,
-      origin: ZONE01_PROFILE_BASE_URL,
-      referer: ZONE01_MAP_URL,
-      "user-agent": userAgent,
-    };
+    },
+  });
   if (config.zone01Cookie) headers.cookie = config.zone01Cookie;
   if (config.bearerToken) headers.authorization = `Bearer ${config.bearerToken}`;
 
@@ -319,10 +404,17 @@ export async function fetchAllZone01SeatsViaCookie(
       throw err;
     }
 
-    const htmlHeaders: Record<string, string> = {
-        accept: "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8",
-        "user-agent": userAgent,
-      };
+    const htmlHeaders = buildBrowserHeaders({
+      userAgent,
+      mode: "navigate",
+      dest: "document",
+      site: "none",
+      referer: ZONE01_PROFILE_BASE_URL,
+      extra: {
+        accept: "text/html,application/xhtml+xml,application/xml;q=0.9,image/avif,image/webp,*/*;q=0.8",
+        "upgrade-insecure-requests": "1",
+      },
+    });
     if (config.zone01Cookie) htmlHeaders.cookie = config.zone01Cookie;
     if (config.bearerToken) htmlHeaders.authorization = `Bearer ${config.bearerToken}`;
     const htmlRes = await fetchFn(ZONE01_MAP_URL, {
@@ -359,7 +451,13 @@ export async function fetchAllZone01SeatsViaCookie(
     await Promise.all(
       scriptUrls.slice(0, 10).map(async (scriptUrl) => {
         try {
-          const jsHeaders: Record<string, string> = { "user-agent": userAgent };
+          const jsHeaders = buildBrowserHeaders({
+            userAgent,
+            mode: "cors",
+            dest: "script",
+            site: "same-origin",
+            referer: ZONE01_MAP_URL,
+          });
           if (config.zone01Cookie) jsHeaders.cookie = config.zone01Cookie;
           if (config.bearerToken) jsHeaders.authorization = `Bearer ${config.bearerToken}`;
           const jsRes = await fetchFn(scriptUrl, {
@@ -540,14 +638,19 @@ async function loginViaProfileSigninApi(params: {
   const res = await params.fetchFn(`${ZONE01_PROFILE_BASE_URL}/api/auth/signin`, {
     method: "POST",
     redirect: "manual",
-    headers: {
-      Authorization: `Basic ${basic}`,
-      Accept: "application/json, text/plain, */*",
-      Origin: ZONE01_PROFILE_BASE_URL,
-      Referer: ZONE01_MAP_URL,
-      "Content-Type": "application/json",
-      "User-Agent": params.userAgent,
-    },
+    headers: buildBrowserHeaders({
+      userAgent: params.userAgent,
+      mode: "cors",
+      dest: "empty",
+      site: "same-origin",
+      includeOrigin: true,
+      referer: ZONE01_MAP_URL,
+      extra: {
+        authorization: `Basic ${basic}`,
+        accept: "application/json, text/plain, */*",
+        "content-type": "application/json",
+      },
+    }),
     body: JSON.stringify({}),
   });
 
@@ -560,6 +663,10 @@ async function loginViaProfileSigninApi(params: {
       `Cloudflare blocked profile sign-in (HTTP ${res.status}). Configure ZONE01_PROXY_URL or use the fallback sync.`,
       res.status === 403 ? 403 : 502
     );
+  }
+
+  if (res.status === 404 || res.status === 405) {
+    return null;
   }
 
   if (res.status === 401 || res.status === 400) {
@@ -660,10 +767,16 @@ export async function loginToZone01ProfileHttp(params: {
   const loginPageRes = await fetchFn(ZONE01_LOGIN_URL, {
     method: "GET",
     redirect: "manual",
-    headers: {
-      accept: "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8",
-      "user-agent": userAgent,
-    },
+    headers: buildBrowserHeaders({
+      userAgent,
+      mode: "navigate",
+      dest: "document",
+      site: "none",
+      extra: {
+        accept: "text/html,application/xhtml+xml,application/xml;q=0.9,image/avif,image/webp,*/*;q=0.8",
+        "upgrade-insecure-requests": "1",
+      },
+    }),
   });
 
   mergeSetCookiesIntoJar(cookieJar, loginPageRes.headers);
@@ -687,10 +800,16 @@ export async function loginToZone01ProfileHttp(params: {
         try {
           const jsRes = await fetchFn(scriptUrl, {
             method: "GET",
-            headers: {
-              cookie: serializeCookieJar(cookieJar),
-              "user-agent": userAgent,
-            },
+            headers: buildBrowserHeaders({
+              userAgent,
+              mode: "cors",
+              dest: "script",
+              site: "same-origin",
+              referer: ZONE01_LOGIN_URL,
+              extra: {
+                cookie: serializeCookieJar(cookieJar),
+              },
+            }),
           });
           if (!jsRes.ok) return;
           const jsText = await jsRes.text();
@@ -768,15 +887,20 @@ export async function loginToZone01ProfileHttp(params: {
     const rscRes = await fetchFn(ZONE01_LOGIN_URL, {
       method: "POST",
       redirect: "manual",
-      headers: {
-        accept: "text/x-component",
-        "content-type": "text/plain;charset=UTF-8",
-        "next-action": actionHash,
-        origin: ZONE01_PROFILE_BASE_URL,
+      headers: buildBrowserHeaders({
+        userAgent,
+        mode: "cors",
+        dest: "empty",
+        site: "same-origin",
+        includeOrigin: true,
         referer: ZONE01_LOGIN_URL,
-        cookie: serializeCookieJar(cookieJar),
-        "user-agent": userAgent,
-      },
+        extra: {
+          accept: "text/x-component",
+          "content-type": "text/plain;charset=UTF-8",
+          "next-action": actionHash,
+          cookie: serializeCookieJar(cookieJar),
+        },
+      }),
       body: JSON.stringify([
         {
           [meta.usernameFieldName]: params.username,
@@ -800,14 +924,19 @@ export async function loginToZone01ProfileHttp(params: {
     const formActionRes = await fetchFn(ZONE01_LOGIN_URL, {
       method: "POST",
       redirect: "manual",
-      headers: {
-        accept: "text/x-component",
-        "next-action": actionHash,
-        origin: ZONE01_PROFILE_BASE_URL,
+      headers: buildBrowserHeaders({
+        userAgent,
+        mode: "cors",
+        dest: "empty",
+        site: "same-origin",
+        includeOrigin: true,
         referer: ZONE01_LOGIN_URL,
-        cookie: serializeCookieJar(cookieJar),
-        "user-agent": userAgent,
-      },
+        extra: {
+          accept: "text/x-component",
+          "next-action": actionHash,
+          cookie: serializeCookieJar(cookieJar),
+        },
+      }),
       body: fd,
     });
 
@@ -832,14 +961,19 @@ export async function loginToZone01ProfileHttp(params: {
     const formRes = await fetchFn(targetUrl, {
       method: "POST",
       redirect: "manual",
-      headers: {
-        accept: "text/html,application/json,text/x-component",
-        "content-type": "application/x-www-form-urlencoded",
-        origin: ZONE01_PROFILE_BASE_URL,
+      headers: buildBrowserHeaders({
+        userAgent,
+        mode: "navigate",
+        dest: "document",
+        site: "same-origin",
+        includeOrigin: true,
         referer: ZONE01_LOGIN_URL,
-        cookie: serializeCookieJar(cookieJar),
-        "user-agent": userAgent,
-      },
+        extra: {
+          accept: "text/html,application/json,text/x-component",
+          "content-type": "application/x-www-form-urlencoded",
+          cookie: serializeCookieJar(cookieJar),
+        },
+      }),
       body: formParams.toString(),
     });
 
@@ -854,14 +988,19 @@ export async function loginToZone01ProfileHttp(params: {
       const apiRes = await fetchFn(`${ZONE01_PROFILE_BASE_URL}${authPath}`, {
         method: "POST",
         redirect: "manual",
-        headers: {
-          accept: "application/json",
-          "content-type": "application/json",
-          origin: ZONE01_PROFILE_BASE_URL,
+        headers: buildBrowserHeaders({
+          userAgent,
+          mode: "cors",
+          dest: "empty",
+          site: "same-origin",
+          includeOrigin: true,
           referer: ZONE01_LOGIN_URL,
-          cookie: serializeCookieJar(cookieJar),
-          "user-agent": userAgent,
-        },
+          extra: {
+            accept: "application/json",
+            "content-type": "application/json",
+            cookie: serializeCookieJar(cookieJar),
+          },
+        }),
         body: JSON.stringify({
           username: params.username,
           password: params.password,
