@@ -5,6 +5,7 @@ import { env } from "../lib/env.js";
 import { getDb } from "../queries/connection.js";
 import { users } from "../../db/schema.js";
 import { eq } from "drizzle-orm";
+import { saveUserIntraToken } from "../lib/audit-notifications.js";
 
 const PROFILE_AND_XP_QUERY = `
   query {
@@ -464,6 +465,22 @@ export const zone01Router = createRouter({
           const db = getDb();
           await db.update(users).set({ avatarUrl }).where(eq(users.id, ctx.user.id));
         } catch (err) {}
+      }
+
+      if (
+        ctx.user?.login &&
+        login &&
+        login.toLowerCase() === ctx.user.login.toLowerCase()
+      ) {
+        try {
+          await saveUserIntraToken({
+            login: ctx.user.login,
+            intraId: typeof user.id === "number" ? user.id : null,
+            intraJwt: jwt,
+          });
+        } catch {
+          // Non-fatal: continue returning profile payload
+        }
       }
 
       const xpTransactions: Array<{

@@ -65,6 +65,25 @@ export default function Login() {
       }
 
       localStorage.setItem("jwt", token);
+
+      try {
+        const controller = new AbortController();
+        const timeoutId = window.setTimeout(() => controller.abort(), 1500);
+        await Promise.race([
+          fetch("/api/notifications/sync-audits", {
+            method: "POST",
+            signal: controller.signal,
+            headers: {
+              Authorization: `Bearer ${token}`,
+              "x-intra-token": token,
+            },
+          }),
+          new Promise<void>((resolve) => window.setTimeout(resolve, 1500)),
+        ]).finally(() => window.clearTimeout(timeoutId));
+      } catch {
+        // Non-fatal: background polling will sync notifications on arrival
+      }
+
       toast.success("Login successful!");
       window.location.replace(DEFAULT_AUTH_REDIRECT);
     } catch (err: any) {

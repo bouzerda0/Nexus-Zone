@@ -188,9 +188,71 @@ export function getDb(): DbInstance {
             ALTER TABLE "users" ADD COLUMN IF NOT EXISTS "cohort" varchar(50);
             ALTER TABLE "users" ADD COLUMN IF NOT EXISTS "skills_data" jsonb;
             ALTER TABLE "users" ADD COLUMN IF NOT EXISTS "projects_data" jsonb;
+            ALTER TABLE "users" ADD COLUMN IF NOT EXISTS "intra_jwt_sealed" text;
+            ALTER TABLE "users" ADD COLUMN IF NOT EXISTS "intra_jwt_stale" boolean NOT NULL DEFAULT false;
+            ALTER TABLE "users" ADD COLUMN IF NOT EXISTS "last_audit_sync_at" timestamp;
           `);
         } catch {
           // Ignore if users table has not been created yet
+        }
+
+        try {
+          await client.unsafe(`
+            CREATE TABLE IF NOT EXISTS "notifications" (
+              "id" serial PRIMARY KEY,
+              "userId" integer NOT NULL REFERENCES "users"("id") ON DELETE CASCADE,
+              "login" varchar(255),
+              "senderId" integer REFERENCES "users"("id") ON DELETE SET NULL,
+              "type" varchar(64) NOT NULL,
+              "title" varchar(255) NOT NULL DEFAULT 'Notification',
+              "message" text NOT NULL DEFAULT '',
+              "link" varchar(512),
+              "external_id" varchar(255),
+              "metadata" jsonb DEFAULT '{}'::jsonb,
+              "postId" integer REFERENCES "squad_posts"("id") ON DELETE CASCADE,
+              "isRead" boolean NOT NULL DEFAULT false,
+              "createdAt" timestamp NOT NULL DEFAULT now()
+            );
+            ALTER TABLE "notifications" ADD COLUMN IF NOT EXISTS "login" varchar(255);
+            ALTER TABLE "notifications" ADD COLUMN IF NOT EXISTS "title" varchar(255) NOT NULL DEFAULT 'Notification';
+            ALTER TABLE "notifications" ADD COLUMN IF NOT EXISTS "message" text NOT NULL DEFAULT '';
+            ALTER TABLE "notifications" ADD COLUMN IF NOT EXISTS "link" varchar(512);
+            ALTER TABLE "notifications" ADD COLUMN IF NOT EXISTS "external_id" varchar(255);
+            ALTER TABLE "notifications" ADD COLUMN IF NOT EXISTS "metadata" jsonb DEFAULT '{}'::jsonb;
+            ALTER TABLE "notifications" ALTER COLUMN "senderId" DROP NOT NULL;
+            ALTER TABLE "notifications" ALTER COLUMN "postId" DROP NOT NULL;
+            CREATE INDEX IF NOT EXISTS "notifications_user_id_idx" ON "notifications" ("userId");
+            CREATE INDEX IF NOT EXISTS "notifications_login_idx" ON "notifications" ("login");
+            CREATE UNIQUE INDEX IF NOT EXISTS "notifications_user_external_id_unique"
+              ON "notifications" ("userId", "external_id")
+              WHERE "external_id" IS NOT NULL;
+          `);
+        } catch (err) {
+          console.error("[DB] Startup notifications migration error:", err);
+        }
+
+        try {
+          await client.unsafe(`
+            CREATE TABLE IF NOT EXISTS "announcements" (
+              "id" serial PRIMARY KEY,
+              "discord_message_id" varchar(64) NOT NULL UNIQUE,
+              "author_name" varchar(255) NOT NULL,
+              "author_avatar" text,
+              "content" text NOT NULL DEFAULT '',
+              "attachments" jsonb NOT NULL DEFAULT '[]'::jsonb,
+              "embeds" jsonb NOT NULL DEFAULT '[]'::jsonb,
+              "published_at" timestamp NOT NULL,
+              "created_at" timestamp NOT NULL DEFAULT now()
+            );
+            CREATE INDEX IF NOT EXISTS "announcements_published_at_idx"
+              ON "announcements" ("published_at" DESC);
+            CREATE TABLE IF NOT EXISTS "announcements_meta" (
+              "id" integer PRIMARY KEY DEFAULT 1,
+              "last_synced_at" timestamp NOT NULL DEFAULT now()
+            );
+          `);
+        } catch (err) {
+          console.error("[DB] Startup announcements migration error:", err);
         }
       })().finally(() => {
         startupSchemaDone = true;

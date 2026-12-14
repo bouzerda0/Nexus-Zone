@@ -1,3 +1,4 @@
+import { sql } from "drizzle-orm";
 import {
   pgTable,
   pgEnum,
@@ -6,8 +7,8 @@ import {
   timestamp,
   serial,
   integer,
-  uniqueIndex,
   index,
+  uniqueIndex,
   decimal,
   boolean,
   jsonb,
@@ -58,6 +59,9 @@ export const users = pgTable("users", {
   cohort: varchar("cohort", { length: 50 }),
   skillsData: jsonb("skills_data"),
   projectsData: jsonb("projects_data"),
+  intraJwtSealed: text("intra_jwt_sealed"),
+  intraJwtStale: boolean("intra_jwt_stale").default(false).notNull(),
+  lastAuditSyncAt: timestamp("last_audit_sync_at"),
 });
 
 export type User = typeof users.$inferSelect;
@@ -339,15 +343,63 @@ export type HabitatProfile = typeof habitatProfiles.$inferSelect;
 
 // ─── Notifications ───────────────────────────────────────────────────
 
-export const notifications = pgTable("notifications", {
-  id: serial("id").primaryKey(),
-  userId: integer("userId").notNull().references(() => users.id),
-  senderId: integer("senderId").notNull().references(() => users.id),
-  type: varchar("type", { length: 255 }).notNull(),
-  postId: integer("postId").notNull().references(() => squadPosts.id, { onDelete: "cascade" }),
-  isRead: boolean("isRead").default(false).notNull(),
-  createdAt: timestamp("createdAt").defaultNow().notNull(),
-});
+export interface AuditMemberDetail {
+  login: string;
+  avatarUrl: string | null;
+  accepted?: boolean;
+  isLeader?: boolean;
+}
+
+export interface AuditNotificationMetadata {
+  auditId: number;
+  projectName: string;
+  projectType: string | null;
+  groupId?: number | null;
+  groupPath: string | null;
+  groupCreatedAt?: string | null;
+  captainLogin: string;
+  captainAvatar: string | null;
+  members: string[];
+  memberDetails?: AuditMemberDetail[];
+  auditCode: string | null;
+  createdAt?: string | null;
+  endAt: string | null;
+  grade?: number | null;
+}
+
+export const notifications = pgTable(
+  "notifications",
+  {
+    id: serial("id").primaryKey(),
+    userId: integer("userId")
+      .notNull()
+      .references(() => users.id, { onDelete: "cascade" }),
+    login: varchar("login", { length: 255 }),
+    senderId: integer("senderId").references(() => users.id, {
+      onDelete: "set null",
+    }),
+    type: varchar("type", { length: 64 }).notNull(),
+    title: varchar("title", { length: 255 }).default("Notification").notNull(),
+    message: text("message").default("").notNull(),
+    link: varchar("link", { length: 512 }),
+    externalId: varchar("external_id", { length: 255 }),
+    metadata: jsonb("metadata")
+      .$type<AuditNotificationMetadata | Record<string, unknown> | null>()
+      .default(sql`'{}'::jsonb`),
+    postId: integer("postId").references(() => squadPosts.id, {
+      onDelete: "cascade",
+    }),
+    isRead: boolean("isRead").default(false).notNull(),
+    createdAt: timestamp("createdAt").defaultNow().notNull(),
+  },
+  (table) => [
+    index("notifications_user_id_idx").on(table.userId),
+    index("notifications_login_idx").on(table.login),
+    uniqueIndex("notifications_user_external_id_unique")
+      .on(table.userId, table.externalId)
+      .where(sql`${table.externalId} IS NOT NULL`),
+  ]
+);
 
 export type Notification = typeof notifications.$inferSelect;
 export type InsertNotification = typeof notifications.$inferInsert;
@@ -471,30 +523,53 @@ export const piscineExecutionHistory = pgTable("piscine_execution_history", {
 
 export type PiscineExecutionHistoryRecord = typeof piscineExecutionHistory.$inferSelect;
 export type InsertPiscineExecutionHistoryRecord = typeof piscineExecutionHistory.$inferInsert;
-// ─── Discord Announcements Feed ──────────────────────────────────────
 
-export const announcements = pgTable("announcements", {
-  id: serial("id").primaryKey(),
-  discordMessageId: varchar("discord_message_id", { length: 64 })
-    .notNull()
-    .unique(),
-  authorName: varchar("author_name", { length: 255 }).notNull(),
-  authorAvatar: text("author_avatar"),
-  content: text("content").notNull().default(""),
-  attachments: jsonb("attachments")
-    .$type<Array<{ url: string; filename: string; contentType?: string }>>()
-    .notNull()
-    .default([]),
-  embeds: jsonb("embeds")
-    .$type<Array<{ title?: string; description?: string; url?: string; imageUrl?: string }>>()
-    .notNull()
-    .default([]),
-  publishedAt: timestamp("published_at").notNull(),
-  createdAt: timestamp("created_at").defaultNow().notNull(),
-}, (table) => [
-  index("announcements_discord_message_id_idx").on(table.discordMessageId),
-  index("announcements_published_at_idx").on(table.publishedAt),
-]);
+// ─── Module 10: Discord Announcements Feed ────────────────────────────
+
+export interface AnnouncementAttachment {
+  url: string;
+  filename: string;
+  contentType: string | null;
+}
+
+export interface AnnouncementEmbed {
+  title: string | null;
+  description: string | null;
+  url: string | null;
+  imageUrl: string | null;
+}
+
+export const announcements = pgTable(
+  "announcements",
+  {
+    id: serial("id").primaryKey(),
+    discordMessageId: varchar("discord_message_id", { length: 64 })
+      .notNull()
+      .unique(),
+    authorName: varchar("author_name", { length: 255 }).notNull(),
+    authorAvatar: text("author_avatar"),
+    content: text("content").default("").notNull(),
+    attachments: jsonb("attachments")
+      .$type<AnnouncementAttachment[]>()
+      .default(sql`'[]'::jsonb`)
+      .notNull(),
+    embeds: jsonb("embeds")
+      .$type<AnnouncementEmbed[]>()
+      .default(sql`'[]'::jsonb`)
+      .notNull(),
+    publishedAt: timestamp("published_at").notNull(),
+    createdAt: timestamp("created_at").defaultNow().notNull(),
+  },
+  (table) => [
+    index("announcements_published_at_idx").on(table.publishedAt),
+  ]
+);
 
 export type AnnouncementRecord = typeof announcements.$inferSelect;
 export type InsertAnnouncementRecord = typeof announcements.$inferInsert;
+
+export const announcementsMeta = pgTable("announcements_meta", {
+  id: integer("id").primaryKey().default(1),
+  lastSyncedAt: timestamp("last_synced_at").defaultNow().notNull(),
+});
+

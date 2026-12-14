@@ -17,6 +17,9 @@ import { env } from "./lib/env.js";
 import { registerMapHttpRoutes } from "./routers/map.js";
 import { registerAnnouncementsHttpRoutes } from "./routers/announcements.js";
 import { registerPiscineWarmupRoutes } from "./routers/piscineWarmup.js";
+import { registerNotificationsHttpRoutes } from "./routers/notifications.js";
+import { registerAnnouncementsHttpRoutes } from "./routers/announcements.js";
+import { saveUserIntraToken } from "./lib/audit-notifications.js";
 import {
   isBuiltinSyncEnabled,
   startBuiltinMapSync,
@@ -160,6 +163,16 @@ app.get("/api/auth/callback", async (c) => {
         .returning();
     }
 
+    try {
+      await saveUserIntraToken({
+        login: localUser.login,
+        intraId: localUser.intraId,
+        intraJwt: tokenData.access_token,
+      });
+    } catch {
+      // Non-fatal: OAuth access token may not always be a GraphQL JWT
+    }
+
     const token = await new SignJWT({ userId: localUser.id, login: localUser.login })
       .setProtectedHeader({ alg: "HS256" })
       .setIssuedAt()
@@ -190,8 +203,14 @@ const importCorsPolicy = cors({
 const corsPolicy = cors({
   origin: (origin) => (isAllowedOrigin(origin) ? origin : null),
   credentials: true,
-  allowMethods: ["GET", "POST", "OPTIONS"],
-  allowHeaders: ["Content-Type", "Authorization", "X-Map-Session", "x-map-sync-secret"],
+  allowMethods: ["GET", "POST", "PATCH", "OPTIONS"],
+  allowHeaders: [
+    "Content-Type",
+    "Authorization",
+    "X-Map-Session",
+    "x-map-sync-secret",
+    "x-intra-token",
+  ],
 });
 
 app.use("/api/map/import", importCorsPolicy);
@@ -209,6 +228,8 @@ app.get("/api/hello", (c) => c.json({ hello: "world", ts: Date.now() }));
 registerMapHttpRoutes(app);
 registerAnnouncementsHttpRoutes(app);
 registerPiscineWarmupRoutes(app);
+registerNotificationsHttpRoutes(app);
+registerAnnouncementsHttpRoutes(app);
 
 app.use("/api/trpc/*", async (c) => {
   return fetchRequestHandler({

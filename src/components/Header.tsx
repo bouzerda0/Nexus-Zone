@@ -1,12 +1,13 @@
 import { useState } from "react";
 import { Link, useLocation } from "react-router";
 import { useAuth } from "@/hooks/useAuth";
-import { LogOut, Sun, Moon, Fingerprint, Menu, X, Bell, Search } from "lucide-react";
+import { LogOut, Sun, Moon, Fingerprint, Menu, X, Search } from "lucide-react";
 import { Avatar, AvatarImage, AvatarFallback } from "@/components/ui/avatar";
 import { motion, AnimatePresence } from "framer-motion";
 import { useTheme } from "@/components/ThemeProvider";
 import { NAV_ITEMS, isNavItemActive } from "@/lib/navigation";
 import { openGlobalSearch } from "@/lib/global-search";
+import NotificationBell from "@/components/notifications/NotificationBell";
 
 export default function Header() {
   const { user, logout } = useAuth();
@@ -14,13 +15,9 @@ export default function Header() {
   const location = useLocation();
   const [hoveredPath, setHoveredPath] = useState<string | null>(null);
   const [isMobileMenuOpen, setIsMobileMenuOpen] = useState(false);
-  const [isNotificationsOpen, setIsNotificationsOpen] = useState(false);
 
   const username = user?.login || "User";
   const avatarUrl = user?.avatarUrl || "";
-
-  // Notifications placeholder
-  const notifications: any[] = [];
 
   const initials = username
     ? username.toUpperCase().slice(0, 2)
@@ -162,41 +159,7 @@ export default function Header() {
           </motion.button>
 
           {/* Notification Bell */}
-          <div className="relative">
-            <button
-              aria-label="Notifications"
-              onClick={() => setIsNotificationsOpen(!isNotificationsOpen)}
-              className="relative p-2 rounded-full bg-white/40 dark:bg-slate-800/50 hover:bg-white/60 dark:hover:bg-slate-700/50 backdrop-blur-md border border-white/60 dark:border-slate-700/50 transition-all"
-            >
-              <Bell size={18} className="text-slate-700 dark:text-slate-300" />
-              {notifications && notifications.length > 0 && (
-                <span className="absolute -top-1 -right-1 flex h-5 w-5 items-center justify-center rounded-full bg-red-500 text-[9px] font-bold text-white ring-1 ring-background animate-pulse">
-                  {notifications.length}
-                </span>
-              )}
-            </button>
-
-            <AnimatePresence>
-              {isNotificationsOpen && (
-                <motion.div
-                  initial={{ opacity: 0, y: 10, scale: 0.95 }}
-                  animate={{ opacity: 1, y: 0, scale: 1 }}
-                  exit={{ opacity: 0, y: 10, scale: 0.95 }}
-                  className="fixed md:absolute top-16 md:top-auto left-4 md:left-auto right-4 md:right-0 mt-2 w-auto md:w-80 bg-white/80 dark:bg-slate-900/80 backdrop-blur-xl border border-slate-200/60 dark:border-slate-700/50 rounded-2xl shadow-2xl z-50 overflow-hidden"
-                >
-                  <div className="p-4 border-b border-slate-200/60 dark:border-slate-700/50 flex items-center justify-between">
-                    <h3 className="font-semibold text-slate-900 dark:text-white">Notifications</h3>
-                  </div>
-                  <div className="max-h-[300px] overflow-y-auto custom-scrollbar">
-                    <div className="p-8 text-center text-slate-500 dark:text-slate-400">
-                      <Bell size={24} className="mx-auto mb-2 opacity-20" />
-                      <p className="text-sm">You're all caught up!</p>
-                    </div>
-                  </div>
-                </motion.div>
-              )}
-            </AnimatePresence>
-          </div>
+          <NotificationBell />
 
           <Link
             to={`/profile/${username}`}

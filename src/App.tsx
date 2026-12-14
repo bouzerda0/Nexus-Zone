@@ -20,6 +20,7 @@ const Piscine = lazy(() => import("@/pages/Piscine"));
 const PiscineDetail = lazy(() => import("@/pages/PiscineDetail"));
 const PiscineObjectDetail = lazy(() => import("@/pages/PiscineObjectDetail"));
 const CampusMap = lazy(() => import("@/pages/CampusMap"));
+const AuditDetail = lazy(() => import("@/pages/AuditDetail"));
 const AuthCallback = lazy(() => import("@/pages/AuthCallback"));
 
 function ProtectedRoute({ children }: { children: React.ReactNode }) {
@@ -191,6 +192,16 @@ export default function App() {
           <ProtectedRoute>
             <Suspense fallback={<div className="min-h-screen flex items-center justify-center"><div className="w-10 h-10 rounded-full border-2 border-transparent animate-spin" style={{ borderTopColor: "#38BDF8" }} /></div>}>
               <CampusMap />
+            </Suspense>
+          </ProtectedRoute>
+        }
+      />
+      <Route
+        path="/audits/:auditId"
+        element={
+          <ProtectedRoute>
+            <Suspense fallback={<div className="min-h-screen flex items-center justify-center"><div className="w-10 h-10 rounded-full border-2 border-transparent animate-spin" style={{ borderTopColor: "#00B4D8" }} /></div>}>
+              <AuditDetail />
             </Suspense>
           </ProtectedRoute>
         }
