@@ -228,7 +228,7 @@ export function AnnouncementsFeed() {
             Discord Announcements
           </h2>
           <p className="text-xs text-slate-500">
-            {lastSyncedAt ? `Last synced ${relativeTime(lastSyncedAt)}` : "Syncing from #announcements..."}
+            {lastSyncedAt ? `Last synced ${relativeTime(lastSyncedAt)}` : "Syncing Discord feed..."}
           </p>
         </div>
         <button

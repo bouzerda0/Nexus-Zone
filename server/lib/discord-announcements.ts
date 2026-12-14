@@ -169,10 +169,11 @@ export interface DiscordCredentials {
 }
 
 /**
- * Resolves Discord credentials with explicit overrides first, then host
- * environment variables, then the `system_config` table in PostgreSQL, and
+ * Resolves Discord credentials with explicit overrides first, then the
+ * `system_config` table in PostgreSQL, then host environment variables, and
  * finally the default announcements channel. This lets production read
- * credentials from the database without Vercel dashboard access.
+ * credentials from the database without Vercel dashboard access, while DB
+ * values take precedence over stale env vars.
  */
 export async function resolveDiscordCredentials(overrides?: {
   botTokenOverride?: string;
@@ -184,43 +185,53 @@ export async function resolveDiscordCredentials(overrides?: {
   const overrideBotToken = overrides?.botTokenOverride?.trim() ?? "";
   const overrideChannelId = overrides?.channelIdOverride?.trim() ?? "";
 
-  const stored =
-    !hasBotTokenOverride || !overrideChannelId
-      ? await loadSystemConfig(DISCORD_CONFIG_KEYS)
-      : new Map<string, string>();
-
-  const storedToken = stored.get("DISCORD_BOT_TOKEN") ?? "";
-  const storedChannelId = stored.get("DISCORD_CHANNEL_ID") ?? "";
-
   let botToken = "";
+  let channelId = "";
   let botTokenSource: DiscordCredentials["botTokenSource"] = "missing";
+  let channelIdSource: DiscordCredentials["channelIdSource"] = "default";
+
   if (hasBotTokenOverride) {
     botToken = overrideBotToken;
     botTokenSource = overrideBotToken ? "override" : "missing";
-  } else if (storedToken) {
-    botToken = storedToken;
-    botTokenSource = "system_config";
-  } else if (envBotToken) {
-    botToken = envBotToken;
-    botTokenSource = "env";
   }
 
-  let channelId = DEFAULT_DISCORD_CHANNEL_ID;
-  let channelIdSource: DiscordCredentials["channelIdSource"] = "default";
   if (overrideChannelId) {
     channelId = overrideChannelId;
     channelIdSource = "override";
-  } else if (storedChannelId) {
-    channelId = storedChannelId;
-    channelIdSource = "system_config";
-  } else if (envChannelId) {
-    channelId = envChannelId;
-    channelIdSource = "env";
+  }
+
+  const needsBotToken = !hasBotTokenOverride;
+  const needsChannelId = !overrideChannelId;
+
+  if (needsBotToken || needsChannelId) {
+    const stored = await loadSystemConfig(DISCORD_CONFIG_KEYS);
+
+    if (needsBotToken) {
+      const storedToken = stored.get("DISCORD_BOT_TOKEN") ?? "";
+      if (storedToken) {
+        botToken = storedToken;
+        botTokenSource = "system_config";
+      } else if (envBotToken) {
+        botToken = envBotToken;
+        botTokenSource = "env";
+      }
+    }
+
+    if (needsChannelId) {
+      const storedChannelId = stored.get("DISCORD_CHANNEL_ID") ?? "";
+      if (storedChannelId) {
+        channelId = storedChannelId;
+        channelIdSource = "system_config";
+      } else if (envChannelId) {
+        channelId = envChannelId;
+        channelIdSource = "env";
+      }
+    }
   }
 
   return {
     botToken,
-    channelId,
+    channelId: channelId || DEFAULT_DISCORD_CHANNEL_ID,
     botTokenSource,
     channelIdSource,
   };
