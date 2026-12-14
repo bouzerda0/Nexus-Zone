@@ -451,7 +451,7 @@ export default function AnnouncementsFeed() {
               Announcements
             </h2>
             <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5 tabular-nums flex flex-wrap items-center gap-x-1.5">
-              <span>#announcements</span>
+              <span>Discord feed</span>
               {lastSyncedAt && (
                 <span
                   title={formatExactTime(lastSyncedAt)}
@@ -536,8 +536,8 @@ export default function AnnouncementsFeed() {
           </p>
           <p className="text-xs text-slate-500 dark:text-slate-400 mt-1 max-w-md mx-auto">
             {configured
-              ? "Click Refresh to fetch the latest messages from #announcements."
-              : "Set DISCORD_BOT_TOKEN on the server to sync messages from #announcements."}
+              ? "Click Refresh to fetch the latest messages from Discord."
+              : "Configure DISCORD_BOT_TOKEN in the server environment or system_config to sync messages."}
           </p>
         </div>
       ) : (

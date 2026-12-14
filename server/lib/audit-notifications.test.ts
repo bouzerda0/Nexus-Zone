@@ -19,7 +19,7 @@ import { sealIntraJwt, unsealIntraJwt } from "./intra-token.js";
 async function makeFakeIntraJwt(login = "abouzerd", sub = 42): Promise<string> {
   return new SignJWT({
     login,
-    sub,
+    sub: String(sub),
     "https://hasura.io/jwt/claims": {
       "x-hasura-default-role": "user",
       "x-hasura-user-id": String(sub),

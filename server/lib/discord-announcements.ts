@@ -2,6 +2,7 @@ import { desc, eq, inArray } from "drizzle-orm";
 import {
   announcements,
   announcementsMeta,
+  systemConfig,
   type AnnouncementAttachment,
   type AnnouncementEmbed,
 } from "../../db/schema.js";
@@ -9,7 +10,7 @@ import { env } from "./env.js";
 import { ensureStartupSchema, getDb } from "../queries/connection.js";
 import { insertAnnouncementNotificationsIdempotent } from "./audit-notifications.js";
 
-export const DEFAULT_DISCORD_CHANNEL_ID = "1581790831805730830";
+export const DEFAULT_DISCORD_CHANNEL_ID = "1581790832657305824";
 export const DISCORD_API_BASE = "https://discord.com/api/v10";
 export const ANNOUNCEMENT_SYNC_THROTTLE_MS = 60_000;
 export const DEFAULT_ANNOUNCEMENTS_LIMIT = 25;
@@ -91,6 +92,7 @@ export function resetAnnouncementsMemoryStateForTesting(): void {
   memoryLastSyncedAtMs = 0;
   rateLimitedUntilMs = 0;
   inFlightSyncPromise = null;
+  systemConfigCache = null;
 }
 
 function hasRealDatabase(): boolean {
@@ -99,6 +101,133 @@ function hasRealDatabase(): boolean {
     (env.databaseUrl.startsWith("postgres://") ||
       env.databaseUrl.startsWith("postgresql://"))
   );
+}
+
+const DISCORD_CONFIG_KEYS = ["DISCORD_BOT_TOKEN", "DISCORD_CHANNEL_ID"] as const;
+const SYSTEM_CONFIG_CACHE_TTL_MS = 60_000;
+
+interface SystemConfigCacheEntry {
+  values: Map<string, string>;
+  expiresAt: number;
+}
+
+let systemConfigCache: SystemConfigCacheEntry | null = null;
+
+/**
+ * Reads Discord credentials from the `system_config` key-value table, caching
+ * successful reads for a minute so routine feed requests do not hit the
+ * database unnecessarily. Missing values and read failures resolve to an
+ * empty map so credential resolution can fall back gracefully.
+ */
+async function loadSystemConfig(keys: readonly string[]): Promise<Map<string, string>> {
+  const values = new Map<string, string>();
+  if (keys.length === 0) return values;
+
+  const now = Date.now();
+  if (systemConfigCache && systemConfigCache.expiresAt > now) {
+    for (const key of keys) {
+      const cached = systemConfigCache.values.get(key);
+      if (cached) values.set(key, cached);
+    }
+    return values;
+  }
+
+  if (!hasRealDatabase()) return values;
+
+  try {
+    await ensureStartupSchema();
+    const db = getDb();
+    const rows = await db
+      .select({ key: systemConfig.key, value: systemConfig.value })
+      .from(systemConfig)
+      .where(inArray(systemConfig.key, [...keys]));
+
+    for (const row of rows) {
+      const value = row.value?.trim();
+      if (value) values.set(row.key, value);
+    }
+
+    systemConfigCache = {
+      values: new Map(values),
+      expiresAt: now + SYSTEM_CONFIG_CACHE_TTL_MS,
+    };
+  } catch (err) {
+    console.warn(
+      "[DiscordAnnouncements] Unable to read credentials from system_config:",
+      err instanceof Error ? err.message : err
+    );
+  }
+
+  return values;
+}
+
+export interface DiscordCredentials {
+  botToken: string;
+  channelId: string;
+  botTokenSource: "override" | "env" | "system_config" | "missing";
+  channelIdSource: "override" | "env" | "system_config" | "default";
+}
+
+/**
+ * Resolves Discord credentials with explicit overrides first, then host
+ * environment variables, then the `system_config` table in PostgreSQL, and
+ * finally the default announcements channel. This lets production read
+ * credentials from the database without Vercel dashboard access.
+ */
+export async function resolveDiscordCredentials(overrides?: {
+  botTokenOverride?: string;
+  channelIdOverride?: string;
+}): Promise<DiscordCredentials> {
+  const envBotToken = process.env.DISCORD_BOT_TOKEN?.trim() ?? "";
+  const envChannelId = process.env.DISCORD_CHANNEL_ID?.trim() ?? "";
+  const hasBotTokenOverride = overrides?.botTokenOverride !== undefined;
+  const overrideBotToken = overrides?.botTokenOverride?.trim() ?? "";
+  const overrideChannelId = overrides?.channelIdOverride?.trim() ?? "";
+
+  let botToken = hasBotTokenOverride ? overrideBotToken : envBotToken;
+  let channelId = overrideChannelId || envChannelId;
+  let botTokenSource: DiscordCredentials["botTokenSource"] = hasBotTokenOverride
+    ? overrideBotToken
+      ? "override"
+      : "missing"
+    : envBotToken
+      ? "env"
+      : "missing";
+  let channelIdSource: DiscordCredentials["channelIdSource"] = overrideChannelId
+    ? "override"
+    : envChannelId
+      ? "env"
+      : "default";
+
+  const needsBotToken = !hasBotTokenOverride && !botToken;
+  const needsChannelId = !channelId;
+
+  if (needsBotToken || needsChannelId) {
+    const stored = await loadSystemConfig(DISCORD_CONFIG_KEYS);
+
+    if (needsBotToken) {
+      const storedToken = stored.get("DISCORD_BOT_TOKEN") ?? "";
+      if (storedToken) {
+        botToken = storedToken;
+        botTokenSource = "system_config";
+      }
+    }
+
+    if (needsChannelId) {
+      const storedChannelId = stored.get("DISCORD_CHANNEL_ID") ?? "";
+      if (storedChannelId) {
+        channelId = storedChannelId;
+        channelIdSource = "system_config";
+      }
+    }
+  }
+
+  return {
+    botToken,
+    channelId: channelId || DEFAULT_DISCORD_CHANNEL_ID,
+    botTokenSource,
+    channelIdSource,
+  };
 }
 
 export function sanitizeDiscordHttpUrl(
@@ -550,14 +679,10 @@ export async function syncDiscordAnnouncements(options?: {
       };
     }
 
-    const botToken =
-      options?.botTokenOverride?.trim() ??
-      process.env.DISCORD_BOT_TOKEN?.trim() ??
-      "";
-    const channelId =
-      options?.channelIdOverride?.trim() ||
-      process.env.DISCORD_CHANNEL_ID?.trim() ||
-      DEFAULT_DISCORD_CHANNEL_ID;
+    const { botToken, channelId } = await resolveDiscordCredentials({
+      botTokenOverride: options?.botTokenOverride,
+      channelIdOverride: options?.channelIdOverride,
+    });
 
     if (!botToken) {
       return {

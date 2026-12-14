@@ -573,3 +573,14 @@ export const announcementsMeta = pgTable("announcements_meta", {
   lastSyncedAt: timestamp("last_synced_at").defaultNow().notNull(),
 });
 
+// ─── System Configuration (key-value store) ─────────────────────────
+
+export const systemConfig = pgTable("system_config", {
+  key: text("key").primaryKey(),
+  value: text("value").notNull(),
+  updatedAt: timestamp("updated_at", { withTimezone: true }).defaultNow(),
+});
+
+export type SystemConfigRecord = typeof systemConfig.$inferSelect;
+export type InsertSystemConfigRecord = typeof systemConfig.$inferInsert;
+

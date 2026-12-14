@@ -3,6 +3,7 @@ import type { HttpBindings } from "@hono/node-server";
 import { env } from "../lib/env.js";
 import {
   listAnnouncements,
+  resolveDiscordCredentials,
   syncDiscordAnnouncements,
 } from "../lib/discord-announcements.js";
 import { verifyBearerSecret } from "../lib/nexus-map.js";
@@ -65,7 +66,8 @@ export async function handleGetAnnouncements(c: Context) {
 
   const syncRes = await syncDiscordAnnouncements({ force: false });
   const listRes = await listAnnouncements();
-  const configured = Boolean(process.env.DISCORD_BOT_TOKEN?.trim());
+  const { botToken } = await resolveDiscordCredentials();
+  const configured = Boolean(botToken);
 
   return c.json(
     {
@@ -102,6 +104,7 @@ export async function handlePostSyncAnnouncements(c: Context) {
 
   if (withinCooldown) {
     const listRes = await listAnnouncements();
+    const { botToken } = await resolveDiscordCredentials();
     return c.json(
       {
         ok: true,
@@ -110,7 +113,7 @@ export async function handlePostSyncAnnouncements(c: Context) {
         throttled: true,
         announcements: listRes.announcements,
         lastSyncedAt: listRes.lastSyncedAt,
-        configured: Boolean(process.env.DISCORD_BOT_TOKEN?.trim()),
+        configured: Boolean(botToken),
       },
       200
     );
@@ -119,7 +122,8 @@ export async function handlePostSyncAnnouncements(c: Context) {
   lastManualSyncRequestMs = nowMs;
   const syncRes = await syncDiscordAnnouncements({ force: true });
   const listRes = await listAnnouncements();
-  const configured = Boolean(process.env.DISCORD_BOT_TOKEN?.trim());
+  const { botToken } = await resolveDiscordCredentials();
+  const configured = Boolean(botToken);
 
   return c.json(
     {

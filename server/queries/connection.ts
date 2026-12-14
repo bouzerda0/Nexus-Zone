@@ -183,6 +183,18 @@ export function getDb(): DbInstance {
 
         try {
           await client.unsafe(`
+            CREATE TABLE IF NOT EXISTS "system_config" (
+              "key" text PRIMARY KEY,
+              "value" text NOT NULL,
+              "updated_at" timestamptz DEFAULT now()
+            );
+          `);
+        } catch (err) {
+          console.error("[DB] Startup system_config migration error:", err);
+        }
+
+        try {
+          await client.unsafe(`
             ALTER TABLE "users" ADD COLUMN IF NOT EXISTS "total_xp" integer DEFAULT 0;
             ALTER TABLE "users" ADD COLUMN IF NOT EXISTS "level" numeric(5, 2) DEFAULT '0';
             ALTER TABLE "users" ADD COLUMN IF NOT EXISTS "cohort" varchar(50);

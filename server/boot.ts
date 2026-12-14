@@ -18,7 +18,6 @@ import { registerMapHttpRoutes } from "./routers/map.js";
 import { registerAnnouncementsHttpRoutes } from "./routers/announcements.js";
 import { registerPiscineWarmupRoutes } from "./routers/piscineWarmup.js";
 import { registerNotificationsHttpRoutes } from "./routers/notifications.js";
-import { registerAnnouncementsHttpRoutes } from "./routers/announcements.js";
 import { saveUserIntraToken } from "./lib/audit-notifications.js";
 import {
   isBuiltinSyncEnabled,
