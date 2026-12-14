@@ -140,6 +140,12 @@ export function getDb(): DbInstance {
               "id" integer PRIMARY KEY DEFAULT 1,
               "last_synced_at" timestamp NOT NULL DEFAULT now()
             );
+            CREATE TABLE IF NOT EXISTS "map_snapshots" (
+              "id" integer PRIMARY KEY DEFAULT 1,
+              "payload" jsonb NOT NULL,
+              "synced_at" timestamptz NOT NULL DEFAULT now(),
+              "synced_by" text
+            );
           `);
         } catch (err) {
           console.error("[DB] Startup campus_seats migration error:", err);

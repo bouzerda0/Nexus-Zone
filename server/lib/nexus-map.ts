@@ -1,7 +1,7 @@
 import crypto from "node:crypto";
 import { eq, inArray, sql } from "drizzle-orm";
 import { SignJWT, jwtVerify } from "jose";
-import { campusMapMeta, campusSeats, users } from "../../db/schema.js";
+import { campusMapMeta, campusSeats, mapSnapshots, users } from "../../db/schema.js";
 import { ensureStartupSchema, getDb } from "../queries/connection.js";
 import { env } from "./env.js";
 import { getTotalSeatsForBuilding } from "../../src/config/campusLayout.js";
@@ -57,14 +57,17 @@ export function verifyBearerSecret(
 
 // ─── Cache + Neon PostgreSQL Storage ─────────────────────────────────
 
-const AUTO_PULL_FRESHNESS_MS = 20_000;
+const AUTO_PULL_FRESHNESS_MS = 60_000;
 const AUTO_PULL_FAILURE_COOLDOWN_MS = 30_000;
 const MANUAL_PULL_COOLDOWN_MS = 5_000;
+const SYSTEM_CONFIG_CACHE_MS = 60_000;
 
 let lastSyncedAtIso: string | null = null;
 const memorySeats = new Map<string, SeatPresence>();
 let activePullPromise: Promise<PullMapResponse> | null = null;
 let lastPullAttemptMs = 0;
+let lastSnapshotReadAtMs = 0;
+let systemConfigCache: { values: Record<string, string>; expiresAt: number } | null = null;
 
 function hasRealDatabase(): boolean {
   return (
@@ -74,11 +77,58 @@ function hasRealDatabase(): boolean {
   );
 }
 
+async function getSystemConfigValues(keys: string[]): Promise<Record<string, string>> {
+  const now = Date.now();
+  if (systemConfigCache && systemConfigCache.expiresAt > now) {
+    return systemConfigCache.values;
+  }
+  const values: Record<string, string> = {};
+  if (!hasRealDatabase()) {
+    systemConfigCache = { values, expiresAt: now + SYSTEM_CONFIG_CACHE_MS };
+    return values;
+  }
+  try {
+    await ensureStartupSchema();
+    const rows = await getDb().execute(sql`
+      SELECT key, value FROM system_config WHERE key = ANY(${keys})
+    `) as unknown as Array<{ key: string; value: string }>;
+    for (const row of rows ?? []) {
+      if (row?.key && typeof row.value === "string") values[row.key] = row.value;
+    }
+  } catch {
+    // fall back to env only
+  }
+  systemConfigCache = { values, expiresAt: now + SYSTEM_CONFIG_CACHE_MS };
+  return values;
+}
+
+async function getZone01SyncConfig(): Promise<{
+  zone01Cookie: string;
+  proxyUrl: string;
+  zone01NextAction: string;
+  zone01UserAgent: string;
+}> {
+  const cfg = await getSystemConfigValues([
+    "ZONE01_COOKIE",
+    "ZONE01_PROXY_URL",
+    "ZONE01_NEXT_ACTION",
+    "ZONE01_USER_AGENT",
+  ]);
+  return {
+    zone01Cookie: (cfg.ZONE01_COOKIE || process.env.ZONE01_COOKIE || "").trim(),
+    proxyUrl: (cfg.ZONE01_PROXY_URL || process.env.ZONE01_PROXY_URL || "").trim(),
+    zone01NextAction: (cfg.ZONE01_NEXT_ACTION || process.env.ZONE01_NEXT_ACTION || "").trim(),
+    zone01UserAgent: (cfg.ZONE01_USER_AGENT || process.env.ZONE01_USER_AGENT || "").trim(),
+  };
+}
+
 export function resetMapMemoryStateForTesting(): void {
   lastSyncedAtIso = null;
   memorySeats.clear();
   activePullPromise = null;
   lastPullAttemptMs = 0;
+  lastSnapshotReadAtMs = 0;
+  systemConfigCache = null;
 }
 
 export function getMapHealthSummary(): {
@@ -264,6 +314,14 @@ export async function loginAndSyncZone01Map(params: {
   }
 }
 
+function normalizeIntraJwtToken(raw: string): string | null {
+  const trimmed = raw.trim().replace(/^"+|"+$/g, "").trim();
+  if (!trimmed) return null;
+  const parts = trimmed.split(".");
+  if (parts.length !== 3 || parts.some((p) => !p)) return null;
+  return trimmed;
+}
+
 export async function syncZone01WithCookie(params: {
   zone01Cookie: string;
   proxyUrl?: string;
@@ -283,14 +341,18 @@ export async function syncZone01WithCookie(params: {
       message: string;
     }
 > {
-  const normalizedCookie = params.zone01Cookie.trim();
-  const cookieHeader = normalizedCookie.includes("=")
-    ? normalizedCookie
-    : `talent_session_token=${normalizedCookie}`;
+  const normalizedInput = params.zone01Cookie.trim();
+  const jwtToken = normalizeIntraJwtToken(normalizedInput);
+  const cookieHeader = jwtToken
+    ? `hasura-jwt-token=${jwtToken}`
+    : normalizedInput.includes("=")
+      ? normalizedInput
+      : `talent_session_token=${normalizedInput}`;
 
   try {
     const fetched = await fetchAllZone01SeatsViaCookie({
-      zone01Cookie: cookieHeader,
+      zone01Cookie: jwtToken ? "" : cookieHeader,
+      bearerToken: jwtToken ?? undefined,
       zone01NextAction: process.env.ZONE01_NEXT_ACTION?.trim(),
       zone01UserAgent: process.env.ZONE01_USER_AGENT?.trim(),
       proxyUrl: params.proxyUrl ?? process.env.ZONE01_PROXY_URL?.trim(),
@@ -319,7 +381,9 @@ export async function syncZone01WithCookie(params: {
         ok: false,
         status: 401,
         code: "SESSION_EXPIRED",
-        message: "Zone01 profile cookie was rejected or expired.",
+        message:
+          err.message ||
+          "Your Zone01 profile session expired. Sign in again or paste a fresh token/cookie.",
       };
     }
     return {
@@ -327,7 +391,9 @@ export async function syncZone01WithCookie(params: {
       status: 502,
       code: "SYNC_FAILED",
       message:
-        err instanceof Error ? err.message : "Unable to sync Zone01 seat map with cookie.",
+        err instanceof Error
+          ? err.message
+          : "Unable to fetch Zone01 seat map using the provided credentials.",
     };
   }
 }
@@ -337,15 +403,15 @@ export async function pullZone01CampusMap(options?: {
   zone01CookieOverride?: string;
   proxyUrl?: string;
 }): Promise<PullMapResponse> {
-  const zone01Cookie =
-    options?.zone01CookieOverride?.trim() || process.env.ZONE01_COOKIE?.trim() || "";
+  const cfg = await getZone01SyncConfig();
+  const zone01Cookie = options?.zone01CookieOverride?.trim() || cfg.zone01Cookie;
   if (!zone01Cookie) {
     return {
       ok: false,
       synced: 0,
       updatedAt: lastSyncedAtIso,
       reason: "missing_cookie",
-      message: "ZONE01_COOKIE is not configured on the server.",
+      message: "No Zone01 session is configured for auto-sync. Use Sync Map to push a snapshot.",
     };
   }
 
@@ -360,12 +426,12 @@ export async function pullZone01CampusMap(options?: {
     try {
       const fetched = await fetchAllZone01SeatsViaCookie({
         zone01Cookie,
-        zone01NextAction: process.env.ZONE01_NEXT_ACTION?.trim(),
-        zone01UserAgent: process.env.ZONE01_USER_AGENT?.trim(),
-        proxyUrl: options?.proxyUrl ?? process.env.ZONE01_PROXY_URL?.trim(),
+        zone01NextAction: cfg.zone01NextAction || undefined,
+        zone01UserAgent: cfg.zone01UserAgent || undefined,
+        proxyUrl: options?.proxyUrl ?? cfg.proxyUrl,
         fetchImpl: options?.fetchImpl,
       });
-      const synced = await syncCampusSeats(fetched.seats, fetched.buildingScope);
+      const synced = await syncCampusSeats(fetched.seats, fetched.buildingScope, { syncedBy: "auto-sync" });
       return {
         ok: true,
         synced: synced.synced,
@@ -421,14 +487,12 @@ export async function ensureOpportunisticMapPull(options?: {
   timeoutMs?: number;
   zone01CookieOverride?: string;
 }): Promise<{ sessionExpired?: boolean }> {
-  const effectiveCookie =
-    options?.zone01CookieOverride?.trim() || process.env.ZONE01_COOKIE?.trim() || "";
+  const cfg = await getZone01SyncConfig();
+  const effectiveCookie = options?.zone01CookieOverride?.trim() || cfg.zone01Cookie;
   if (!effectiveCookie) return {};
 
   const now = Date.now();
-  const minCooldown = options?.forceRefresh
-    ? MANUAL_PULL_COOLDOWN_MS
-    : AUTO_PULL_FAILURE_COOLDOWN_MS;
+  const minCooldown = options?.forceRefresh ? MANUAL_PULL_COOLDOWN_MS : AUTO_PULL_FAILURE_COOLDOWN_MS;
   if (now - lastPullAttemptMs < minCooldown) return {};
 
   if (!options?.forceRefresh && lastSyncedAtIso) {
@@ -438,11 +502,15 @@ export async function ensureOpportunisticMapPull(options?: {
     }
   }
 
+  const run = pullZone01CampusMap({ zone01CookieOverride: options?.zone01CookieOverride });
+  if (!options?.forceRefresh) {
+    void run.catch(() => {});
+    return {};
+  }
+
   const timeoutMs = options?.timeoutMs ?? 5000;
   const pullResult = await Promise.race([
-    pullZone01CampusMap({
-      zone01CookieOverride: options?.zone01CookieOverride,
-    }),
+    run,
     new Promise<null>((resolve) => setTimeout(() => resolve(null), timeoutMs)),
   ]);
 
@@ -610,9 +678,66 @@ export async function checkMapDatabaseHealth(): Promise<HealthCheckResponse> {
   }
 }
 
+async function upsertGlobalMapSnapshot(params: {
+  seats: SeatPresence[];
+  updatedAt: string;
+  syncedBy?: string | null;
+}): Promise<void> {
+  if (!hasRealDatabase()) return;
+  await ensureStartupSchema();
+  const db = getDb();
+  const syncedAt = new Date(params.updatedAt);
+  await db
+    .insert(mapSnapshots)
+    .values({
+      id: 1,
+      payload: params.seats,
+      syncedAt,
+      syncedBy: params.syncedBy ?? null,
+    })
+    .onConflictDoUpdate({
+      target: mapSnapshots.id,
+      set: {
+        payload: params.seats,
+        syncedAt,
+        syncedBy: params.syncedBy ?? null,
+      },
+    });
+}
+
+async function readGlobalMapSnapshot(): Promise<{ seats: SeatPresence[]; lastSyncedAt: string | null } | null> {
+  if (!hasRealDatabase()) return null;
+  await ensureStartupSchema();
+  const db = getDb();
+  const rows = await db
+    .select()
+    .from(mapSnapshots)
+    .where(eq(mapSnapshots.id, 1))
+    .limit(1);
+  const row = rows[0];
+  if (!row) return null;
+  const rawPayload = row.payload;
+  const payloadItems = Array.isArray(rawPayload) ? rawPayload : [];
+  const bySeat = new Map<string, SeatPresence>();
+  for (const item of payloadItems) {
+    try {
+      // Reuse parser normalization/validation on each seat record.
+      const parsed = parseZone01MapPayload({ seats: [item] });
+      for (const seat of parsed) bySeat.set(seat.seatId.toLowerCase(), seat);
+    } catch {
+      // Skip invalid legacy rows
+    }
+  }
+  return {
+    seats: Array.from(bySeat.values()),
+    lastSyncedAt: row.syncedAt ? new Date(row.syncedAt).toISOString() : null,
+  };
+}
+
 export async function syncCampusSeats(
   seats: SeatPresence[],
-  buildingScope?: BuildingNumber
+  buildingScope?: BuildingNumber,
+  options?: { syncedBy?: string | null }
 ): Promise<SyncMapResponse> {
   const nowDate = new Date();
   const nowIso = nowDate.toISOString();
@@ -627,20 +752,21 @@ export async function syncCampusSeats(
       ? normalizedSeats.filter((s) => s.building === buildingScope)
       : normalizedSeats;
 
+  let mergedSeats: SeatPresence[] = scopedSeats;
   if (buildingScope === 1 || buildingScope === 2) {
-    for (const [key, existing] of memorySeats.entries()) {
-      if (existing.building === buildingScope) {
-        memorySeats.delete(key);
-      }
-    }
-  } else {
-    memorySeats.clear();
+    const existing = await readGlobalMapSnapshot();
+    const kept = (existing?.seats ?? []).filter((s) => s.building !== buildingScope);
+    mergedSeats = [...kept, ...scopedSeats];
   }
 
-  for (const seat of scopedSeats) {
-    memorySeats.set(seat.seatId, seat);
-  }
+  const bySeat = new Map<string, SeatPresence>();
+  for (const seat of mergedSeats) bySeat.set(seat.seatId.toLowerCase(), seat);
+  const finalSeats = Array.from(bySeat.values());
+
+  memorySeats.clear();
+  for (const seat of finalSeats) memorySeats.set(seat.seatId, seat);
   lastSyncedAtIso = nowIso;
+  lastSnapshotReadAtMs = Date.now();
 
   if (hasRealDatabase()) {
     await ensureStartupSchema();
@@ -677,6 +803,12 @@ export async function syncCampusSeats(
           target: campusMapMeta.id,
           set: { lastSyncedAt: nowDate },
         });
+    });
+
+    await upsertGlobalMapSnapshot({
+      seats: finalSeats,
+      updatedAt: nowIso,
+      syncedBy: options?.syncedBy ?? null,
     });
   }
 
@@ -733,44 +865,53 @@ export async function getCampusMapState(
   if (hasRealDatabase()) {
     await ensureStartupSchema();
     try {
-      const db = getDb();
-      const [rows, metaRows] = await Promise.all([
-        db.select().from(campusSeats),
-        db
-          .select()
-          .from(campusMapMeta)
-          .where(eq(campusMapMeta.id, 1))
-          .limit(1),
-      ]);
-
-      allSeats = rows.map((r) => ({
-        seatId: r.seatId.toLowerCase(),
-        building: (r.building === 2 ? 2 : 1) as BuildingNumber,
-        row: r.row,
-        position: r.position,
-        login: r.login,
-        fullName: r.fullName || r.login,
-        avatarUrl: sanitizeAvatarUrl(r.avatarUrl),
-        isAuditor: r.isAuditor,
-        updatedAt: r.updatedAt.toISOString(),
-      }));
-
-      if (metaRows[0]?.lastSyncedAt) {
-        lastSyncedAt = metaRows[0].lastSyncedAt.toISOString();
-      } else if (rows.length > 0) {
-        lastSyncedAt = rows.reduce((latest, r) => {
-          const iso = r.updatedAt.toISOString();
-          return iso > latest ? iso : latest;
-        }, rows[0].updatedAt.toISOString());
+      const snapshot = await readGlobalMapSnapshot();
+      if (snapshot) {
+        allSeats = snapshot.seats;
+        lastSyncedAt = snapshot.lastSyncedAt;
+      } else {
+        const db = getDb();
+        const [rows, metaRows] = await Promise.all([
+          db.select().from(campusSeats),
+          db
+            .select()
+            .from(campusMapMeta)
+            .where(eq(campusMapMeta.id, 1))
+            .limit(1),
+        ]);
+        allSeats = rows.map((r) => ({
+          seatId: r.seatId.toLowerCase(),
+          building: (r.building === 2 ? 2 : 1) as BuildingNumber,
+          row: r.row,
+          position: r.position,
+          login: r.login,
+          fullName: r.fullName || r.login,
+          avatarUrl: sanitizeAvatarUrl(r.avatarUrl),
+          isAuditor: r.isAuditor,
+          updatedAt: r.updatedAt.toISOString(),
+        }));
+        if (metaRows[0]?.lastSyncedAt) {
+          lastSyncedAt = metaRows[0].lastSyncedAt.toISOString();
+        }
       }
+
       if (lastSyncedAt && (!lastSyncedAtIso || lastSyncedAt > lastSyncedAtIso)) {
         lastSyncedAtIso = lastSyncedAt;
       }
+      if (allSeats.length > 0) {
+        memorySeats.clear();
+        for (const seat of allSeats) memorySeats.set(seat.seatId.toLowerCase(), seat);
+      }
+      lastSnapshotReadAtMs = Date.now();
     } catch (err) {
       console.error("[NexusMap] Database read fallback to memory:", err);
       allSeats = Array.from(memorySeats.values());
     }
   } else {
+    allSeats = Array.from(memorySeats.values());
+  }
+
+  if (allSeats.length === 0 && memorySeats.size > 0) {
     allSeats = Array.from(memorySeats.values());
   }
 

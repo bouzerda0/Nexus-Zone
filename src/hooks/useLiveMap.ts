@@ -18,14 +18,14 @@ export {
 
 export function formatSecondsAgo(seconds: number | null, isLoading = false): string {
   if (seconds === null || seconds < 0) {
-    return isLoading ? "Fetching map..." : "Awaiting first sync";
+    return isLoading ? "Fetching map..." : "No sync yet";
   }
-  if (seconds < 5) return "Last synced just now";
-  if (seconds < 60) return `Last synced ${seconds}s ago`;
+  if (seconds < 5) return "Synced just now";
+  if (seconds < 60) return `Synced ${seconds}s ago`;
   const mins = Math.floor(seconds / 60);
-  if (mins < 60) return `Last synced ${mins}m ago`;
+  if (mins < 60) return `Synced ${mins}m ago`;
   const hours = Math.floor(mins / 60);
-  return `Last synced ${hours}h ago`;
+  return `Synced ${hours}h ago`;
 }
 
 export interface UseLiveMapOptions {
@@ -116,15 +116,15 @@ export function useLiveMap(
       if (disposedRef.current || requestId !== requestIdRef.current) return;
 
       if (response.status === 401) {
+        // Map is public now; 401 means a user-specific action failed, not that the map is blocked.
         writeStoredMapSessionToken(null);
-        authRequiredRef.current = true;
+        authRequiredRef.current = false;
         setAuthenticatedUser(null);
-        setState(null);
-        setAuthRequired(true);
+        setAuthRequired(false);
         setHasFetchedOnce(true);
         setIsLoading(false);
         setIsRefreshing(false);
-        setErrorMessage(null);
+        setErrorMessage("Session expired. You can still view the shared map.");
         return;
       }
 
@@ -209,15 +209,13 @@ export function useLiveMap(
       // Clear local session state even if network logout fails
     } finally {
       writeStoredMapSessionToken(null);
-      authRequiredRef.current = true;
+      authRequiredRef.current = false;
       setAuthenticatedUser(null);
-      setState(null);
-      setAuthRequired(true);
+      setAuthRequired(false);
       setErrorMessage(null);
-      setIsLoading(false);
-      setIsRefreshing(false);
+      void fetchMapState(false);
     }
-  }, []);
+  }, [fetchMapState]);
 
   const markAuthenticated = useCallback(() => {
     authRequiredRef.current = false;

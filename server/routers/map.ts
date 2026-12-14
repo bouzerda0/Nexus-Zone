@@ -155,71 +155,24 @@ export async function handleGetMapSession(c: Context) {
 
 export async function handleGetMapState(c: Context) {
   applyNoStoreHeaders(c);
-  const sessionUser = await resolveMapSessionUser(c);
-  if (!sessionUser) {
-    return c.json(
-      {
-        ok: false,
-        code: "AUTH_REQUIRED",
-        message: "Sign in with your Zone01 profile to view live campus occupancy.",
-      },
-      401
-    );
-  }
-
   const buildingFilter = parseOptionalBuilding(c.req.query("building"));
-  const forceRefresh = c.req.query("refresh") === "1";
-  const hasZone01Cookie = Boolean(sessionUser.z01Cookie || process.env.ZONE01_COOKIE?.trim());
+  const sessionUser = await resolveMapSessionUser(c);
 
-  if (!hasZone01Cookie && sessionUser.source === "nexus-auth") {
-    const existingState = await getCampusMapState(buildingFilter);
-    if (!existingState.lastSyncedAt) {
-      return c.json(
-        {
-          ok: false,
-          code: "AUTH_REQUIRED",
-          message: "Connect your Zone01 profile to sync the live campus map.",
-        },
-        401
-      );
-    }
-  }
-
-  const pullOutcome = await ensureOpportunisticMapPull({
-    forceRefresh,
-    timeoutMs: 4000,
-    zone01CookieOverride: sessionUser.z01Cookie,
-  });
-
-  if (pullOutcome.sessionExpired && sessionUser.z01Cookie) {
-    deleteCookie(c, MAP_SESSION_COOKIE_NAME, buildMapSessionCookieOptions(c));
-    return c.json(
-      {
-        ok: false,
-        code: "AUTH_REQUIRED",
-        message: "Your Zone01 profile session expired. Sign in again to refresh the live map.",
-      },
-      401
-    );
+  if (sessionUser?.z01Cookie) {
+    await ensureOpportunisticMapPull({
+      forceRefresh: c.req.query("refresh") === "1",
+      timeoutMs: 4000,
+      zone01CookieOverride: sessionUser.z01Cookie,
+    });
+  } else {
+    void ensureOpportunisticMapPull({ timeoutMs: 3500 }).catch(() => {});
   }
 
   const state = await getCampusMapState(buildingFilter);
-
-  if (!state.lastSyncedAt && !hasZone01Cookie) {
-    return c.json(
-      {
-        ok: false,
-        code: "AUTH_REQUIRED",
-        message: "Connect your Zone01 profile to sync the live campus map.",
-      },
-      401
-    );
-  }
-
   return c.json(
     {
       ...state,
-      authenticatedUser: sessionUser.login,
+      ...(sessionUser?.login ? { authenticatedUser: sessionUser.login } : {}),
     },
     200
   );
@@ -396,41 +349,21 @@ export async function handlePostMapRefresh(c: Context) {
   }
 
   const sessionUser = await resolveMapSessionUser(c);
-  if (!sessionUser) {
-    return c.json(
-      {
-        ok: false,
-        code: "AUTH_REQUIRED",
-        message: "Authentication required.",
-      },
-      401
-    );
-  }
-
   const buildingFilter = parseOptionalBuilding(c.req.query("building"));
+
+  const pullOutcome = await pullZone01CampusMap({
+    zone01CookieOverride: sessionUser?.z01Cookie,
+  });
+
   let refreshedFromUpstream = false;
   let refreshWarning: string | undefined;
-
-  if (sessionUser.z01Cookie || process.env.ZONE01_COOKIE?.trim()) {
-    const pullOutcome = await pullZone01CampusMap({
-      zone01CookieOverride: sessionUser.z01Cookie,
-    });
-    if (!pullOutcome.ok) {
-      if (pullOutcome.reason === "auth_expired" && sessionUser.z01Cookie) {
-        deleteCookie(c, MAP_SESSION_COOKIE_NAME, buildMapSessionCookieOptions(c));
-        return c.json(
-          {
-            ok: false,
-            code: "AUTH_REQUIRED",
-            message: "Your Zone01 profile session expired. Sign in again.",
-          },
-          401
-        );
-      }
-      refreshWarning = pullOutcome.message;
-    } else {
-      refreshedFromUpstream = true;
+  if (!pullOutcome.ok) {
+    if (pullOutcome.reason === "auth_expired" && sessionUser?.z01Cookie) {
+      deleteCookie(c, MAP_SESSION_COOKIE_NAME, buildMapSessionCookieOptions(c));
     }
+    refreshWarning = pullOutcome.message;
+  } else {
+    refreshedFromUpstream = true;
   }
 
   const state = await getCampusMapState(buildingFilter);
@@ -440,7 +373,7 @@ export async function handlePostMapRefresh(c: Context) {
       refreshedFromUpstream,
       ...(refreshWarning ? { refreshWarning } : {}),
       ...state,
-      authenticatedUser: sessionUser.login,
+      ...(sessionUser?.login ? { authenticatedUser: sessionUser.login } : {}),
     },
     200
   );
@@ -576,16 +509,18 @@ export async function handleCronMapSync(c: Context) {
   return c.json(result, 200);
 }
 
-export async function handlePostMapImport(c: Context) {
+async function importMapSnapshotPayload(c: Context, options?: { importedByFallback?: string; requireAuth?: boolean }) {
   applyNoStoreHeaders(c);
 
   const expectedSecret = (process.env.MAP_SYNC_SECRET ?? env.mapSyncSecret)?.trim() ?? "";
   const hasSecretAuth = expectedSecret ? isSecretAuthorized(c, [expectedSecret]) : false;
 
-  let importedBy = "sync-secret";
+  let importedBy = options?.importedByFallback ?? "sync-secret";
   if (!hasSecretAuth) {
     const sessionUser = await resolveMapSessionUser(c);
-    if (!sessionUser) {
+    if (sessionUser) {
+      importedBy = sessionUser.login;
+    } else if (options?.requireAuth) {
       return c.json(
         {
           ok: false,
@@ -594,8 +529,9 @@ export async function handlePostMapImport(c: Context) {
         },
         401
       );
+    } else {
+      importedBy = "crowdsourced";
     }
-    importedBy = sessionUser.login;
   }
 
   let rawBody = "";
@@ -621,15 +557,10 @@ export async function handlePostMapImport(c: Context) {
         if (!buildingScope && (obj.building === 1 || obj.building === 2)) {
           buildingScope = obj.building;
         }
-        if (Array.isArray(obj.rawTexts)) {
-          candidates.push(...obj.rawTexts);
-        }
-        if (typeof obj.rawText === "string" && obj.rawText.trim()) {
-          candidates.push(obj.rawText);
-        }
-        if ("clusters" in obj || "seats" in obj) {
-          candidates.push(obj);
-        }
+        if (Array.isArray(obj.rawTexts)) candidates.push(...obj.rawTexts);
+        if (typeof obj.rawText === "string" && obj.rawText.trim()) candidates.push(obj.rawText);
+        if (typeof obj.html === "string" && obj.html.trim()) candidates.push(obj.html);
+        if ("clusters" in obj || "seats" in obj) candidates.push(obj);
       } else {
         candidates.push(parsed);
       }
@@ -649,19 +580,17 @@ export async function handlePostMapImport(c: Context) {
 
   try {
     const seats = parseCombinedZone01Payloads(candidates);
-    const result = await syncCampusSeats(seats, buildingScope);
-    const mapSessionToken = await attachMapSessionCookie(c, importedBy);
+    if (seats.length === 0) {
+      return c.json({ ok: false, error: "No active workstation occupancy was found in the submitted snapshot." }, 400);
+    }
+    const result = await syncCampusSeats(seats, buildingScope, { syncedBy: importedBy });
     const mapState = await getCampusMapState();
     return c.json(
       {
         ...result,
         user: importedBy,
         importedBy,
-        mapSessionToken,
-        mapState: {
-          ...mapState,
-          authenticatedUser: importedBy,
-        },
+        mapState: { ...mapState, authenticatedUser: importedBy },
       },
       200
     );
@@ -679,6 +608,14 @@ export async function handlePostMapImport(c: Context) {
   }
 }
 
+export async function handlePostMapImport(c: Context) {
+  return importMapSnapshotPayload(c, { requireAuth: false });
+}
+
+export async function handlePostMapPushSnapshot(c: Context) {
+  return importMapSnapshotPayload(c, { importedByFallback: "bookmarklet", requireAuth: false });
+}
+
 export async function handleGetHealth(c: Context) {
   applyNoStoreHeaders(c);
   const health = await checkMapDatabaseHealth();
@@ -686,6 +623,18 @@ export async function handleGetHealth(c: Context) {
 }
 
 export function registerMapHttpRoutes(app: Hono<{ Bindings: HttpBindings }>): void {
+  const pushSnapshotCors = cors({
+    origin: (origin) => {
+      if (!origin) return "https://profile.zone01oujda.ma";
+      if (origin === "https://profile.zone01oujda.ma" || origin === "https://learn.zone01oujda.ma") return origin;
+      const trusted = /^(https?:\/\/localhost(:\d+)?|https?:\/\/127\.0\.0\.1(:\d+)?)$/.test(origin) || origin.endsWith(".nexus-01.xyz") || origin === "https://nexus-01.xyz" || origin === "https://www.nexus-01.xyz";
+      return trusted ? origin : "";
+    },
+    allowMethods: ["POST", "OPTIONS"],
+    allowHeaders: ["Content-Type", "Authorization", "X-Map-Session"],
+    maxAge: 86400,
+  });
+
   app.get("/api/health", handleGetHealth);
   app.get("/health", handleGetHealth);
   app.get("/api/map/session", handleGetMapSession);
@@ -700,6 +649,8 @@ export function registerMapHttpRoutes(app: Hono<{ Bindings: HttpBindings }>): vo
   app.post("/api/map/sync", handlePostMapSync);
   app.post("/api/map/pull", handlePostMapPull);
   app.post("/api/map/import", handlePostMapImport);
+  app.options("/api/map/push-snapshot", pushSnapshotCors);
+  app.post("/api/map/push-snapshot", pushSnapshotCors, handlePostMapPushSnapshot);
   app.get("/api/cron/map-sync", handleCronMapSync);
 }
 

@@ -36,6 +36,7 @@ export interface Zone01FetchConfig {
   zone01UserAgent?: string;
   proxyUrl?: string;
   fetchImpl?: typeof fetch;
+  bearerToken?: string;
 }
 
 const proxyAgentCache = new Map<string, ProxyAgent>();
@@ -176,18 +177,21 @@ export async function fetchZone01ClusterSeats(
     cachedDiscoveredNextAction ||
     DEFAULT_ZONE01_NEXT_ACTION;
 
-  const response = await fetchFn(ZONE01_MAP_URL, {
-    method: "POST",
-    redirect: "manual",
-    headers: {
+  const headers: Record<string, string> = {
       accept: "text/x-component",
       "content-type": "text/plain;charset=UTF-8",
       "next-action": nextAction,
       origin: ZONE01_PROFILE_BASE_URL,
       referer: ZONE01_MAP_URL,
-      cookie: config.zone01Cookie,
       "user-agent": userAgent,
-    },
+    };
+  if (config.zone01Cookie) headers.cookie = config.zone01Cookie;
+  if (config.bearerToken) headers.authorization = `Bearer ${config.bearerToken}`;
+
+  const response = await fetchFn(ZONE01_MAP_URL, {
+    method: "POST",
+    redirect: "manual",
+    headers,
     body: JSON.stringify([clusterArg]),
   });
 
@@ -315,14 +319,16 @@ export async function fetchAllZone01SeatsViaCookie(
       throw err;
     }
 
+    const htmlHeaders: Record<string, string> = {
+        accept: "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8",
+        "user-agent": userAgent,
+      };
+    if (config.zone01Cookie) htmlHeaders.cookie = config.zone01Cookie;
+    if (config.bearerToken) htmlHeaders.authorization = `Bearer ${config.bearerToken}`;
     const htmlRes = await fetchFn(ZONE01_MAP_URL, {
       method: "GET",
       redirect: "manual",
-      headers: {
-        accept: "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8",
-        cookie: config.zone01Cookie,
-        "user-agent": userAgent,
-      },
+      headers: htmlHeaders,
     });
 
     const htmlStatus = htmlRes.status;
@@ -353,12 +359,12 @@ export async function fetchAllZone01SeatsViaCookie(
     await Promise.all(
       scriptUrls.slice(0, 10).map(async (scriptUrl) => {
         try {
+          const jsHeaders: Record<string, string> = { "user-agent": userAgent };
+          if (config.zone01Cookie) jsHeaders.cookie = config.zone01Cookie;
+          if (config.bearerToken) jsHeaders.authorization = `Bearer ${config.bearerToken}`;
           const jsRes = await fetchFn(scriptUrl, {
             method: "GET",
-            headers: {
-              cookie: config.zone01Cookie,
-              "user-agent": userAgent,
-            },
+            headers: jsHeaders,
           });
           if (!jsRes.ok) return;
           const jsText = await jsRes.text();

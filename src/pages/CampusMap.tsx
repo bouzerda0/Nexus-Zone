@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useState } from "react";
 import { useSearchParams } from "react-router";
-import { Lock, LogOut, RefreshCw, Search, ShieldCheck, X } from "lucide-react";
+import { LogOut, RefreshCw, Search, ShieldCheck, Upload, X } from "lucide-react";
 import {
   PiscineGlassCard,
   PiscinePageShell,
@@ -31,6 +31,7 @@ export default function CampusMap() {
     }
   }, [searchParams]);
 
+  const [syncOpen, setSyncOpen] = useState(false);
   const {
     seats,
     totalSeats,
@@ -75,9 +76,8 @@ export default function CampusMap() {
 
   const isLive = connectionStatus === "live";
   const isOffline = connectionStatus === "offline";
-  const statusLabel = isAuthRequired
-    ? "Sign in required"
-    : connectionStatus === "live"
+  const statusLabel =
+    connectionStatus === "live"
       ? "Live"
       : connectionStatus === "connecting"
         ? "Connecting..."
@@ -119,21 +119,17 @@ export default function CampusMap() {
             aria-live="polite"
             className={`inline-flex items-center gap-2 px-3 py-1.5 rounded-full text-xs font-medium border whitespace-nowrap shrink-0 transition-colors ${badgeStyleClass}`}
           >
-            {isAuthRequired ? (
-              <Lock size={12} aria-hidden="true" className="text-slate-400" />
-            ) : (
-              <span
-                aria-hidden="true"
-                className={`w-2 h-2 rounded-full ${dotStyleClass}`}
-              />
-            )}
+            <span
+              aria-hidden="true"
+              className={`w-2 h-2 rounded-full ${dotStyleClass}`}
+            />
             <span>{statusLabel}</span>
           </span>
 
           <button
             type="button"
             onClick={() => void refresh()}
-            disabled={isRefreshing || isAuthRequired}
+            disabled={isRefreshing}
             aria-label="Refresh campus map"
             data-testid="map-manual-refresh"
             className="inline-flex items-center gap-1.5 h-8 px-3 rounded-full border border-slate-200/80 dark:border-white/10 bg-white/75 dark:bg-slate-900/60 text-slate-600 dark:text-slate-300 hover:border-cyan-500/45 hover:text-cyan-600 dark:hover:text-cyan-400 disabled:opacity-45 text-xs font-medium transition-colors cursor-pointer whitespace-nowrap shrink-0"
@@ -146,7 +142,17 @@ export default function CampusMap() {
             <span>Refresh</span>
           </button>
 
-          {!isAuthRequired && authenticatedUser && (
+          <button
+            type="button"
+            onClick={() => setSyncOpen(true)}
+            data-testid="map-sync-open"
+            className="inline-flex items-center gap-1.5 h-8 px-3 rounded-full border border-cyan-500/35 bg-cyan-500/10 text-cyan-700 dark:text-cyan-300 hover:bg-cyan-500/15 text-xs font-medium transition-colors cursor-pointer whitespace-nowrap shrink-0"
+          >
+            <Upload size={12} aria-hidden="true" />
+            <span>Sync Map</span>
+          </button>
+
+          {authenticatedUser && (
             <button
               type="button"
               onClick={() => void signOut()}
@@ -283,7 +289,7 @@ export default function CampusMap() {
         </div>
 
         {/* Filter Empty-Match Inline Banner */}
-        {!isLoading && !isError && !isAuthRequired && hasActiveFilter && visibleMatchCount === 0 && (
+        {!isLoading && !isError && hasActiveFilter && visibleMatchCount === 0 && (
           <div className="mb-4 px-4 py-2.5 rounded-xl bg-slate-100/80 dark:bg-slate-950/60 border border-slate-200/80 dark:border-white/10 flex flex-wrap items-center justify-between gap-2 text-xs text-slate-600 dark:text-slate-300">
             <span>
               No seated students matched your current filter in {layout.name}.
@@ -302,7 +308,7 @@ export default function CampusMap() {
         )}
 
         {/* Loading / Error / Floorplan Content */}
-        {isLoading && !isAuthRequired ? (
+        {isLoading ? (
           <div
             data-testid="map-loading-skeleton"
             className="py-12 grid grid-cols-6 sm:grid-cols-12 gap-2 max-w-[780px] mx-auto"
@@ -339,8 +345,12 @@ export default function CampusMap() {
       </PiscineGlassCard>
 
       <Zone01AuthModal
-        open={isAuthRequired}
-        onAuthenticated={completeAuthentication}
+        open={syncOpen}
+        onClose={() => setSyncOpen(false)}
+        onAuthenticated={(user, mapState, token) => {
+          completeAuthentication(user, mapState, token);
+          setSyncOpen(false);
+        }}
       />
     </PiscinePageShell>
   );
