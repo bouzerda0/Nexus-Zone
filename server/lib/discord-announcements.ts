@@ -184,47 +184,43 @@ export async function resolveDiscordCredentials(overrides?: {
   const overrideBotToken = overrides?.botTokenOverride?.trim() ?? "";
   const overrideChannelId = overrides?.channelIdOverride?.trim() ?? "";
 
-  let botToken = hasBotTokenOverride ? overrideBotToken : envBotToken;
-  let channelId = overrideChannelId || envChannelId;
-  let botTokenSource: DiscordCredentials["botTokenSource"] = hasBotTokenOverride
-    ? overrideBotToken
-      ? "override"
-      : "missing"
-    : envBotToken
-      ? "env"
-      : "missing";
-  let channelIdSource: DiscordCredentials["channelIdSource"] = overrideChannelId
-    ? "override"
-    : envChannelId
-      ? "env"
-      : "default";
+  const stored =
+    !hasBotTokenOverride || !overrideChannelId
+      ? await loadSystemConfig(DISCORD_CONFIG_KEYS)
+      : new Map<string, string>();
 
-  const needsBotToken = !hasBotTokenOverride && !botToken;
-  const needsChannelId = !channelId;
+  const storedToken = stored.get("DISCORD_BOT_TOKEN") ?? "";
+  const storedChannelId = stored.get("DISCORD_CHANNEL_ID") ?? "";
 
-  if (needsBotToken || needsChannelId) {
-    const stored = await loadSystemConfig(DISCORD_CONFIG_KEYS);
+  let botToken = "";
+  let botTokenSource: DiscordCredentials["botTokenSource"] = "missing";
+  if (hasBotTokenOverride) {
+    botToken = overrideBotToken;
+    botTokenSource = overrideBotToken ? "override" : "missing";
+  } else if (storedToken) {
+    botToken = storedToken;
+    botTokenSource = "system_config";
+  } else if (envBotToken) {
+    botToken = envBotToken;
+    botTokenSource = "env";
+  }
 
-    if (needsBotToken) {
-      const storedToken = stored.get("DISCORD_BOT_TOKEN") ?? "";
-      if (storedToken) {
-        botToken = storedToken;
-        botTokenSource = "system_config";
-      }
-    }
-
-    if (needsChannelId) {
-      const storedChannelId = stored.get("DISCORD_CHANNEL_ID") ?? "";
-      if (storedChannelId) {
-        channelId = storedChannelId;
-        channelIdSource = "system_config";
-      }
-    }
+  let channelId = DEFAULT_DISCORD_CHANNEL_ID;
+  let channelIdSource: DiscordCredentials["channelIdSource"] = "default";
+  if (overrideChannelId) {
+    channelId = overrideChannelId;
+    channelIdSource = "override";
+  } else if (storedChannelId) {
+    channelId = storedChannelId;
+    channelIdSource = "system_config";
+  } else if (envChannelId) {
+    channelId = envChannelId;
+    channelIdSource = "env";
   }
 
   return {
     botToken,
-    channelId: channelId || DEFAULT_DISCORD_CHANNEL_ID,
+    channelId,
     botTokenSource,
     channelIdSource,
   };
