@@ -113,28 +113,43 @@ export function CampusFloorplan({
     };
   }, [selected]);
 
-  // Smoothly scroll first matching student seat into view on search
   useEffect(() => {
     const q = searchQuery.trim().toLowerCase();
     if (!q || !scrollContainerRef.current) return;
 
-    const firstMatch = seats.find(
-      (s) =>
-        (!auditorsOnly || s.isAuditor) &&
-        (s.login.toLowerCase().includes(q) ||
-          s.fullName.toLowerCase().includes(q))
-    );
-
-    if (!firstMatch) return;
-    const handle = window.setTimeout(() => {
-      const target = scrollContainerRef.current?.querySelector(
-        `[data-seat-id="${firstMatch.seatId}"]`
+    const isPureRowQuery = /^r\d{1,2}$/.test(q);
+    const firstMatch = seats.find((s) => {
+      if (auditorsOnly && !s.isAuditor) return false;
+      const rowLower = s.row.toLowerCase();
+      const seatLower = s.seatId.toLowerCase();
+      const locationMatch = isPureRowQuery
+        ? rowLower === q
+        : seatLower.includes(q) || rowLower === q || `z${s.building}${rowLower}` === q;
+      return (
+        locationMatch ||
+        s.login.toLowerCase().includes(q) ||
+        s.fullName.toLowerCase().includes(q)
       );
-      target?.scrollIntoView({
-        behavior: "smooth",
-        block: "nearest",
-        inline: "center",
-      });
+    });
+
+    const handle = window.setTimeout(() => {
+      const container = scrollContainerRef.current;
+      if (!container) return;
+
+      if (firstMatch) {
+        const target = container.querySelector(
+          `[data-seat-id="${CSS.escape(firstMatch.seatId)}"]`
+        );
+        if (target) {
+          target.scrollIntoView({ behavior: "smooth", block: "nearest", inline: "center" });
+          return;
+        }
+      }
+
+      if (isPureRowQuery) {
+        const rowTarget = container.querySelector(`[data-row-id="${CSS.escape(q.toUpperCase())}"]`);
+        rowTarget?.scrollIntoView({ behavior: "smooth", block: "nearest", inline: "center" });
+      }
     }, 120);
 
     return () => window.clearTimeout(handle);

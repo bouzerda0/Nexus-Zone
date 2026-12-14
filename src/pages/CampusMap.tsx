@@ -53,13 +53,20 @@ export default function CampusMap() {
 
   const visibleMatchCount = useMemo(() => {
     const q = searchQuery.trim().toLowerCase();
+    const isPureRowQuery = /^r\d{1,2}$/.test(q);
     return seats.filter((s) => {
       if (auditorsOnly && !s.isAuditor) return false;
       if (!q) return true;
+      const rowLower = s.row.toLowerCase();
+      const locationMatch = isPureRowQuery
+        ? rowLower === q
+        : s.seatId.toLowerCase().includes(q) ||
+          rowLower === q ||
+          `z${s.building}${rowLower}` === q;
       return (
+        locationMatch ||
         s.login.toLowerCase().includes(q) ||
-        s.fullName.toLowerCase().includes(q) ||
-        s.seatId.toLowerCase().includes(q)
+        s.fullName.toLowerCase().includes(q)
       );
     }).length;
   }, [seats, searchQuery, auditorsOnly]);
@@ -68,14 +75,15 @@ export default function CampusMap() {
 
   const isLive = connectionStatus === "live";
   const isOffline = connectionStatus === "offline";
-  const statusLabel =
-    connectionStatus === "live"
+  const statusLabel = isAuthRequired
+    ? "Sign in required"
+    : connectionStatus === "live"
       ? "Live"
       : connectionStatus === "connecting"
-      ? "Connecting..."
-      : connectionStatus === "stale"
-      ? "Stale"
-      : "Locked";
+        ? "Connecting..."
+        : connectionStatus === "stale"
+          ? "Stale"
+          : "Offline";
 
   const badgeStyleClass = isLive
     ? "bg-emerald-500/10 border-emerald-500/35 text-emerald-700 dark:text-emerald-300"

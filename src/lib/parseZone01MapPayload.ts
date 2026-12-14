@@ -259,7 +259,11 @@ function parseHostnameCoords(
   fallbackRow?: string,
   fallbackPos?: number
 ): { seatId: string; building: BuildingNumber; row: string; position: number } | null {
-  const lower = rawId.trim().toLowerCase().split(".")[0] ?? "";
+  const lower = rawId
+    .trim()
+    .toLowerCase()
+    .split(".")[0]
+    ?.replace(/\s+/g, "") ?? "";
 
   // Primary Zone01 hostname format: z1r19s6 / z2r4s12 (also accept legacy b1-r19-6)
   const hostMatch = lower.match(/^[zb]?([12])[-_]?r(\d{1,2})[-_]?[sp]?(\d{1,3})$/);
@@ -273,6 +277,23 @@ function parseHostnameCoords(
         seatId: `z${building}r${rowNum}s${position}`,
         building,
         row,
+        position,
+      };
+    }
+  }
+
+  const rowHostMatch = lower.match(/^r(\d{1,2})[-_]?[sp]?(\d{1,3})$/);
+  if (
+    rowHostMatch &&
+    (fallbackBuilding === 1 || fallbackBuilding === 2)
+  ) {
+    const rowNum = Number(rowHostMatch[1]);
+    const position = Number(rowHostMatch[2]);
+    if (rowNum >= 1 && position >= 1) {
+      return {
+        seatId: `z${fallbackBuilding}r${rowNum}s${position}`,
+        building: fallbackBuilding,
+        row: `R${rowNum}`,
         position,
       };
     }

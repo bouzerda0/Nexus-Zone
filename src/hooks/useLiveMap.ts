@@ -101,12 +101,13 @@ export function useLiveMap(
 
     if (manual) {
       setIsRefreshing(true);
+      setErrorMessage(null);
     }
 
     try {
-      const endpoint = manual ? "/api/map?refresh=1" : "/api/map";
+      const endpoint = manual ? "/api/map/refresh" : "/api/map";
       const response = await fetch(endpoint, {
-        method: "GET",
+        method: manual ? "POST" : "GET",
         cache: "no-store",
         credentials: "same-origin",
         headers: buildMapAuthHeaders(),
@@ -118,6 +119,7 @@ export function useLiveMap(
         writeStoredMapSessionToken(null);
         authRequiredRef.current = true;
         setAuthenticatedUser(null);
+        setState(null);
         setAuthRequired(true);
         setHasFetchedOnce(true);
         setIsLoading(false);
@@ -127,7 +129,14 @@ export function useLiveMap(
       }
 
       if (!response.ok) {
-        throw new Error(`Map API returned HTTP ${response.status}`);
+        let detail = "";
+        try {
+          const errPayload = (await response.json()) as { message?: string; error?: string };
+          detail = errPayload.message || errPayload.error || "";
+        } catch {
+          // ignore parse errors
+        }
+        throw new Error(detail || `Map API returned HTTP ${response.status}`);
       }
 
       const payload = (await response.json()) as CampusMapStateResponse;
@@ -143,7 +152,8 @@ export function useLiveMap(
       setHasFetchedOnce(true);
       setIsLoading(false);
       setIsRefreshing(false);
-      setNowMs(Date.now());
+      const syncedAt = Date.now();
+      setNowMs(syncedAt);
     } catch (err) {
       if (disposedRef.current || requestId !== requestIdRef.current) return;
 
@@ -175,11 +185,12 @@ export function useLiveMap(
       setIsRefreshing(false);
 
       if (mapState) {
+        const syncedAt = Date.now();
         setState({
           ...mapState,
           authenticatedUser: mapState.authenticatedUser ?? user,
         });
-        setNowMs(Date.now());
+        setNowMs(syncedAt);
       } else {
         void fetchMapState(true);
       }

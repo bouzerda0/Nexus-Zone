@@ -108,17 +108,17 @@ function isTrustedRequestOrigin(c: Context): boolean {
 
 async function resolveMapSessionUser(
   c: Context
-): Promise<{ login: string; z01Cookie?: string } | null> {
+): Promise<{ login: string; z01Cookie?: string; source: "map-session" | "nexus-auth" } | null> {
   const rawSessionCookie = getCookie(c, MAP_SESSION_COOKIE_NAME);
   const cookieUser = await verifyMapSessionCookie(rawSessionCookie);
-  if (cookieUser) return cookieUser;
+  if (cookieUser) return { ...cookieUser, source: "map-session" };
 
   const headerSessionToken = c.req.header("x-map-session")?.trim();
   const headerUser = await verifyMapSessionCookie(headerSessionToken);
-  if (headerUser) return headerUser;
+  if (headerUser) return { ...headerUser, source: "map-session" };
 
   const bearerUser = await verifyNexusBearerAuth(c.req.header("authorization"));
-  if (bearerUser) return bearerUser;
+  if (bearerUser) return { ...bearerUser, source: "nexus-auth" };
 
   return null;
 }
@@ -161,7 +161,7 @@ export async function handleGetMapState(c: Context) {
       {
         ok: false,
         code: "AUTH_REQUIRED",
-        message: "Authentication required.",
+        message: "Sign in with your Zone01 profile to view live campus occupancy.",
       },
       401
     );
@@ -169,6 +169,21 @@ export async function handleGetMapState(c: Context) {
 
   const buildingFilter = parseOptionalBuilding(c.req.query("building"));
   const forceRefresh = c.req.query("refresh") === "1";
+  const hasZone01Cookie = Boolean(sessionUser.z01Cookie || process.env.ZONE01_COOKIE?.trim());
+
+  if (!hasZone01Cookie && sessionUser.source === "nexus-auth") {
+    const existingState = await getCampusMapState(buildingFilter);
+    if (!existingState.lastSyncedAt) {
+      return c.json(
+        {
+          ok: false,
+          code: "AUTH_REQUIRED",
+          message: "Connect your Zone01 profile to sync the live campus map.",
+        },
+        401
+      );
+    }
+  }
 
   const pullOutcome = await ensureOpportunisticMapPull({
     forceRefresh,
@@ -182,13 +197,25 @@ export async function handleGetMapState(c: Context) {
       {
         ok: false,
         code: "AUTH_REQUIRED",
-        message: "Your Zone01 profile session expired. Sign in again.",
+        message: "Your Zone01 profile session expired. Sign in again to refresh the live map.",
       },
       401
     );
   }
 
   const state = await getCampusMapState(buildingFilter);
+
+  if (!state.lastSyncedAt && !hasZone01Cookie) {
+    return c.json(
+      {
+        ok: false,
+        code: "AUTH_REQUIRED",
+        message: "Connect your Zone01 profile to sync the live campus map.",
+      },
+      401
+    );
+  }
+
   return c.json(
     {
       ...state,
