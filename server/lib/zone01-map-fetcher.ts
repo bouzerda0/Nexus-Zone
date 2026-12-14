@@ -494,8 +494,95 @@ function parseLoginHtmlMetadata(html: string): {
   };
 }
 
+function normalizeJwtToken(raw: string): string | null {
+  const trimmed = raw.trim().replace(/^"+|"+$/g, "").trim();
+  if (!trimmed) return null;
+  const parts = trimmed.split(".");
+  if (parts.length !== 3 || parts.some((p) => !p)) return null;
+  return trimmed;
+}
+
+function parseSigninJwt(rawText: string): string | null {
+  const trimmed = rawText.trim();
+  if (!trimmed) return null;
+  try {
+    const parsed = JSON.parse(trimmed) as unknown;
+    if (typeof parsed === "string") return normalizeJwtToken(parsed);
+    if (parsed && typeof parsed === "object") {
+      const obj = parsed as Record<string, unknown>;
+      for (const key of ["jwt", "token", "accessToken", "access_token"]) {
+        const val = obj[key];
+        if (typeof val === "string") {
+          const token = normalizeJwtToken(val);
+          if (token) return token;
+        }
+      }
+    }
+  } catch {
+    // not JSON
+  }
+  return normalizeJwtToken(trimmed);
+}
+
+async function loginViaProfileSigninApi(params: {
+  username: string;
+  password: string;
+  fetchFn: typeof fetch;
+  userAgent: string;
+}): Promise<{ jwt: string; cookieHeader: string; talentSessionToken: string } | null> {
+  const basic = Buffer.from(`${params.username.trim()}:${params.password}`, "utf8").toString("base64");
+  const res = await params.fetchFn(`${ZONE01_PROFILE_BASE_URL}/api/auth/signin`, {
+    method: "POST",
+    redirect: "manual",
+    headers: {
+      Authorization: `Basic ${basic}`,
+      Accept: "application/json, text/plain, */*",
+      Origin: ZONE01_PROFILE_BASE_URL,
+      Referer: ZONE01_MAP_URL,
+      "Content-Type": "application/json",
+      "User-Agent": params.userAgent,
+    },
+    body: JSON.stringify({}),
+  });
+
+  const body = await res.text().catch(() => "");
+  const cookieJar = new Map<string, string>();
+  mergeSetCookiesIntoJar(cookieJar, res.headers);
+
+  if (isCloudflareBlockedResponse(res.status, res.headers, body)) {
+    throw new CloudflareChallengeError(
+      `Cloudflare blocked profile sign-in (HTTP ${res.status}). Configure ZONE01_PROXY_URL or use the fallback sync.`,
+      res.status === 403 ? 403 : 502
+    );
+  }
+
+  if (res.status === 401 || res.status === 400) {
+    throw new Zone01AuthError("Invalid Zone01 profile username or password.", 401);
+  }
+
+  if (!res.ok) {
+    throw new Zone01AuthError(
+      `Zone01 profile sign-in failed (HTTP ${res.status}). ${previewBody(body, 160)}`,
+      res.status
+    );
+  }
+
+  const jwt = parseSigninJwt(body);
+  if (!jwt) {
+    throw new Zone01AuthError(
+      `Zone01 profile sign-in returned an invalid token (HTTP ${res.status}).`,
+      res.status
+    );
+  }
+
+  // Some deployments also set session cookies; keep them if present.
+  const cookieHeader = serializeCookieJar(cookieJar);
+  const talentSessionToken = cookieJar.get("talent_session_token") ?? "";
+  return { jwt, cookieHeader, talentSessionToken };
+}
+
 function responseIndicatesInvalidCredentials(status: number, body: string): boolean {
-  if (status === 401) return true;
+  if (status === 401 || status === 400) return true;
   return /invalid\s+(username|credentials|password|login)|incorrect\s+(username|password|credentials)|wrong\s+password|authentication\s+failed|unauthorized/i.test(
     body
   );
@@ -528,9 +615,42 @@ export async function loginToZone01ProfileHttp(params: {
     fetchImpl: params.fetchImpl,
   });
   const userAgent = params.zone01UserAgent?.trim() || DEFAULT_ZONE01_USER_AGENT;
+
+  // 1. Primary auth: profile.zone01oujda.ma Basic auth endpoint (returns JWT)
+  try {
+    const signin = await loginViaProfileSigninApi({
+      username: params.username,
+      password: params.password,
+      fetchFn,
+      userAgent,
+    });
+    if (signin?.jwt) {
+      const mapResult = await fetchAllZone01SeatsViaCookie({
+        zone01Cookie: signin.cookieHeader || `hasura-jwt-token=${signin.jwt}`,
+        bearerToken: signin.jwt,
+        zone01NextAction: params.zone01NextAction,
+        zone01UserAgent: userAgent,
+        proxyUrl: params.proxyUrl,
+        fetchImpl: params.fetchImpl,
+      });
+      return {
+        seats: mapResult.seats,
+        buildingScope: mapResult.buildingScope,
+        cookieHeader: signin.cookieHeader || `hasura-jwt-token=${signin.jwt}`,
+        talentSessionToken: signin.talentSessionToken,
+        source: mapResult.source,
+      };
+    }
+  } catch (err) {
+    if (err instanceof CloudflareChallengeError || err instanceof Zone01AuthError) {
+      throw err;
+    }
+    // Fall through to legacy profile UI auth when the signin endpoint is unavailable.
+  }
+
   const cookieJar = new Map<string, string>();
 
-  // 1. GET /login to collect initial cookies, hidden/CSRF inputs, and Next.js action hashes
+  // 2. Legacy fallback: GET /login to collect initial cookies, hidden/CSRF inputs, and Next.js action hashes
   const loginPageRes = await fetchFn(ZONE01_LOGIN_URL, {
     method: "GET",
     redirect: "manual",
