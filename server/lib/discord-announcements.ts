@@ -185,53 +185,43 @@ export async function resolveDiscordCredentials(overrides?: {
   const overrideBotToken = overrides?.botTokenOverride?.trim() ?? "";
   const overrideChannelId = overrides?.channelIdOverride?.trim() ?? "";
 
-  let botToken = "";
-  let channelId = "";
-  let botTokenSource: DiscordCredentials["botTokenSource"] = "missing";
-  let channelIdSource: DiscordCredentials["channelIdSource"] = "default";
+  const stored =
+    !hasBotTokenOverride || !overrideChannelId
+      ? await loadSystemConfig(DISCORD_CONFIG_KEYS)
+      : new Map<string, string>();
 
+  const storedToken = stored.get("DISCORD_BOT_TOKEN") ?? "";
+  const storedChannelId = stored.get("DISCORD_CHANNEL_ID") ?? "";
+
+  let botToken = "";
+  let botTokenSource: DiscordCredentials["botTokenSource"] = "missing";
   if (hasBotTokenOverride) {
     botToken = overrideBotToken;
     botTokenSource = overrideBotToken ? "override" : "missing";
+  } else if (storedToken) {
+    botToken = storedToken;
+    botTokenSource = "system_config";
+  } else if (envBotToken) {
+    botToken = envBotToken;
+    botTokenSource = "env";
   }
 
+  let channelId = DEFAULT_DISCORD_CHANNEL_ID;
+  let channelIdSource: DiscordCredentials["channelIdSource"] = "default";
   if (overrideChannelId) {
     channelId = overrideChannelId;
     channelIdSource = "override";
-  }
-
-  const needsBotToken = !hasBotTokenOverride;
-  const needsChannelId = !overrideChannelId;
-
-  if (needsBotToken || needsChannelId) {
-    const stored = await loadSystemConfig(DISCORD_CONFIG_KEYS);
-
-    if (needsBotToken) {
-      const storedToken = stored.get("DISCORD_BOT_TOKEN") ?? "";
-      if (storedToken) {
-        botToken = storedToken;
-        botTokenSource = "system_config";
-      } else if (envBotToken) {
-        botToken = envBotToken;
-        botTokenSource = "env";
-      }
-    }
-
-    if (needsChannelId) {
-      const storedChannelId = stored.get("DISCORD_CHANNEL_ID") ?? "";
-      if (storedChannelId) {
-        channelId = storedChannelId;
-        channelIdSource = "system_config";
-      } else if (envChannelId) {
-        channelId = envChannelId;
-        channelIdSource = "env";
-      }
-    }
+  } else if (storedChannelId) {
+    channelId = storedChannelId;
+    channelIdSource = "system_config";
+  } else if (envChannelId) {
+    channelId = envChannelId;
+    channelIdSource = "env";
   }
 
   return {
     botToken,
-    channelId: channelId || DEFAULT_DISCORD_CHANNEL_ID,
+    channelId,
     botTokenSource,
     channelIdSource,
   };
