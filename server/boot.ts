@@ -18,6 +18,7 @@ import { registerMapHttpRoutes } from "./routers/map.js";
 import { registerAnnouncementsHttpRoutes } from "./routers/announcements.js";
 import { registerPiscineWarmupRoutes } from "./routers/piscineWarmup.js";
 import { registerNotificationsHttpRoutes } from "./routers/notifications.js";
+import { registerHubHttpRoutes } from "./routers/hub.js";
 import { saveUserIntraToken } from "./lib/audit-notifications.js";
 import {
   isBuiltinSyncEnabled,
@@ -186,7 +187,14 @@ app.get("/api/auth/callback", async (c) => {
 });
 
 // ─── Security & CORS ─────────────────────────────────────────────────
-app.use("*", secureHeaders());
+app.use(
+  "*",
+  secureHeaders({
+    xFrameOptions: false,
+    crossOriginOpenerPolicy: false,
+    crossOriginResourcePolicy: false,
+  })
+);
 
 const corsPolicy = cors({
   origin: (origin) => (isAllowedOrigin(origin) ? origin : null),
@@ -201,7 +209,12 @@ const corsPolicy = cors({
   ],
 });
 
-app.use("/api/*", corsPolicy);
+app.use("/api/*", async (c, next) => {
+  if (c.req.path === "/api/map/push") {
+    return next();
+  }
+  return corsPolicy(c, next);
+});
 app.use("/health", corsPolicy);
 
 app.use(bodyLimit({ maxSize: 50 * 1024 * 1024 }));
@@ -211,7 +224,7 @@ registerMapHttpRoutes(app);
 registerAnnouncementsHttpRoutes(app);
 registerPiscineWarmupRoutes(app);
 registerNotificationsHttpRoutes(app);
-registerAnnouncementsHttpRoutes(app);
+registerHubHttpRoutes(app);
 
 app.use("/api/trpc/*", async (c) => {
   return fetchRequestHandler({

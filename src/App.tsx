@@ -5,7 +5,6 @@ import { LOGIN_PATH } from "@/const";
 import { DEFAULT_AUTH_REDIRECT } from "@/lib/navigation";
 import InteractiveBackground from "@/components/InteractiveBackground";
 import Header from "@/components/Header";
-import GlobalSearchModal from "@/components/GlobalSearchModal";
 import Login from "@/pages/Login";
 import NotFound from "@/pages/NotFound";
 
@@ -21,6 +20,7 @@ const PiscineDetail = lazy(() => import("@/pages/PiscineDetail"));
 const PiscineObjectDetail = lazy(() => import("@/pages/PiscineObjectDetail"));
 const CampusMap = lazy(() => import("@/pages/CampusMap"));
 const AuditDetail = lazy(() => import("@/pages/AuditDetail"));
+const SquadAuditHubPage = lazy(() => import("@/pages/SquadAuditHub"));
 const AuthCallback = lazy(() => import("@/pages/AuthCallback"));
 
 function ProtectedRoute({ children }: { children: React.ReactNode }) {
@@ -46,7 +46,6 @@ function ProtectedRoute({ children }: { children: React.ReactNode }) {
       {/* Main Content Layer (z-10) */}
       <div className="relative z-10 min-h-screen transition-colors duration-500 bg-transparent">
         <Header />
-        <GlobalSearchModal />
         <div className="pt-16">
           {children}
         </div>
@@ -142,6 +141,16 @@ export default function App() {
           <ProtectedRoute>
             <Suspense fallback={<div className="min-h-screen flex items-center justify-center"><div className="w-10 h-10 rounded-full border-2 border-transparent animate-spin" style={{ borderTopColor: "#A855F7" }} /></div>}>
               <Squads />
+            </Suspense>
+          </ProtectedRoute>
+        }
+      />
+      <Route
+        path="/squad-audit-hub"
+        element={
+          <ProtectedRoute>
+            <Suspense fallback={<div className="min-h-screen flex items-center justify-center"><div className="w-10 h-10 rounded-full border-2 border-transparent animate-spin" style={{ borderTopColor: "#38BDF8" }} /></div>}>
+              <SquadAuditHubPage />
             </Suspense>
           </ProtectedRoute>
         }

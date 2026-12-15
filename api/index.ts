@@ -1,6 +1,9 @@
 import { handle } from "hono/vercel";
 import app from "../server/boot.js";
 
+export const dynamic = "force-dynamic";
+export const revalidate = 0;
+
 // Force Vercel to use Node.js runtime
 export const config = {
   runtime: 'nodejs',

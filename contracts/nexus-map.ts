@@ -52,6 +52,7 @@ export interface CampusMapStateResponse {
   auditorCount: number;
   updatedAt: string | null;
   lastSyncedAt: string | null;
+  syncedBy?: string | null;
   authenticatedUser?: string | null;
 }
 
@@ -119,7 +120,18 @@ export interface HealthCheckResponse {
   db: "connected" | "disconnected" | "memory";
 }
 
-export const MAP_STALE_THRESHOLD_MS = 2 * 60 * 1000;
+export type ExtensionPushMapResponse =
+  | {
+      ok: true;
+      onlineCount: number;
+      syncedAt: string;
+    }
+  | {
+      ok: false;
+      error: string;
+    };
+
+export const MAP_STALE_THRESHOLD_MS = 5 * 60 * 1000;
 
 export type LiveMapConnectionStatus = "connecting" | "live" | "stale" | "offline";
 

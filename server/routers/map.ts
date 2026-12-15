@@ -5,13 +5,14 @@ import { z } from "zod";
 import { authedQuery, createRouter, publicQuery } from "../middleware.js";
 import {
   checkMapDatabaseHealth,
-  ensureOpportunisticMapPull,
   getCampusMapState,
   getLiveMapForBuilding,
   loginAndSyncZone01Map,
   MAP_SESSION_COOKIE_NAME,
+  MapPushParseError,
   parseZone01MapPayload,
   pullZone01CampusMap,
+  pushZone01MapHtml,
   signMapSessionCookie,
   syncCampusSeats,
   verifyBearerSecret,
@@ -25,11 +26,18 @@ import {
   type BuildingNumber,
 } from "../../contracts/nexus-map.js";
 
-const NO_STORE_CACHE_CONTROL = "no-store, no-cache, must-revalidate, max-age=0";
+export const dynamic = "force-dynamic";
+export const revalidate = 0;
+
+const NO_STORE_CACHE_CONTROL =
+  "no-store, no-cache, must-revalidate, proxy-revalidate, max-age=0";
 
 function applyNoStoreHeaders(c: Context): void {
   c.header("Cache-Control", NO_STORE_CACHE_CONTROL);
   c.header("Pragma", "no-cache");
+  c.header("Expires", "0");
+  c.header("CDN-Cache-Control", "no-store");
+  c.header("Vercel-CDN-Cache-Control", "no-store");
 }
 
 function parseOptionalBuilding(raw: string | undefined): BuildingNumber | undefined {
@@ -155,17 +163,6 @@ export async function handleGetMapState(c: Context) {
   applyNoStoreHeaders(c);
   const buildingFilter = parseOptionalBuilding(c.req.query("building"));
   const sessionUser = await resolveMapSessionUser(c);
-
-  if (sessionUser?.z01Cookie) {
-    await ensureOpportunisticMapPull({
-      forceRefresh: c.req.query("refresh") === "1",
-      timeoutMs: 4000,
-      zone01CookieOverride: sessionUser.z01Cookie,
-    });
-  } else {
-    void ensureOpportunisticMapPull({ timeoutMs: 3500 }).catch(() => {});
-  }
-
   const state = await getCampusMapState(buildingFilter);
   return c.json(
     {
@@ -448,6 +445,100 @@ export async function handleGetHealth(c: Context) {
   return c.json(health, health.ok ? 200 : 503);
 }
 
+function applyMapPushCorsHeaders(c: Context): void {
+  c.header("Access-Control-Allow-Origin", "*");
+  c.header("Access-Control-Allow-Methods", "POST, OPTIONS");
+  c.header("Access-Control-Allow-Headers", "Content-Type, X-Nexus-Sync-Key");
+  c.header("Access-Control-Max-Age", "86400");
+}
+
+export function handleOptionsMapPush(c: Context) {
+  applyNoStoreHeaders(c);
+  applyMapPushCorsHeaders(c);
+  return c.body(null, 204);
+}
+
+const MapPushPayloadSchema = z
+  .object({
+    html: z.string().max(5_000_000).optional(),
+    domHtml: z.string().max(5_000_000).optional(),
+    syncedBy: z.string().trim().max(120).optional(),
+  })
+  .refine(
+    (data) =>
+      Boolean(data.domHtml && data.domHtml.trim().length > 0) ||
+      Boolean(data.html && data.html.trim().length > 0),
+    { message: "Either domHtml or html payload is required." }
+  );
+
+export async function handlePostMapPush(c: Context) {
+  applyNoStoreHeaders(c);
+  applyMapPushCorsHeaders(c);
+
+  const expectedSyncKey = process.env.NEXUS_SYNC_KEY?.trim() ?? "";
+  if (expectedSyncKey) {
+    const providedKey = c.req.header("x-nexus-sync-key");
+    if (!verifySecretToken(providedKey, expectedSyncKey)) {
+      return c.json({ ok: false, error: "Unauthorized" }, 401);
+    }
+  }
+
+  let rawBody: unknown;
+  try {
+    rawBody = await c.req.json();
+  } catch {
+    return c.json({ ok: false, error: "Invalid JSON payload." }, 400);
+  }
+
+  const parsed = MapPushPayloadSchema.safeParse(rawBody);
+  if (!parsed.success) {
+    return c.json(
+      {
+        ok: false,
+        error: "Invalid push payload. Provide non-empty domHtml or html.",
+        debug: {
+          domHtmlLength: 0,
+          htmlLength: 0,
+          domSeatsCount: 0,
+          htmlSeatsCount: 0,
+          combinedSeatsCount: 0,
+        },
+      },
+      400
+    );
+  }
+
+  try {
+    const result = await pushZone01MapHtml({
+      html: parsed.data.html,
+      domHtml: parsed.data.domHtml,
+      syncedBy: parsed.data.syncedBy,
+    });
+    return c.json(result, 200);
+  } catch (err) {
+    if (err instanceof MapPushParseError) {
+      return c.json(
+        {
+          ok: false,
+          error: err.message,
+          debug: err.debug,
+        },
+        400
+      );
+    }
+    return c.json(
+      {
+        ok: false,
+        error:
+          err instanceof Error
+            ? err.message
+            : "No valid cluster data found in HTML payload.",
+      },
+      400
+    );
+  }
+}
+
 export function registerMapHttpRoutes(app: Hono<{ Bindings: HttpBindings }>): void {
   app.get("/api/health", handleGetHealth);
   app.get("/health", handleGetHealth);
@@ -455,6 +546,8 @@ export function registerMapHttpRoutes(app: Hono<{ Bindings: HttpBindings }>): vo
   app.get("/api/map", handleGetMapState);
   app.get("/api/map/state", handleGetMapState);
   app.get("/api/map/live", handleGetMapLive);
+  app.options("/api/map/push", handleOptionsMapPush);
+  app.post("/api/map/push", handlePostMapPush);
   app.post("/api/map/zone01-login", handlePostZone01Login);
   app.post("/api/map/profile-login", handlePostZone01Login);
   app.post("/api/map/refresh", handlePostMapRefresh);

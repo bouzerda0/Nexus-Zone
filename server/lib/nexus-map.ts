@@ -8,6 +8,7 @@ import { getTotalSeatsForBuilding } from "../../src/config/campusLayout.js";
 import {
   extractClustersFromRscText,
   parseZone01MapPayload,
+  parseZone01MapSources,
   sanitizeAvatarUrl,
 } from "../../src/lib/parseZone01MapPayload.js";
 import {
@@ -64,6 +65,7 @@ const MANUAL_PULL_COOLDOWN_MS = 5_000;
 const SYSTEM_CONFIG_CACHE_MS = 60_000;
 
 let lastSyncedAtIso: string | null = null;
+let lastSyncedBy: string | null = null;
 const memorySeats = new Map<string, SeatPresence>();
 let activePullPromise: Promise<PullMapResponse> | null = null;
 let lastPullAttemptMs = 0;
@@ -126,6 +128,7 @@ export async function getZone01SyncConfig(): Promise<{
 
 export function resetMapMemoryStateForTesting(): void {
   lastSyncedAtIso = null;
+  lastSyncedBy = null;
   memorySeats.clear();
   activePullPromise = null;
   lastPullAttemptMs = 0;
@@ -698,7 +701,11 @@ async function upsertGlobalMapSnapshot(params: {
     });
 }
 
-async function readGlobalMapSnapshot(): Promise<{ seats: SeatPresence[]; lastSyncedAt: string | null } | null> {
+async function readGlobalMapSnapshot(): Promise<{
+  seats: SeatPresence[];
+  lastSyncedAt: string | null;
+  syncedBy: string | null;
+} | null> {
   if (!hasRealDatabase()) return null;
   await ensureStartupSchema();
   const db = getDb();
@@ -714,7 +721,6 @@ async function readGlobalMapSnapshot(): Promise<{ seats: SeatPresence[]; lastSyn
   const bySeat = new Map<string, SeatPresence>();
   for (const item of payloadItems) {
     try {
-      // Reuse parser normalization/validation on each seat record.
       const parsed = parseZone01MapPayload({ seats: [item] });
       for (const seat of parsed) bySeat.set(seat.seatId.toLowerCase(), seat);
     } catch {
@@ -724,6 +730,7 @@ async function readGlobalMapSnapshot(): Promise<{ seats: SeatPresence[]; lastSyn
   return {
     seats: Array.from(bySeat.values()),
     lastSyncedAt: row.syncedAt ? new Date(row.syncedAt).toISOString() : null,
+    syncedBy: row.syncedBy ?? null,
   };
 }
 
@@ -759,6 +766,9 @@ export async function syncCampusSeats(
   memorySeats.clear();
   for (const seat of finalSeats) memorySeats.set(seat.seatId, seat);
   lastSyncedAtIso = nowIso;
+  if (options?.syncedBy !== undefined) {
+    lastSyncedBy = options.syncedBy ?? null;
+  }
 
   if (hasRealDatabase()) {
     await ensureStartupSchema();
@@ -848,11 +858,64 @@ async function enrichSeatsWithUsers(
   }
 }
 
+export interface MapPushDebugCounts {
+  domHtmlLength: number;
+  htmlLength: number;
+  domSeatsCount: number;
+  htmlSeatsCount: number;
+  combinedSeatsCount: number;
+}
+
+export class MapPushParseError extends Error {
+  debug: MapPushDebugCounts;
+
+  constructor(message: string, debug: MapPushDebugCounts) {
+    super(message);
+    this.name = "MapPushParseError";
+    this.debug = debug;
+  }
+}
+
+export async function pushZone01MapHtml(params: {
+  html?: string;
+  domHtml?: string;
+  syncedBy?: string | null;
+}): Promise<{ ok: true; onlineCount: number; syncedAt: string }> {
+  const parsed = parseZone01MapSources({
+    domHtml: params.domHtml,
+    html: params.html,
+  });
+
+  if (parsed.seats.length === 0) {
+    throw new MapPushParseError(
+      `No active seats parsed from domHtml (${parsed.domHtmlLength} chars, ${parsed.domSeatsCount} seats) or html (${parsed.htmlLength} chars, ${parsed.htmlSeatsCount} seats).`,
+      {
+        domHtmlLength: parsed.domHtmlLength,
+        htmlLength: parsed.htmlLength,
+        domSeatsCount: parsed.domSeatsCount,
+        htmlSeatsCount: parsed.htmlSeatsCount,
+        combinedSeatsCount: 0,
+      }
+    );
+  }
+
+  const cleanSyncedBy = params.syncedBy?.trim().slice(0, 120) || "extension";
+  const synced = await syncCampusSeats(parsed.seats, undefined, {
+    syncedBy: cleanSyncedBy,
+  });
+  return {
+    ok: true,
+    onlineCount: synced.synced,
+    syncedAt: synced.updatedAt,
+  };
+}
+
 export async function getCampusMapState(
   buildingFilter?: BuildingNumber
 ): Promise<CampusMapStateResponse> {
   let allSeats: SeatPresence[] = [];
   let lastSyncedAt: string | null = lastSyncedAtIso;
+  let syncedBy: string | null = lastSyncedBy;
 
   if (hasRealDatabase()) {
     await ensureStartupSchema();
@@ -861,6 +924,7 @@ export async function getCampusMapState(
       if (snapshot) {
         allSeats = snapshot.seats;
         lastSyncedAt = snapshot.lastSyncedAt;
+        syncedBy = snapshot.syncedBy;
       } else {
         const db = getDb();
         const [rows, metaRows] = await Promise.all([
@@ -948,6 +1012,7 @@ export async function getCampusMapState(
     auditorCount: scopedSeats.filter((s) => s.isAuditor).length,
     updatedAt: lastSyncedAt,
     lastSyncedAt,
+    syncedBy,
   };
 }
 

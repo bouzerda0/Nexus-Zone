@@ -186,6 +186,72 @@ function resolveFlightRef(
   return value;
 }
 
+function extractEmbeddedClustersObject(rawText: string): unknown | null {
+  const candidates = ['"clusters":', '\\"clusters\\":'];
+  for (const marker of candidates) {
+    let searchFrom = 0;
+    while (searchFrom < rawText.length) {
+      const markerIdx = rawText.indexOf(marker, searchFrom);
+      if (markerIdx === -1) break;
+      searchFrom = markerIdx + marker.length;
+
+      let braceStart = -1;
+      for (let i = markerIdx - 1; i >= Math.max(0, markerIdx - 64); i--) {
+        if (rawText[i] === "{") {
+          braceStart = i;
+          break;
+        }
+      }
+      if (braceStart === -1) continue;
+
+      const isEscaped = marker.startsWith("\\");
+      const rawSlice = rawText.slice(braceStart, Math.min(rawText.length, braceStart + 600_000));
+      const normalizedSlice = isEscaped
+        ? rawSlice.replace(/\\"/g, '"').replace(/\\\\/g, "\\")
+        : rawSlice;
+
+      let depth = 0;
+      let inStr = false;
+      let escaped = false;
+      let objEnd = -1;
+      for (let i = 0; i < normalizedSlice.length; i++) {
+        const ch = normalizedSlice[i];
+        if (inStr) {
+          if (escaped) {
+            escaped = false;
+          } else if (ch === "\\") {
+            escaped = true;
+          } else if (ch === '"') {
+            inStr = false;
+          }
+          continue;
+        }
+        if (ch === '"') {
+          inStr = true;
+        } else if (ch === "{") {
+          depth += 1;
+        } else if (ch === "}") {
+          depth -= 1;
+          if (depth === 0) {
+            objEnd = i;
+            break;
+          }
+        }
+      }
+      if (objEnd === -1) continue;
+
+      try {
+        const parsed = JSON.parse(normalizedSlice.slice(0, objEnd + 1)) as unknown;
+        const found = findClustersContainer(parsed);
+        if (found) return found;
+      } catch {
+        // Continue searching
+      }
+    }
+  }
+  return null;
+}
+
 /**
  * Extracts the JSON object containing `clusters` from:
  * 1) Direct JSON (`{ clusters }` or nested JSON)
@@ -244,6 +310,9 @@ export function extractClustersFromRscText(rawText: string): unknown {
       // Try next matching line
     }
   }
+
+  const embedded = extractEmbeddedClustersObject(candidateStream);
+  if (embedded) return embedded;
 
   throw new Error("No valid clusters JSON payload found in Zone01 RSC Flight response.");
 }
@@ -470,3 +539,371 @@ export function parseZone01MapPayload(raw: unknown): SeatPresence[] {
 
   return Array.from(bySeat.values());
 }
+
+export function parseZone01MapHtmlStrict(html: string): SeatPresence[] {
+  const extracted = extractClustersFromRscText(html);
+  if (!isRecord(extracted) || !isRecord(extracted.clusters)) {
+    throw new Error("No valid clusters object found in HTML payload.");
+  }
+
+  const hasValidBuildingKey = Object.keys(extracted.clusters).some(
+    (key) => parseClusterBuildingKey(key) !== null
+  );
+  if (!hasValidBuildingKey) {
+    throw new Error("No Building 01 or Building 02 cluster data found in HTML payload.");
+  }
+
+  return parseClustersObject(extracted.clusters);
+}
+
+const DOM_UI_STOP_WORDS = new Set([
+  "available",
+  "empty",
+  "free",
+  "occupied",
+  "online",
+  "offline",
+  "auditor",
+  "auditing",
+  "student",
+  "seat",
+  "seats",
+  "row",
+  "rows",
+  "building",
+  "cluster",
+  "clusters",
+  "workstation",
+  "mac",
+  "pc",
+  "linux",
+  "active",
+  "inactive",
+  "none",
+  "null",
+  "undefined",
+  "unknown",
+  "map",
+  "floor",
+  "desk",
+  "room",
+  "zone01",
+  "oujda",
+  "avatar",
+  "profile",
+  "user",
+  "users",
+  "login",
+  "true",
+  "false",
+  "z1",
+  "z2",
+]);
+
+function decodeHtmlEntities(input: string): string {
+  return input
+    .replace(/&amp;/g, "&")
+    .replace(/&quot;/g, '"')
+    .replace(/&#39;/g, "'")
+    .replace(/&lt;/g, "<")
+    .replace(/&gt;/g, ">")
+    .replace(/&nbsp;/g, " ");
+}
+
+function normalizeDomAvatarUrl(raw: string): string {
+  const decoded = decodeHtmlEntities(raw).trim();
+  if (!decoded) return "";
+  if (decoded.startsWith("/_next/image")) {
+    try {
+      const parsed = new URL(decoded, "https://profile.zone01oujda.ma");
+      const inner = parsed.searchParams.get("url");
+      if (inner) return normalizeDomAvatarUrl(inner);
+    } catch {
+      // Ignore malformed next/image URL
+    }
+  }
+  if (decoded.startsWith("/git/")) {
+    return `https://learn.zone01oujda.ma${decoded}`;
+  }
+  if (decoded.startsWith("/") && !decoded.startsWith("//")) {
+    return `https://profile.zone01oujda.ma${decoded}`;
+  }
+  return sanitizeAvatarUrl(decoded);
+}
+
+function isValidLoginCandidate(raw: string, seatId: string): string | null {
+  const cleaned = decodeHtmlEntities(raw).trim().replace(/^@/, "");
+  if (!cleaned || cleaned.length < 2 || cleaned.length > 40) return null;
+  if (!/^[a-zA-Z][a-zA-Z0-9._-]*$/.test(cleaned)) return null;
+  const lower = cleaned.toLowerCase();
+  if (lower === seatId.toLowerCase()) return null;
+  if (/^z[12]r\d{1,2}(?:s\d{1,3})?$/i.test(lower)) return null;
+  if (/^r\d{1,2}$/i.test(lower)) return null;
+  if (DOM_UI_STOP_WORDS.has(lower)) return null;
+  return cleaned;
+}
+
+function stripTagsToText(html: string): string {
+  return decodeHtmlEntities(html.replace(/<[^>]+>/g, " "))
+    .replace(/\s+/g, " ")
+    .trim();
+}
+
+function extractSeatSnippet(html: string, matchStart: number, minBound: number, maxBound: number): string {
+  const before = html.slice(minBound, matchStart);
+  const after = html.slice(matchStart, maxBound);
+
+  let startOffset = 0;
+  const openTagRegex = /<(?:a|button|li|td)\b/gi;
+  let tagMatch: RegExpExecArray | null;
+  while ((tagMatch = openTagRegex.exec(before)) !== null) {
+    startOffset = tagMatch.index;
+  }
+
+  let endOffset = after.length;
+  const closeMatch = after.match(/<\/(?:a|button|li|td)>/i);
+  if (closeMatch && typeof closeMatch.index === "number") {
+    endOffset = closeMatch.index + closeMatch[0].length;
+  }
+
+  if (startOffset > 0 || endOffset < after.length) {
+    return before.slice(startOffset) + after.slice(0, endOffset);
+  }
+
+  const divOpenIdx = before.lastIndexOf("<div");
+  const divCloseMatch = after.match(/<\/div>/i);
+  const sliceStart = divOpenIdx >= 0 ? divOpenIdx : 0;
+  const sliceEnd =
+    divCloseMatch && typeof divCloseMatch.index === "number"
+      ? divCloseMatch.index + divCloseMatch[0].length
+      : after.length;
+
+  return before.slice(sliceStart) + after.slice(0, sliceEnd);
+}
+
+export function parseZone01MapDomHtml(domHtml: string): SeatPresence[] {
+  const cleanedHtml = domHtml
+    .replace(/<script\b[^>]*>[\s\S]*?<\/script>/gi, " ")
+    .replace(/<style\b[^>]*>[\s\S]*?<\/style>/gi, " ");
+
+  const seatTokenRegex = /\b(z[12]r\d{1,2}s\d{1,3})\b/gi;
+  const matches: Array<{ raw: string; index: number; end: number }> = [];
+  let m: RegExpExecArray | null;
+  while ((m = seatTokenRegex.exec(cleanedHtml)) !== null) {
+    matches.push({ raw: m[1], index: m.index, end: m.index + m[0].length });
+  }
+  if (matches.length === 0) return [];
+
+  const nowIso = new Date().toISOString();
+  const bySeat = new Map<string, SeatPresence>();
+
+  for (let i = 0; i < matches.length; i++) {
+    const cur = matches[i];
+    const coords = parseHostnameCoords(cur.raw);
+    if (!coords) continue;
+
+    const prevEnd = i > 0 ? matches[i - 1].end : 0;
+    const nextStart = i + 1 < matches.length ? matches[i + 1].index : cleanedHtml.length;
+    const minBound = Math.max(prevEnd, cur.index - 700);
+    const maxBound = Math.min(nextStart, cur.end + 700);
+    const snippet = extractSeatSnippet(cleanedHtml, cur.index, minBound, maxBound);
+
+    let login: string | null = null;
+    const attrLoginMatch = snippet.match(
+      /data-(?:login|username|user|student)\s*=\s*["']([^"']+)["']/i
+    );
+    if (attrLoginMatch) {
+      login = isValidLoginCandidate(attrLoginMatch[1], coords.seatId);
+    }
+
+    if (!login) {
+      const hrefMatch = snippet.match(
+        /href\s*=\s*["'][^"']*\/(?:profile|users?|talents?|students?)\/([a-zA-Z0-9._-]+)(?:[?#/"']|$)/i
+      );
+      if (hrefMatch) {
+        login = isValidLoginCandidate(hrefMatch[1], coords.seatId);
+      }
+    }
+
+    if (!login) {
+      const imgTagMatch = snippet.match(/<img\b[^>]*>/i);
+      if (imgTagMatch) {
+        const altMatch = imgTagMatch[0].match(/(?:alt|title)\s*=\s*["']([^"']+)["']/i);
+        if (altMatch) {
+          for (const part of altMatch[1].split(/[\s|,•\-–/()]+/)) {
+            const candidate = isValidLoginCandidate(part, coords.seatId);
+            if (candidate) {
+              login = candidate;
+              break;
+            }
+          }
+        }
+      }
+    }
+
+    if (!login) {
+      const labelMatch = snippet.match(/(?:aria-label|title)\s*=\s*["']([^"']+)["']/i);
+      if (labelMatch) {
+        for (const part of labelMatch[1].split(/[\s|,•\-–/()]+/)) {
+          const candidate = isValidLoginCandidate(part, coords.seatId);
+          if (candidate) {
+            login = candidate;
+            break;
+          }
+        }
+      }
+    }
+
+    if (!login) {
+      const visibleText = stripTagsToText(snippet);
+      for (const token of visibleText.split(/[\s|,•\-–/()]+/)) {
+        const candidate = isValidLoginCandidate(token, coords.seatId);
+        if (candidate) {
+          login = candidate;
+          break;
+        }
+      }
+    }
+
+    if (!login) continue;
+
+    let fullName = login;
+    const dataNameMatch = snippet.match(
+      /data-(?:fullname|full-name|displayname|name)\s*=\s*["']([^"']+)["']/i
+    );
+    if (dataNameMatch) {
+      const candidateName = decodeHtmlEntities(dataNameMatch[1]).trim();
+      if (candidateName && candidateName.toLowerCase() !== coords.seatId) {
+        fullName = candidateName;
+      }
+    }
+
+    let avatarUrl = "";
+    const dataAvatarMatch = snippet.match(/data-avatar\s*=\s*["']([^"']+)["']/i);
+    if (dataAvatarMatch) {
+      avatarUrl = normalizeDomAvatarUrl(dataAvatarMatch[1]);
+    }
+    if (!avatarUrl) {
+      const imgSrcMatch = snippet.match(/<img\b[^>]*\bsrc\s*=\s*["']([^"']+)["']/i);
+      if (imgSrcMatch) {
+        avatarUrl = normalizeDomAvatarUrl(imgSrcMatch[1]);
+      }
+    }
+    if (!avatarUrl) {
+      const bgMatch = snippet.match(/background-image\s*:\s*url\((["']?)([^)"']+)\1\)/i);
+      if (bgMatch) {
+        avatarUrl = normalizeDomAvatarUrl(bgMatch[2]);
+      }
+    }
+
+    const isAuditor =
+      /data-auditor\s*=\s*["']true["']/i.test(snippet) ||
+      /\bauditor\b|\bauditing\b/i.test(snippet);
+
+    const candidate: SeatPresence = {
+      seatId: coords.seatId.toLowerCase(),
+      building: coords.building,
+      row: coords.row,
+      position: coords.position,
+      login,
+      fullName,
+      avatarUrl,
+      isAuditor,
+      updatedAt: nowIso,
+    };
+
+    const validated = SeatPresenceSchema.safeParse(candidate);
+    if (validated.success) {
+      const existing = bySeat.get(validated.data.seatId);
+      if (!existing || (!existing.avatarUrl && validated.data.avatarUrl)) {
+        bySeat.set(validated.data.seatId, validated.data);
+      }
+    }
+  }
+
+  return Array.from(bySeat.values());
+}
+
+function parseSingleMapSource(raw: string): SeatPresence[] {
+  const bySeat = new Map<string, SeatPresence>();
+
+  try {
+    for (const seat of parseZone01MapHtmlStrict(raw)) {
+      bySeat.set(seat.seatId.toLowerCase(), seat);
+    }
+  } catch {
+    // Source may be rendered DOM without SSR RSC clusters
+  }
+
+  try {
+    for (const seat of parseZone01MapDomHtml(raw)) {
+      const key = seat.seatId.toLowerCase();
+      const existing = bySeat.get(key);
+      if (!existing) {
+        bySeat.set(key, seat);
+      } else {
+        bySeat.set(key, {
+          ...existing,
+          avatarUrl: existing.avatarUrl || seat.avatarUrl,
+          isAuditor: existing.isAuditor || seat.isAuditor,
+        });
+      }
+    }
+  } catch {
+    // Non-fatal DOM parse fallback
+  }
+
+  return Array.from(bySeat.values());
+}
+
+export interface ParsedMapSourcesResult {
+  seats: SeatPresence[];
+  domSeatsCount: number;
+  htmlSeatsCount: number;
+  domHtmlLength: number;
+  htmlLength: number;
+}
+
+export function parseZone01MapSources(params: {
+  domHtml?: string;
+  html?: string;
+}): ParsedMapSourcesResult {
+  const domHtml = params.domHtml ?? "";
+  const html = params.html ?? "";
+
+  const domSeats = domHtml.trim() ? parseSingleMapSource(domHtml) : [];
+  const htmlSeats = html.trim() ? parseSingleMapSource(html) : [];
+
+  const combined = new Map<string, SeatPresence>();
+  for (const seat of htmlSeats) {
+    combined.set(seat.seatId.toLowerCase(), seat);
+  }
+  for (const seat of domSeats) {
+    const key = seat.seatId.toLowerCase();
+    const fromHtml = combined.get(key);
+    combined.set(
+      key,
+      fromHtml
+        ? {
+            ...seat,
+            avatarUrl: seat.avatarUrl || fromHtml.avatarUrl,
+            fullName:
+              seat.fullName && seat.fullName !== seat.login
+                ? seat.fullName
+                : fromHtml.fullName,
+            isAuditor: seat.isAuditor || fromHtml.isAuditor,
+          }
+        : seat
+    );
+  }
+
+  return {
+    seats: Array.from(combined.values()),
+    domSeatsCount: domSeats.length,
+    htmlSeatsCount: htmlSeats.length,
+    domHtmlLength: domHtml.length,
+    htmlLength: html.length,
+  };
+}
+
+
