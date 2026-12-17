@@ -9,7 +9,6 @@ import { EmptyState } from "@/components/EmptyState";
 import { HubFeatureCard, type HubModuleItem } from "@/components/HubFeatureCard";
 import { HUB_EASE_OUT, hubContainerVariants } from "@/components/hub-motion";
 import AnnouncementsFeed from "@/components/announcements/AnnouncementsFeed";
-import SquadAuditHub from "@/components/hub/SquadAuditHub";
 
 const modules: HubModuleItem[] = [
   {
@@ -110,11 +109,7 @@ export default function Hub() {
         ))}
       </motion.div>
 
-      <div className="w-full max-w-[1120px] mt-12">
-        <SquadAuditHub compactHeader fullPageLink="/squad-audit-hub" />
-      </div>
-
-      <div className="w-full max-w-[1120px] mt-10 grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
+      <div className="w-full max-w-[1120px] mt-12 grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
         <motion.div
           id="announcements"
           initial={prefersReducedMotion ? { opacity: 0 } : { opacity: 0, y: 18 }}
