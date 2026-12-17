@@ -1,5 +1,5 @@
 import { useState, useEffect, useMemo } from "react";
-import { Link } from "react-router";
+import { Link, useSearchParams } from "react-router";
 import { motion } from "framer-motion";
 import { Users, Code2, Github, Linkedin, Search } from "lucide-react";
 import { Skeleton } from "@/components/Skeleton";
@@ -75,8 +75,20 @@ function TalentsPage() {
   });
   const [loading, setLoading] = useState(() => talents.length === 0);
   const [error, setError] = useState<string | null>(null);
-  const [searchQuery, setSearchQuery] = useState("");
-  const [selectedCohort, setSelectedCohort] = useState("All");
+  const [searchParams] = useSearchParams();
+  const [searchQuery, setSearchQuery] = useState(() => searchParams.get("q") || "");
+  const [selectedCohort, setSelectedCohort] = useState(() => searchParams.get("cohort") || "All");
+
+  useEffect(() => {
+    const qParam = searchParams.get("q");
+    if (qParam !== null) {
+      setSearchQuery(qParam);
+    }
+    const cohortParam = searchParams.get("cohort");
+    if (cohortParam !== null && cohortParam.trim()) {
+      setSelectedCohort(cohortParam.trim());
+    }
+  }, [searchParams]);
 
   useEffect(() => {
     let cancelled = false;

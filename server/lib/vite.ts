@@ -18,6 +18,11 @@ export function serveStaticFiles(app: App) {
     if (!accept.includes("text/html")) {
       return c.json({ error: "Not Found" }, 404);
     }
+    if (c.req.path === "/map" || c.req.path.startsWith("/map/")) {
+      c.header("Cache-Control", "no-store, no-cache, must-revalidate, max-age=0");
+      c.header("Pragma", "no-cache");
+      c.header("Expires", "0");
+    }
     if (cachedIndexHtml !== null) {
       return c.html(cachedIndexHtml);
     }

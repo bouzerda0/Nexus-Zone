@@ -1,7 +1,66 @@
+import { Hono, type Context } from "hono";
+import type { HttpBindings } from "@hono/node-server";
 import { createRouter, authedQuery } from "../middleware.js";
 import { getDb } from "../queries/connection.js";
 import { forumPosts, users, arenaMatches, transitPosts, eatsOrderSessions, forumPolls, forumPollOptions, forumPollVotes } from "../../db/schema.js";
 import { eq, desc, inArray, or } from "drizzle-orm";
+import { fetchSquadAuditHubFromIntra } from "../lib/squad-audit-hub.js";
+import { looksLikeZone01IntraJwt } from "../lib/intra-token.js";
+
+function extractHubIntraToken(c: Context): string | null {
+  const xIntra = c.req.header("x-intra-token")?.trim();
+  if (xIntra) return xIntra;
+  const authHeader = c.req.header("authorization")?.trim();
+  if (!authHeader) return null;
+  const match = authHeader.match(/^Bearer\s+(.+)$/i);
+  const bearer = match?.[1]?.trim();
+  if (!bearer) return null;
+  return bearer;
+}
+
+export interface HandleGetHubOptions {
+  fetchImpl?: typeof fetch;
+  intraDomain?: string;
+  nowMs?: number;
+}
+
+export async function handleGetHub(
+  c: Context,
+  options?: HandleGetHubOptions
+) {
+  c.header("Cache-Control", "no-store, no-cache, must-revalidate, max-age=0");
+  c.header("Pragma", "no-cache");
+
+  const token = extractHubIntraToken(c);
+  if (!token || (!looksLikeZone01IntraJwt(token) && !options?.fetchImpl)) {
+    return c.json(
+      { ok: false, error: "Zone01 authentication required." },
+      401
+    );
+  }
+
+  const result = await fetchSquadAuditHubFromIntra({
+    intraJwt: token,
+    intraDomain: options?.intraDomain,
+    fetchImpl: options?.fetchImpl,
+    nowMs: options?.nowMs,
+  });
+
+  if (!result.ok) {
+    return c.json(
+      { ok: false, stale: result.stale, error: result.error },
+      result.status as 401 | 502
+    );
+  }
+
+  return c.json(result.data, 200);
+}
+
+export function registerHubHttpRoutes(
+  app: Hono<{ Bindings: HttpBindings }>
+): void {
+  app.get("/api/hub", (c) => handleGetHub(c));
+}
 
 export const hubRouter = createRouter({
   activityFeed: authedQuery.query(async ({ ctx }) => {

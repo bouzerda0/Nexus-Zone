@@ -1,5 +1,5 @@
 import { useState, useEffect, useRef } from "react";
-import { useSearchParams } from "react-router";
+import { Link, useSearchParams } from "react-router";
 import { trpc } from "@/providers/trpc";
 import { useAuth } from "@/hooks/useAuth";
 import { motion, AnimatePresence } from "framer-motion";
@@ -20,6 +20,13 @@ export default function Squads() {
   const [searchParams, setSearchParams] = useSearchParams();
   // State
   const [searchQuery, setSearchQuery] = useState(() => searchParams.get("q") || "");
+
+  useEffect(() => {
+    const qParam = searchParams.get("q");
+    if (qParam !== null) {
+      setSearchQuery(qParam);
+    }
+  }, [searchParams]);
   const [statusFilter, setStatusFilter] = useState("All Squads");
   const [languageFilter, setLanguageFilter] = useState("All");
   const [isLangOpen, setIsLangOpen] = useState(false);
@@ -304,6 +311,12 @@ export default function Squads() {
           </p>
         </div>
 
+        <Link
+          to="/squad-audit-hub"
+          className="inline-flex items-center gap-2 px-4 py-2 rounded-xl border border-slate-200 dark:border-white/10 bg-white/80 dark:bg-slate-900/60 text-sm font-semibold text-slate-800 dark:text-slate-100 hover:bg-slate-100 dark:hover:bg-slate-800 transition-colors whitespace-nowrap shrink-0"
+        >
+          Open Audit &amp; Squad Hub
+        </Link>
       </div>
 
       {/* FILTER & SEARCH CONTROLS */}

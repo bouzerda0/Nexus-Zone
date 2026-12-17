@@ -33,47 +33,6 @@ export interface UseLiveMapOptions {
   staleThresholdMs?: number;
 }
 
-const MAP_SESSION_STORAGE_KEY = "nexus_map_session_token";
-
-function readStoredMapSessionToken(): string | null {
-  try {
-    return window.sessionStorage.getItem(MAP_SESSION_STORAGE_KEY);
-  } catch {
-    return null;
-  }
-}
-
-function writeStoredMapSessionToken(token: string | null): void {
-  try {
-    if (token) {
-      window.sessionStorage.setItem(MAP_SESSION_STORAGE_KEY, token);
-    } else {
-      window.sessionStorage.removeItem(MAP_SESSION_STORAGE_KEY);
-    }
-  } catch {
-    // Ignore storage access errors in restricted contexts
-  }
-}
-
-function buildMapAuthHeaders(): Record<string, string> {
-  const headers: Record<string, string> = {
-    Accept: "application/json",
-  };
-  const mapSessionToken = readStoredMapSessionToken();
-  if (mapSessionToken) {
-    headers["X-Map-Session"] = mapSessionToken;
-  }
-  try {
-    const jwt = window.localStorage.getItem("jwt");
-    if (jwt) {
-      headers.Authorization = `Bearer ${jwt}`;
-    }
-  } catch {
-    // Ignore localStorage access errors
-  }
-  return headers;
-}
-
 export function useLiveMap(
   building: BuildingNumber,
   options?: UseLiveMapOptions
@@ -86,13 +45,10 @@ export function useLiveMap(
   const [isLoading, setIsLoading] = useState(true);
   const [isRefreshing, setIsRefreshing] = useState(false);
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
-  const [authRequired, setAuthRequired] = useState(false);
-  const [authenticatedUser, setAuthenticatedUser] = useState<string | null>(null);
   const [nowMs, setNowMs] = useState(() => Date.now());
 
   const requestIdRef = useRef(0);
   const disposedRef = useRef(false);
-  const authRequiredRef = useRef(false);
 
   const fetchMapState = useCallback(async (manual = false) => {
     if (disposedRef.current) return;
@@ -105,28 +61,17 @@ export function useLiveMap(
     }
 
     try {
-      const endpoint = manual ? "/api/map/refresh" : "/api/map";
-      const response = await fetch(endpoint, {
-        method: manual ? "POST" : "GET",
+      const response = await fetch("/api/map", {
+        method: "GET",
         cache: "no-store",
-        credentials: "same-origin",
-        headers: buildMapAuthHeaders(),
+        headers: {
+          Accept: "application/json",
+          "Cache-Control": "no-cache",
+          Pragma: "no-cache",
+        },
       });
 
       if (disposedRef.current || requestId !== requestIdRef.current) return;
-
-      if (response.status === 401) {
-        // Map is public now; 401 means a user-specific action failed, not that the map is blocked.
-        writeStoredMapSessionToken(null);
-        authRequiredRef.current = false;
-        setAuthenticatedUser(null);
-        setAuthRequired(false);
-        setHasFetchedOnce(true);
-        setIsLoading(false);
-        setIsRefreshing(false);
-        setErrorMessage("Session expired. You can still view the shared map.");
-        return;
-      }
 
       if (!response.ok) {
         let detail = "";
@@ -142,18 +87,12 @@ export function useLiveMap(
       const payload = (await response.json()) as CampusMapStateResponse;
       if (disposedRef.current || requestId !== requestIdRef.current) return;
 
-      authRequiredRef.current = false;
       setState(payload);
-      if (payload.authenticatedUser !== undefined) {
-        setAuthenticatedUser(payload.authenticatedUser);
-      }
-      setAuthRequired(false);
       setErrorMessage(null);
       setHasFetchedOnce(true);
       setIsLoading(false);
       setIsRefreshing(false);
-      const syncedAt = Date.now();
-      setNowMs(syncedAt);
+      setNowMs(Date.now());
     } catch (err) {
       if (disposedRef.current || requestId !== requestIdRef.current) return;
 
@@ -166,62 +105,6 @@ export function useLiveMap(
       setNowMs(Date.now());
     }
   }, []);
-
-  const completeAuthentication = useCallback(
-    (
-      user: string,
-      mapState?: CampusMapStateResponse,
-      mapSessionToken?: string
-    ) => {
-      if (mapSessionToken) {
-        writeStoredMapSessionToken(mapSessionToken);
-      }
-      authRequiredRef.current = false;
-      setAuthenticatedUser(user || null);
-      setAuthRequired(false);
-      setErrorMessage(null);
-      setHasFetchedOnce(true);
-      setIsLoading(false);
-      setIsRefreshing(false);
-
-      if (mapState) {
-        const syncedAt = Date.now();
-        setState({
-          ...mapState,
-          authenticatedUser: mapState.authenticatedUser ?? user,
-        });
-        setNowMs(syncedAt);
-      } else {
-        void fetchMapState(true);
-      }
-    },
-    [fetchMapState]
-  );
-
-  const signOut = useCallback(async () => {
-    try {
-      await fetch("/api/map/logout", {
-        method: "POST",
-        credentials: "same-origin",
-        headers: buildMapAuthHeaders(),
-      });
-    } catch {
-      // Clear local session state even if network logout fails
-    } finally {
-      writeStoredMapSessionToken(null);
-      authRequiredRef.current = false;
-      setAuthenticatedUser(null);
-      setAuthRequired(false);
-      setErrorMessage(null);
-      void fetchMapState(false);
-    }
-  }, [fetchMapState]);
-
-  const markAuthenticated = useCallback(() => {
-    authRequiredRef.current = false;
-    setAuthRequired(false);
-    void fetchMapState(true);
-  }, [fetchMapState]);
 
   const refresh = useCallback(() => {
     void fetchMapState(true);
@@ -241,7 +124,7 @@ export function useLiveMap(
     const startPolling = () => {
       stopPolling();
       pollTimer = window.setInterval(() => {
-        if (document.visibilityState === "visible" && !authRequiredRef.current) {
+        if (document.visibilityState === "visible") {
           void fetchMapState(false);
         }
       }, pollIntervalMs);
@@ -252,9 +135,7 @@ export function useLiveMap(
         stopPolling();
         requestIdRef.current += 1;
       } else if (document.visibilityState === "visible") {
-        if (!authRequiredRef.current) {
-          void fetchMapState(false);
-        }
+        void fetchMapState(false);
         startPolling();
       }
     };
@@ -274,7 +155,6 @@ export function useLiveMap(
     };
   }, [fetchMapState, pollIntervalMs]);
 
-  // Keep relative sync timestamp and stale threshold badge updating every second
   useEffect(() => {
     const timer = window.setInterval(() => {
       if (typeof document === "undefined" || document.visibilityState === "visible") {
@@ -313,8 +193,6 @@ export function useLiveMap(
     staleThresholdMs,
   });
 
-  const resolvedUser = authenticatedUser ?? state?.authenticatedUser ?? null;
-
   return {
     data: state,
     seats: buildingSeats,
@@ -323,6 +201,7 @@ export function useLiveMap(
     auditorCount,
     lastSyncedAt: updatedAt,
     updatedAt,
+    syncedBy: state?.syncedBy ?? null,
     connectionStatus,
     isLoading,
     isRefreshing,
@@ -330,13 +209,6 @@ export function useLiveMap(
     errorMessage,
     secondsAgo,
     lastUpdatedLabel: formatSecondsAgo(secondsAgo, isLoading),
-    hasZone01Session: Boolean(resolvedUser),
-    authRequired,
-    isAuthRequired: authRequired,
-    authenticatedUser: resolvedUser,
-    completeAuthentication,
-    signOut,
-    markAuthenticated,
     refresh,
   };
 }

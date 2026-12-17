@@ -1,6 +1,7 @@
+import { useEffect } from "react";
 import { MatchCard } from "@/components/MatchCard";
 import { trpc } from "@/providers/trpc";
-import { useNavigate, Link } from "react-router";
+import { useNavigate, Link, useLocation } from "react-router";
 import { useAuth } from "@/hooks/useAuth";
 import { motion, useReducedMotion } from "framer-motion";
 import { Home, Activity, Loader2, Map as MapIcon, UserPlus, Users, Waves } from "lucide-react";
@@ -63,7 +64,15 @@ const modules: HubModuleItem[] = [
 export default function Hub() {
   const { user } = useAuth();
   const navigate = useNavigate();
+  const location = useLocation();
   const prefersReducedMotion = useReducedMotion();
+
+  useEffect(() => {
+    if (location.hash === "#announcements") {
+      const el = document.getElementById("announcements");
+      el?.scrollIntoView({ behavior: "smooth", block: "start" });
+    }
+  }, [location.hash]);
 
   const isDemo = localStorage.getItem("is_demo_mode") === "true";
   const { data: activityFeed, isLoading: feedLoading } = trpc.hub.activityFeed.useQuery(undefined, { enabled: !isDemo });
@@ -102,10 +111,11 @@ export default function Hub() {
 
       <div className="w-full max-w-[1120px] mt-12 grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
         <motion.div
+          id="announcements"
           initial={prefersReducedMotion ? { opacity: 0 } : { opacity: 0, y: 18 }}
           animate={{ opacity: 1, y: 0 }}
           transition={{ duration: 0.45, delay: 0.3, ease: HUB_EASE_OUT }}
-          className="lg:col-span-7"
+          className="lg:col-span-7 scroll-mt-20"
         >
           <AnnouncementsFeed />
         </motion.div>

@@ -1,6 +1,6 @@
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { useSearchParams } from "react-router";
-import { LogOut, RefreshCw, Search, ShieldCheck, Upload, X } from "lucide-react";
+import { Info, RefreshCw, Search, ShieldCheck, X } from "lucide-react";
 import {
   PiscineGlassCard,
   PiscinePageShell,
@@ -8,7 +8,6 @@ import {
 import { getBuildingLayout } from "@/config/campusLayout";
 import { useLiveMap } from "@/hooks/useLiveMap";
 import { CampusFloorplan } from "@/components/map/CampusFloorplan";
-import { Zone01AuthModal } from "@/components/map/Zone01AuthModal";
 import type { BuildingNumber } from "@contracts/nexus-map";
 
 export default function CampusMap() {
@@ -19,6 +18,8 @@ export default function CampusMap() {
   const [building, setBuilding] = useState<BuildingNumber>(paramBuilding);
   const [searchQuery, setSearchQuery] = useState(paramQuery);
   const [auditorsOnly, setAuditorsOnly] = useState(false);
+  const [extensionInfoOpen, setExtensionInfoOpen] = useState(false);
+  const extensionInfoRef = useRef<HTMLDivElement>(null);
 
   useEffect(() => {
     const bParam = searchParams.get("building");
@@ -31,22 +32,45 @@ export default function CampusMap() {
     }
   }, [searchParams]);
 
-  const [syncOpen, setSyncOpen] = useState(false);
+  useEffect(() => {
+    if (!extensionInfoOpen) return;
+
+    const handlePointerDown = (e: MouseEvent) => {
+      if (
+        extensionInfoRef.current &&
+        !extensionInfoRef.current.contains(e.target as Node)
+      ) {
+        setExtensionInfoOpen(false);
+      }
+    };
+
+    const handleKeyDown = (e: KeyboardEvent) => {
+      if (e.key === "Escape") {
+        setExtensionInfoOpen(false);
+      }
+    };
+
+    document.addEventListener("mousedown", handlePointerDown);
+    document.addEventListener("keydown", handleKeyDown);
+    return () => {
+      document.removeEventListener("mousedown", handlePointerDown);
+      document.removeEventListener("keydown", handleKeyDown);
+    };
+  }, [extensionInfoOpen]);
+
   const {
     seats,
     totalSeats,
     onlineCount,
     auditorCount,
+    syncedBy,
     connectionStatus,
     isLoading,
     isRefreshing,
-    authenticatedUser,
     isError,
     errorMessage,
     lastUpdatedLabel,
     refresh,
-    completeAuthentication,
-    signOut,
   } = useLiveMap(building);
 
   const layout = getBuildingLayout(building);
@@ -75,30 +99,28 @@ export default function CampusMap() {
 
   const isLive = connectionStatus === "live";
   const isOffline = connectionStatus === "offline";
-  const statusLabel =
-    connectionStatus === "live"
-      ? "Live"
-      : connectionStatus === "connecting"
-        ? "Connecting..."
-        : connectionStatus === "stale"
-          ? "Stale"
-          : "Offline";
+  const statusPillText = isLive
+    ? `Live • ${lastUpdatedLabel}`
+    : connectionStatus === "connecting"
+      ? "Connecting..."
+      : connectionStatus === "stale"
+        ? "Stale"
+        : "Offline";
 
   const badgeStyleClass = isLive
     ? "bg-emerald-500/10 border-emerald-500/35 text-emerald-700 dark:text-emerald-300"
     : isOffline
-    ? "bg-slate-500/10 border-slate-400/35 text-slate-600 dark:text-slate-300"
-    : "bg-amber-500/10 border-amber-500/35 text-amber-700 dark:text-amber-300";
+      ? "bg-slate-500/10 border-slate-400/35 text-slate-600 dark:text-slate-300"
+      : "bg-amber-500/10 border-amber-500/35 text-amber-700 dark:text-amber-300";
 
   const dotStyleClass = isLive
     ? "bg-emerald-500 animate-pulse"
     : isOffline
-    ? "bg-slate-400 dark:bg-slate-500"
-    : "bg-amber-500 animate-pulse";
+      ? "bg-slate-400 dark:bg-slate-500"
+      : "bg-amber-500 animate-pulse";
 
   return (
     <PiscinePageShell>
-      {/* Page Header */}
       <div className="mb-6 flex flex-col sm:flex-row sm:items-end justify-between gap-4">
         <div>
           <h1 className="text-2xl sm:text-3xl font-semibold tracking-tight text-slate-900 dark:text-white">
@@ -109,20 +131,20 @@ export default function CampusMap() {
           </p>
         </div>
 
-        <div className="flex flex-wrap items-center gap-2.5 text-xs text-slate-500 dark:text-slate-400 tabular-nums shrink-0">
-          <span data-testid="map-last-updated">{lastUpdatedLabel}</span>
+        <div className="relative flex flex-wrap items-center gap-2 text-xs text-slate-500 dark:text-slate-400 tabular-nums shrink-0">
           <span
             data-testid="map-connection-status"
             data-status={connectionStatus}
+            title={lastUpdatedLabel}
             role="status"
             aria-live="polite"
-            className={`inline-flex items-center gap-2 px-3 py-1.5 rounded-full text-xs font-medium border whitespace-nowrap shrink-0 transition-colors ${badgeStyleClass}`}
+            className={`inline-flex items-center gap-2 h-8 px-3 rounded-full text-xs font-medium border whitespace-nowrap shrink-0 transition-colors ${badgeStyleClass}`}
           >
             <span
               aria-hidden="true"
               className={`w-2 h-2 rounded-full ${dotStyleClass}`}
             />
-            <span>{statusLabel}</span>
+            <span>{statusPillText}</span>
           </span>
 
           <button
@@ -141,33 +163,60 @@ export default function CampusMap() {
             <span>Refresh</span>
           </button>
 
-          <button
-            type="button"
-            onClick={() => setSyncOpen(true)}
-            data-testid="map-sync-open"
-            className="inline-flex items-center gap-1.5 h-8 px-3 rounded-full border border-cyan-500/35 bg-cyan-500/10 text-cyan-700 dark:text-cyan-300 hover:bg-cyan-500/15 text-xs font-medium transition-colors cursor-pointer whitespace-nowrap shrink-0"
-          >
-            <Upload size={12} aria-hidden="true" />
-            <span>Sync Map</span>
-          </button>
-
-          {authenticatedUser && (
+          <div ref={extensionInfoRef} className="sm:relative">
             <button
               type="button"
-              onClick={() => void signOut()}
-              data-testid="map-sign-out"
-              className="inline-flex items-center gap-1.5 h-8 px-3 rounded-full border border-slate-200/80 dark:border-white/10 bg-white/75 dark:bg-slate-900/60 text-slate-600 dark:text-slate-300 hover:border-rose-500/45 hover:text-rose-500 dark:hover:text-rose-400 text-xs font-medium transition-colors cursor-pointer whitespace-nowrap shrink-0"
+              onClick={() => setExtensionInfoOpen((prev) => !prev)}
+              aria-expanded={extensionInfoOpen}
+              aria-controls="auto-sync-extension-info"
+              data-testid="auto-sync-info-trigger"
+              className="inline-flex items-center gap-1.5 h-8 px-3 rounded-full border border-slate-200/80 dark:border-white/10 bg-white/75 dark:bg-slate-900/60 text-slate-600 dark:text-slate-300 hover:border-cyan-500/45 hover:text-cyan-600 dark:hover:text-cyan-400 text-xs font-medium transition-colors cursor-pointer whitespace-nowrap shrink-0"
             >
-              <LogOut size={12} aria-hidden="true" />
-              <span>Sign Out</span>
+              <Info size={12} aria-hidden="true" />
+              <span>Auto-Sync Extension</span>
             </button>
-          )}
+
+            {extensionInfoOpen && (
+              <div
+                id="auto-sync-extension-info"
+                role="dialog"
+                aria-label="Auto-Sync Extension details"
+                data-testid="auto-sync-info-popover"
+                className="absolute left-0 sm:left-auto sm:right-0 mt-2 w-72 max-w-[calc(100vw-2rem)] z-30 rounded-xl border border-slate-200/90 dark:border-white/12 bg-white/95 dark:bg-slate-900/95 backdrop-blur-xl shadow-xl p-3.5 text-left"
+              >
+                <div className="flex items-start justify-between gap-2">
+                  <p className="text-xs font-semibold text-slate-900 dark:text-white">
+                    Auto-Sync Extension
+                  </p>
+                  <button
+                    type="button"
+                    onClick={() => setExtensionInfoOpen(false)}
+                    aria-label="Close extension info"
+                    className="p-0.5 rounded text-slate-400 hover:text-slate-700 dark:hover:text-slate-200 cursor-pointer"
+                  >
+                    <X size={13} aria-hidden="true" />
+                  </button>
+                </div>
+                <p className="text-xs text-slate-600 dark:text-slate-300 mt-1.5 leading-relaxed">
+                  The map updates automatically whenever a student with the extension visits{" "}
+                  <span className="font-mono text-[11px] text-cyan-600 dark:text-cyan-400">
+                    profile.zone01oujda.ma
+                  </span>
+                  .
+                </p>
+                {lastUpdatedLabel !== "No sync yet" && (
+                  <p className="text-[11px] text-slate-500 dark:text-slate-400 mt-2 tabular-nums">
+                    {lastUpdatedLabel}
+                    {syncedBy ? ` · via ${syncedBy}` : ""}
+                  </p>
+                )}
+              </div>
+            )}
+          </div>
         </div>
       </div>
 
-      {/* Top Controls Bar */}
       <div className="mb-5 flex flex-col lg:flex-row lg:items-center justify-between gap-4 border-b border-slate-200/80 dark:border-white/[0.08] pb-4">
-        {/* Building Tabs with Active Underline Indicator */}
         <div
           role="tablist"
           aria-label="Campus building selector"
@@ -194,7 +243,6 @@ export default function CampusMap() {
           })}
         </div>
 
-        {/* Search & Auditors Filter Controls */}
         <div className="flex flex-wrap items-center gap-2.5">
           <div className="relative flex-1 sm:flex-initial min-w-[210px] sm:w-64">
             <Search
@@ -242,9 +290,7 @@ export default function CampusMap() {
         </div>
       </div>
 
-      {/* Main Cluster Floorplan Card */}
       <PiscineGlassCard className="p-4 sm:p-6">
-        {/* Building Header & Legend */}
         <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 pb-4 mb-4 border-b border-slate-200/70 dark:border-white/[0.08]">
           <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
             <h2 className="text-base sm:text-lg font-semibold text-slate-900 dark:text-white">
@@ -261,7 +307,6 @@ export default function CampusMap() {
             </span>
           </div>
 
-          {/* Unboxed Typographic Legend */}
           <div className="flex flex-wrap items-center gap-4 text-xs text-slate-600 dark:text-slate-400">
             <span className="inline-flex items-center gap-1.5">
               <span
@@ -287,7 +332,6 @@ export default function CampusMap() {
           </div>
         </div>
 
-        {/* Filter Empty-Match Inline Banner */}
         {!isLoading && !isError && hasActiveFilter && visibleMatchCount === 0 && (
           <div className="mb-4 px-4 py-2.5 rounded-xl bg-slate-100/80 dark:bg-slate-950/60 border border-slate-200/80 dark:border-white/10 flex flex-wrap items-center justify-between gap-2 text-xs text-slate-600 dark:text-slate-300">
             <span>
@@ -306,7 +350,6 @@ export default function CampusMap() {
           </div>
         )}
 
-        {/* Loading / Error / Floorplan Content */}
         {isLoading ? (
           <div
             data-testid="map-loading-skeleton"
@@ -342,15 +385,6 @@ export default function CampusMap() {
           />
         )}
       </PiscineGlassCard>
-
-      <Zone01AuthModal
-        open={syncOpen}
-        onClose={() => setSyncOpen(false)}
-        onAuthenticated={(user, mapState, token) => {
-          completeAuthentication(user, mapState, token);
-          setSyncOpen(false);
-        }}
-      />
     </PiscinePageShell>
   );
 }

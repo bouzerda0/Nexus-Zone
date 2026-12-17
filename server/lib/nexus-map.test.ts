@@ -1180,3 +1180,199 @@ test("isTrustedRequestOrigin trusts APP_URL / shared sibling, blocks untrusted o
   }
 });
 
+test("OPTIONS and POST /api/map/push handle CORS preflight, extract Building 01+02 HTML clusters, reject non-cluster HTML, and honor optional X-Nexus-Sync-Key", async () => {
+  resetMapMemoryStateForTesting();
+  const prevSyncKey = process.env.NEXUS_SYNC_KEY;
+  delete process.env.NEXUS_SYNC_KEY;
+
+  const flightBothBuildings = [
+    '0:{"a":"$@1"}',
+    '1:{"clusters":{"z1":{"R19":{"6":{"login":"abouzerd","avatar":"https://learn.zone01oujda.ma/git/avatars/abouzerd.png","hostname":"z1r19s6"}}},"z2":{"R3":{"7":{"login":"selkhalifi","avatar":"","hostname":"z2r3s7"}}}}}',
+  ].join("\n");
+  const validHtml = `<!doctype html><html><body><script>self.__next_f.push([1,${JSON.stringify(
+    flightBothBuildings
+  )}])</script></body></html>`;
+
+  try {
+    const preflightRes = await app.request("/api/map/push", {
+      method: "OPTIONS",
+      headers: {
+        origin: "https://profile.zone01oujda.ma",
+        "access-control-request-method": "POST",
+        "access-control-request-headers": "Content-Type, X-Nexus-Sync-Key",
+      },
+    });
+    assert.equal(preflightRes.status, 204);
+    assert.equal(preflightRes.headers.get("access-control-allow-origin"), "*");
+    assert.equal(preflightRes.headers.get("access-control-allow-methods"), "POST, OPTIONS");
+    assert.equal(
+      preflightRes.headers.get("access-control-allow-headers"),
+      "Content-Type, X-Nexus-Sync-Key"
+    );
+
+    const invalidHtmlRes = await app.request("/api/map/push", {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ html: "<html><body>Please log in</body></html>" }),
+    });
+    assert.equal(invalidHtmlRes.status, 400);
+    assert.equal(invalidHtmlRes.headers.get("access-control-allow-origin"), "*");
+
+    const badClustersRes = await app.request("/api/map/push", {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ html: JSON.stringify({ clusters: { unrelated: {} } }) }),
+    });
+    assert.equal(badClustersRes.status, 400);
+
+    const pushRes = await app.request("/api/map/push", {
+      method: "POST",
+      headers: {
+        origin: "chrome-extension://abcdef",
+        "content-type": "application/json",
+      },
+      body: JSON.stringify({ html: validHtml, syncedBy: "extension" }),
+    });
+    assert.equal(pushRes.status, 200);
+    assert.equal(pushRes.headers.get("access-control-allow-origin"), "*");
+    const pushJson = (await pushRes.json()) as {
+      ok: boolean;
+      onlineCount: number;
+      syncedAt: string;
+    };
+    assert.equal(pushJson.ok, true);
+    assert.equal(pushJson.onlineCount, 2);
+    assert.ok(pushJson.syncedAt.length > 0);
+
+    const mapRes = await app.request("/api/map");
+    assert.equal(mapRes.status, 200);
+    const mapJson = (await mapRes.json()) as {
+      onlineCount: number;
+      syncedBy?: string | null;
+      buildings: { 1: { onlineCount: number }; 2: { onlineCount: number } };
+    };
+    assert.equal(mapJson.onlineCount, 2);
+    assert.equal(mapJson.buildings[1].onlineCount, 1);
+    assert.equal(mapJson.buildings[2].onlineCount, 1);
+    assert.equal(mapJson.syncedBy, "extension");
+
+    process.env.NEXUS_SYNC_KEY = "ext-sync-secret-9";
+    const unauthPush = await app.request("/api/map/push", {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ html: validHtml }),
+    });
+    assert.equal(unauthPush.status, 401);
+
+    const authPush = await app.request("/api/map/push", {
+      method: "POST",
+      headers: {
+        "content-type": "application/json",
+        "x-nexus-sync-key": "ext-sync-secret-9",
+      },
+      body: JSON.stringify({ html: validHtml, syncedBy: "abouzerd" }),
+    });
+    assert.equal(authPush.status, 200);
+    assert.equal(MAP_STALE_THRESHOLD_MS, 5 * 60 * 1000);
+  } finally {
+    if (prevSyncKey === undefined) delete process.env.NEXUS_SYNC_KEY;
+    else process.env.NEXUS_SYNC_KEY = prevSyncKey;
+    resetMapMemoryStateForTesting();
+  }
+});
+
+test("POST /api/map/push parses domHtml rendered DOM, merges with html across buildings, returns debug counts on 0 seats, and sets no-store headers", async () => {
+  resetMapMemoryStateForTesting();
+  const prevSyncKey = process.env.NEXUS_SYNC_KEY;
+  delete process.env.NEXUS_SYNC_KEY;
+
+  try {
+    const emptyDomRes = await app.request("/api/map/push", {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({
+        domHtml: "<html><body><button><span>z1r19s8</span><span>Available</span></button></body></html>",
+        html: "<html><body>Loading...</body></html>",
+      }),
+    });
+    assert.equal(emptyDomRes.status, 400);
+    const emptyJson = (await emptyDomRes.json()) as {
+      ok: boolean;
+      error: string;
+      debug?: {
+        domHtmlLength: number;
+        htmlLength: number;
+        domSeatsCount: number;
+        htmlSeatsCount: number;
+        combinedSeatsCount: number;
+      };
+    };
+    assert.equal(emptyJson.ok, false);
+    assert.ok(emptyJson.debug);
+    assert.equal(emptyJson.debug?.domSeatsCount, 0);
+    assert.equal(emptyJson.debug?.htmlSeatsCount, 0);
+    assert.equal(emptyJson.debug?.combinedSeatsCount, 0);
+
+    const renderedDomHtml = `<!doctype html><html><body>
+      <a href="/profile/abouzerd" data-auditor="true">
+        <img src="/_next/image?url=https%3A%2F%2Flearn.zone01oujda.ma%2Fgit%2Favatars%2Fabouzerd.png&w=64&q=75" alt="abouzerd" />
+        <span>abouzerd</span><span>z1r19s6</span>
+      </a>
+      <button type="button" aria-label="z2r4s10 walid">
+        <img src="/git/avatars/walid.png" alt="walid" />
+        <span>z2r4s10</span>
+      </button>
+    </body></html>`;
+
+    const rscHtml = `<!doctype html><html><body><script>self.__next_f.push([1,${JSON.stringify(
+      '1:{"clusters":{"z1":{"R19":{"6":{"login":"abouzerd","avatar":"","hostname":"z1r19s6"},"7":{"login":"khadija","avatar":"https://learn.zone01oujda.ma/git/avatars/khadija.png","hostname":"z1r19s7"}}}}}'
+    )}])</script></body></html>`;
+
+    const combinedRes = await app.request("/api/map/push", {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({
+        domHtml: renderedDomHtml,
+        html: rscHtml,
+        syncedBy: "extension",
+      }),
+    });
+    assert.equal(combinedRes.status, 200);
+    const combinedJson = (await combinedRes.json()) as {
+      ok: boolean;
+      onlineCount: number;
+      syncedAt: string;
+    };
+    assert.equal(combinedJson.ok, true);
+    assert.equal(combinedJson.onlineCount, 3);
+    assert.ok(combinedJson.syncedAt.length > 0);
+
+    const mapRes = await app.request("/api/map");
+    assert.equal(mapRes.status, 200);
+    assert.match(mapRes.headers.get("cache-control") ?? "", /no-store/i);
+    assert.equal(mapRes.headers.get("vercel-cdn-cache-control"), "no-store");
+
+    const mapJson = (await mapRes.json()) as {
+      onlineCount: number;
+      buildings: { 1: { onlineCount: number }; 2: { onlineCount: number } };
+      seats: Array<{ seatId: string; login: string; avatarUrl: string; isAuditor: boolean }>;
+    };
+    assert.equal(mapJson.onlineCount, 3);
+    assert.equal(mapJson.buildings[1].onlineCount, 2);
+    assert.equal(mapJson.buildings[2].onlineCount, 1);
+    const z1Seat = mapJson.seats.find((s) => s.seatId === "z1r19s6");
+    assert.equal(z1Seat?.login, "abouzerd");
+    assert.equal(z1Seat?.isAuditor, true);
+    assert.equal(
+      z1Seat?.avatarUrl,
+      "https://learn.zone01oujda.ma/git/avatars/abouzerd.png"
+    );
+  } finally {
+    if (prevSyncKey === undefined) delete process.env.NEXUS_SYNC_KEY;
+    else process.env.NEXUS_SYNC_KEY = prevSyncKey;
+    resetMapMemoryStateForTesting();
+  }
+});
+
+
+
