@@ -16,11 +16,20 @@ import {
   BarChart3,
   Waves,
   Lock,
+  Pencil,
+  Link2,
+  ExternalLink,
 } from "lucide-react";
 import { Link, useNavigate, useParams } from "react-router";
 import { lazy, Suspense } from "react";
 import { useAuth } from "@/hooks/useAuth";
 import { detectPiscineTech } from "@/lib/piscine-graphql";
+import ModifyCardModal from "@/components/profile/ModifyCardModal";
+import {
+  createEmptyCardProfile,
+  sanitizeDisplayHttpUrl,
+  type CardProfileData,
+} from "@/lib/card-profile";
 
 const SkillRadar = lazy(() => import("@/components/SkillRadar"));
 
@@ -532,6 +541,8 @@ export default function Zone01Profile() {
 
   const [showAllSkills, setShowAllSkills] = useState(false);
   const [showProjectsModal, setShowProjectsModal] = useState(false);
+  const [showModifyCardModal, setShowModifyCardModal] = useState(false);
+  const [cardProfile, setCardProfile] = useState<CardProfileData | null>(null);
 
   const [profileData, setProfileData] = useState<any>(null);
   const [isLoading, setIsLoading] = useState(true);
@@ -542,6 +553,22 @@ export default function Zone01Profile() {
       authUser?.login &&
       routeLogin.toLowerCase() !== String(authUser.login).toLowerCase()
   );
+
+  const loadCardProfile = async (login: string) => {
+    const clean = login.trim();
+    if (!clean) return;
+    try {
+      const res = await fetch(`/api/card-profile/${encodeURIComponent(clean)}`);
+      if (!res.ok) {
+        setCardProfile(createEmptyCardProfile(clean));
+        return;
+      }
+      const json = (await res.json()) as { ok?: boolean; profile?: CardProfileData };
+      setCardProfile(json.ok && json.profile ? json.profile : createEmptyCardProfile(clean));
+    } catch {
+      setCardProfile(createEmptyCardProfile(clean));
+    }
+  };
 
   const fetchProfile = async () => {
     const token = localStorage.getItem('jwt');
@@ -616,10 +643,11 @@ export default function Zone01Profile() {
           };
         });
 
+        const resolvedPeerLogin = firstRow.userLogin || routeLogin;
         setProfileData({
           isPeer: true,
           id: routeLogin,
-          login: firstRow.userLogin || routeLogin,
+          login: resolvedPeerLogin,
           firstName,
           lastName,
           avatarUrl,
@@ -638,6 +666,7 @@ export default function Zone01Profile() {
           failedAudits: 0,
           eventParticipations,
         });
+        void loadCardProfile(resolvedPeerLogin);
         return;
       }
 
@@ -693,6 +722,7 @@ export default function Zone01Profile() {
         failedAudits: u.failed?.aggregate?.count || 0,
         eventParticipations: [],
       });
+      void loadCardProfile(u.login);
     } catch (err: any) {
       setError(err.message || 'Failed to load profile');
     } finally {
@@ -763,6 +793,28 @@ export default function Zone01Profile() {
     (profileData.firstName?.[0] || "") + (profileData.lastName?.[0] || profileData.login?.[0] || "");
   
   const cohortLabel = profileData?.cohortLabel || "Unknown Cohort";
+  const isOwnCard =
+    !profileData.isPeer &&
+    Boolean(authUser?.login) &&
+    String(profileData.login || "").toLowerCase() === String(authUser?.login || "").toLowerCase();
+
+  const resolvedCard = cardProfile ?? createEmptyCardProfile(profileData.login || "");
+  const cardHeadline = resolvedCard.headline?.trim() || null;
+  const cardBio = resolvedCard.bio?.trim() || null;
+  const cardGithubUrl = sanitizeDisplayHttpUrl(resolvedCard.githubUrl);
+  const cardLinkedinUrl = sanitizeDisplayHttpUrl(resolvedCard.linkedinUrl);
+  const cardPortfolioUrl = sanitizeDisplayHttpUrl(resolvedCard.portfolioUrl);
+  const cardCustomLinks = (resolvedCard.customLinks || [])
+    .map((item) => {
+      const label = item.label?.trim();
+      const url = sanitizeDisplayHttpUrl(item.url);
+      return label && url ? { label, url } : null;
+    })
+    .filter((item): item is { label: string; url: string } => item !== null)
+    .slice(0, 4);
+
+  const hasSocialLinks = Boolean(cardGithubUrl || cardLinkedinUrl || cardPortfolioUrl);
+  const hasCardExtras = Boolean(cardBio || hasSocialLinks || cardCustomLinks.length > 0);
 
   return (
     <div className="min-h-screen px-6 py-8 max-w-[1200px] mx-auto">
@@ -827,6 +879,19 @@ export default function Zone01Profile() {
           transition={{ duration: 0.5, delay: 0.05, ease: [0.22, 1, 0.36, 1] }}
           className="col-span-1 md:col-span-12 lg:col-span-5 lg:row-span-2 flex flex-col relative overflow-hidden rounded-3xl p-6 bg-white/40 dark:bg-slate-900/40 backdrop-blur-xl border border-white/60 dark:border-slate-700/50 shadow-[0_8px_32px_rgba(0,0,0,0.05)] dark:shadow-xl"
         >
+          {isOwnCard && (
+            <div className="relative z-20 flex justify-end mb-2">
+              <button
+                type="button"
+                onClick={() => setShowModifyCardModal(true)}
+                className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl text-xs font-semibold bg-white/80 dark:bg-slate-800/80 text-slate-700 dark:text-slate-200 border border-slate-200/90 dark:border-slate-700/80 hover:border-cyan-500/50 hover:text-cyan-600 dark:hover:text-cyan-400 transition-colors shadow-sm cursor-pointer"
+              >
+                <Pencil size={12} />
+                Modify Card
+              </button>
+            </div>
+          )}
+
           {/* Decorative gradient orb */}
           <div
             className="absolute -bottom-24 -left-24 w-56 h-56 rounded-full pointer-events-none opacity-40"
@@ -835,7 +900,7 @@ export default function Zone01Profile() {
             }}
           />
 
-          <div className="relative z-10 flex flex-col items-center text-center gap-5 h-full justify-center">
+          <div className="relative z-10 flex flex-col items-center text-center gap-4 h-full justify-center">
             {/* Avatar */}
             <motion.div
               initial={{ scale: 0.8, opacity: 0 }}
@@ -876,11 +941,16 @@ export default function Zone01Profile() {
               />
             </motion.div>
 
-            {/* Name & Login */}
+            {/* Name, Headline & Login */}
             <div className="flex flex-col items-center">
-              <h2 className="text-2xl font-bold text-foreground mb-1">
+              <h2 className="text-2xl font-bold text-foreground">
                 {profileData.firstName} {profileData.lastName}
               </h2>
+              {cardHeadline && (
+                <p className="text-sm font-medium text-slate-600 dark:text-slate-300 mt-1 max-w-xs truncate">
+                  {cardHeadline}
+                </p>
+              )}
               <div className="flex flex-col items-center mt-1">
                 <span className="text-sm font-medium text-cyan-400">@{profileData.login}</span>
                 <div className="flex items-center justify-center">
@@ -918,84 +988,80 @@ export default function Zone01Profile() {
               </button>
             </div>
 
-            {/* About & Socials Divider */}
-            <div className="w-full h-px bg-slate-200 dark:bg-slate-800/50 my-2" />
+            {hasCardExtras && (
+              <>
+                <div className="w-full h-px bg-slate-200 dark:bg-slate-800/60 my-1" />
 
-            {/* Bio Section */}
-            {profileData.bio ? (
-              <p className="text-sm text-slate-500 dark:text-slate-400 italic text-center px-4 line-clamp-2">
-                "{profileData.bio}"
-              </p>
-            ) : (
-              <p className="text-sm text-slate-500 italic text-center px-4">
-                No bio shared yet.
-              </p>
+                {cardBio && (
+                  <p className="text-sm text-slate-600 dark:text-slate-300 leading-relaxed text-center px-3 max-w-sm break-words">
+                    {cardBio}
+                  </p>
+                )}
+
+                {hasSocialLinks && (
+                  <div className="flex items-center justify-center gap-3">
+                    {cardGithubUrl && (
+                      <a
+                        href={cardGithubUrl}
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        aria-label="GitHub"
+                        title="GitHub"
+                        className="p-2.5 rounded-full bg-slate-100 dark:bg-slate-800/50 text-slate-600 dark:text-slate-300 hover:bg-cyan-500/10 hover:text-cyan-600 dark:hover:text-cyan-400 border border-slate-200/70 dark:border-slate-700/60 hover:border-cyan-500/40 transition-colors"
+                      >
+                        <Github size={17} />
+                      </a>
+                    )}
+                    {cardLinkedinUrl && (
+                      <a
+                        href={cardLinkedinUrl}
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        aria-label="LinkedIn"
+                        title="LinkedIn"
+                        className="p-2.5 rounded-full bg-slate-100 dark:bg-slate-800/50 text-slate-600 dark:text-slate-300 hover:bg-cyan-500/10 hover:text-cyan-600 dark:hover:text-cyan-400 border border-slate-200/70 dark:border-slate-700/60 hover:border-cyan-500/40 transition-colors"
+                      >
+                        <Linkedin size={17} />
+                      </a>
+                    )}
+                    {cardPortfolioUrl && (
+                      <a
+                        href={cardPortfolioUrl}
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        aria-label="Portfolio"
+                        title="Portfolio"
+                        className="p-2.5 rounded-full bg-slate-100 dark:bg-slate-800/50 text-slate-600 dark:text-slate-300 hover:bg-cyan-500/10 hover:text-cyan-600 dark:hover:text-cyan-400 border border-slate-200/70 dark:border-slate-700/60 hover:border-cyan-500/40 transition-colors"
+                      >
+                        <Globe size={17} />
+                      </a>
+                    )}
+                  </div>
+                )}
+
+                {cardCustomLinks.length > 0 && (
+                  <div className="flex flex-wrap items-center justify-center gap-2 max-w-sm">
+                    {cardCustomLinks.map((link, idx) => (
+                      <a
+                        key={`${link.label}-${idx}`}
+                        href={link.url}
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        className="inline-flex items-center gap-1.5 px-3 py-1 rounded-lg text-xs font-medium bg-slate-100/90 dark:bg-slate-800/60 text-slate-700 dark:text-slate-200 border border-slate-200/80 dark:border-slate-700/70 hover:border-cyan-500/40 hover:text-cyan-600 dark:hover:text-cyan-300 transition-colors"
+                      >
+                        <Link2 size={12} className="text-cyan-500 shrink-0" />
+                        <span>{link.label}</span>
+                        <ExternalLink size={11} className="opacity-60 shrink-0" />
+                      </a>
+                    ))}
+                  </div>
+                )}
+              </>
             )}
-
-            {/* Social Links Row */}
-            <div className="flex items-center justify-center gap-4 mt-2">
-              {profileData.githubUrl && (
-                <a
-                  href={profileData.githubUrl.startsWith("http") ? profileData.githubUrl : `https://${profileData.githubUrl}`}
-                  target="_blank"
-                  rel="noopener noreferrer"
-                  className="p-2 rounded-full bg-slate-100 dark:bg-slate-800/30 text-slate-500 dark:text-slate-400 hover:bg-teal-500/10 hover:text-teal-600 dark:hover:text-teal-400 border border-transparent hover:border-teal-500/30 transition-all duration-300"
-                  title="GitHub"
-                >
-                  <Github size={18} />
-                </a>
-              )}
-              {profileData.linkedinUrl && (
-                <a
-                  href={profileData.linkedinUrl.startsWith("http") ? profileData.linkedinUrl : `https://${profileData.linkedinUrl}`}
-                  target="_blank"
-                  rel="noopener noreferrer"
-                  className="p-2 rounded-full bg-slate-100 dark:bg-slate-800/30 text-slate-500 dark:text-slate-400 hover:bg-teal-500/10 hover:text-teal-600 dark:hover:text-teal-400 border border-transparent hover:border-teal-500/30 transition-all duration-300"
-                  title="LinkedIn"
-                >
-                  <Linkedin size={18} />
-                </a>
-              )}
-              {profileData.discordUsername && (
-                <div
-                  className="p-2 rounded-full bg-slate-100 dark:bg-slate-800/30 text-slate-500 dark:text-slate-400 hover:bg-[#5865F2]/10 hover:text-[#5865F2] border border-transparent hover:border-[#5865F2]/30 transition-all duration-300 relative group cursor-pointer"
-                  onClick={() => {
-                    navigator.clipboard.writeText(profileData.discordUsername || "");
-                    alert("Discord username copied to clipboard!");
-                  }}
-                >
-                  <svg
-                    width="18"
-                    height="18"
-                    viewBox="0 0 127.14 96.36"
-                    fill="currentColor"
-                  >
-                    <path d="M107.7,8.07A105.15,105.15,0,0,0,77.26,0a77.19,77.19,0,0,0-3.3,6.83A96.67,96.67,0,0,0,53.22,6.83,77.19,77.19,0,0,0,49.88,0,105.15,105.15,0,0,0,19.44,8.07C3.66,31.58-1.86,54.65,1,77.53A105.73,105.73,0,0,0,32,96.36a77.7,77.7,0,0,0,6.63-10.85,68.43,68.43,0,0,1-10.5-5c1-.73,2-1.5,2.92-2.3a75.6,75.6,0,0,0,72.15,0c.93.8,1.91,1.57,2.92,2.3a68.43,68.43,0,0,1-10.5,5,77.7,77.7,0,0,0,6.63,10.85,105.73,105.73,0,0,0,31-18.83C129.87,54.65,123.46,31.58,107.7,8.07ZM42.45,65.69C36.18,65.69,31,60,31,53S36.18,40.36,42.45,40.36,53.83,46,53.83,53,48.72,65.69,42.45,65.69Zm42.24,0C78.41,65.69,73.24,60,73.24,53S78.41,40.36,84.69,40.36,96.07,46,96.07,53,91,65.69,84.69,65.69Z" />
-                  </svg>
-                  <span className="absolute bottom-full mb-2 hidden group-hover:block bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 text-xs px-2 py-1 rounded text-slate-800 dark:text-white whitespace-nowrap">
-                    {profileData.discordUsername} (Click to copy)
-                  </span>
-                </div>
-              )}
-              {profileData.portfolioUrl && (
-                <a
-                  href={profileData.portfolioUrl.startsWith("http") ? profileData.portfolioUrl : `https://${profileData.portfolioUrl}`}
-                  target="_blank"
-                  rel="noopener noreferrer"
-                  className="p-2 rounded-full bg-slate-100 dark:bg-slate-800/30 text-slate-500 dark:text-slate-400 hover:bg-teal-500/10 hover:text-teal-600 dark:hover:text-teal-400 border border-transparent hover:border-teal-500/30 transition-all duration-300"
-                  title="Portfolio"
-                >
-                  <Globe size={18} />
-                </a>
-              )}
-              {!profileData.githubUrl && !profileData.linkedinUrl && !profileData.discordUsername && !profileData.portfolioUrl && (
-                <span className="text-xs text-slate-500 italic">No social links shared.</span>
-              )}
-            </div>
 
             {/* Tech Stack / Skills */}
             {rawSkills.length > 0 && (
-              <div className="mt-4 w-full">
+              <div className="mt-2 w-full">
                 <h4 className="text-[10px] font-black uppercase tracking-widest text-slate-500 text-center mb-2">
                   Skills
                 </h4>
@@ -1019,8 +1085,6 @@ export default function Zone01Profile() {
                 </div>
               </div>
             )}
-
-
           </div>
         </motion.div>
 
@@ -1421,6 +1485,20 @@ export default function Zone01Profile() {
           </motion.div>
         )}
       </AnimatePresence>
+      <ModifyCardModal
+        open={showModifyCardModal}
+        onClose={() => setShowModifyCardModal(false)}
+        onSaved={(updated) => setCardProfile(updated)}
+        initialProfile={resolvedCard}
+        ownerDisplay={{
+          firstName: profileData.firstName || "",
+          lastName: profileData.lastName || "",
+          login: profileData.login || "",
+          avatarUrl: profileData.avatarUrl && !imgError ? profileData.avatarUrl : null,
+          initials,
+          cohortLabel,
+        }}
+      />
     </div>
   );
 }

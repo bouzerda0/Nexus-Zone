@@ -46,7 +46,6 @@ interface SyncAuditsResponse extends NotificationsListResponse {
 }
 
 const POLL_INTERVAL_MS = 20_000;
-const MAP_SESSION_STORAGE_KEY = "nexus_map_session_token";
 
 function getNotificationAuthHeaders(): Record<string, string> {
   const headers: Record<string, string> = {};
@@ -54,10 +53,6 @@ function getNotificationAuthHeaders(): Record<string, string> {
     const jwt = window.localStorage.getItem("jwt");
     if (jwt) {
       headers.Authorization = `Bearer ${jwt}`;
-    }
-    const mapSession = window.sessionStorage.getItem(MAP_SESSION_STORAGE_KEY);
-    if (mapSession) {
-      headers["X-Map-Session"] = mapSession;
     }
   } catch {
     // Ignore storage access failures
@@ -67,10 +62,7 @@ function getNotificationAuthHeaders(): Record<string, string> {
 
 function hasAnyAuthCredential(): boolean {
   try {
-    return Boolean(
-      window.localStorage.getItem("jwt") ||
-        window.sessionStorage.getItem(MAP_SESSION_STORAGE_KEY)
-    );
+    return Boolean(window.localStorage.getItem("jwt"));
   } catch {
     return false;
   }

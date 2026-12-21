@@ -5,7 +5,10 @@ import type { HttpBindings } from "@hono/node-server";
 import { SignJWT } from "jose";
 import { registerNotificationsHttpRoutes } from "./notifications.js";
 import { resetNotificationMemoryStateForTesting } from "../lib/audit-notifications.js";
-import { signMapSessionCookie } from "../lib/nexus-map.js";
+import {
+  NEXUS_SESSION_COOKIE_NAME,
+  signNexusSessionCookie,
+} from "../lib/auth-helpers.js";
 
 async function makeFakeIntraJwt(login = "abouzerd", sub = 42): Promise<string> {
   return new SignJWT({
@@ -31,8 +34,8 @@ test("Notifications REST endpoints enforce auth, sync idempotently, and update r
   const unauthRes = await app.request("/api/notifications");
   assert.equal(unauthRes.status, 401);
 
-  const abouzerdSession = await signMapSessionCookie({ login: "abouzerd" });
-  const otherSession = await signMapSessionCookie({ login: "other_student" });
+  const abouzerdSession = await signNexusSessionCookie({ login: "abouzerd" });
+  const otherSession = await signNexusSessionCookie({ login: "other_student" });
   const intraJwt = await makeFakeIntraJwt("abouzerd", 777);
 
   const originalFetch = globalThis.fetch;
@@ -144,7 +147,7 @@ test("Notifications REST endpoints enforce auth, sync idempotently, and update r
     const syncRes1 = await app.request("/api/notifications/sync-audits", {
       method: "POST",
       headers: {
-        "x-map-session": abouzerdSession,
+        cookie: `${NEXUS_SESSION_COOKIE_NAME}=${abouzerdSession}`,
         "x-intra-token": intraJwt,
       },
     });
@@ -169,7 +172,7 @@ test("Notifications REST endpoints enforce auth, sync idempotently, and update r
     const syncRes2 = await app.request("/api/notifications/sync-audits", {
       method: "POST",
       headers: {
-        "x-map-session": abouzerdSession,
+        cookie: `${NEXUS_SESSION_COOKIE_NAME}=${abouzerdSession}`,
       },
     });
     assert.equal(syncRes2.status, 200);
@@ -181,7 +184,7 @@ test("Notifications REST endpoints enforce auth, sync idempotently, and update r
 
     // 4. GET /api/notifications returns unread items and respects 30s throttle
     const listRes = await app.request("/api/notifications", {
-      headers: { "x-map-session": abouzerdSession },
+      headers: { cookie: `${NEXUS_SESSION_COOKIE_NAME}=${abouzerdSession}` },
     });
     assert.equal(listRes.status, 200);
     const listJson = (await listRes.json()) as any;
@@ -194,20 +197,20 @@ test("Notifications REST endpoints enforce auth, sync idempotently, and update r
     // 5. Invalid ID returns 400; another user's ID returns 404
     const badIdRes = await app.request("/api/notifications/not-a-number/read", {
       method: "PATCH",
-      headers: { "x-map-session": abouzerdSession },
+      headers: { cookie: `${NEXUS_SESSION_COOKIE_NAME}=${abouzerdSession}` },
     });
     assert.equal(badIdRes.status, 400);
 
     const crossUserRes = await app.request(`/api/notifications/${firstId}/read`, {
       method: "PATCH",
-      headers: { "x-map-session": otherSession },
+      headers: { cookie: `${NEXUS_SESSION_COOKIE_NAME}=${otherSession}` },
     });
     assert.equal(crossUserRes.status, 404);
 
     // 6. Owner marks one read -> unreadCount drops from 2 to 1
     const readOneRes = await app.request(`/api/notifications/${firstId}/read`, {
       method: "PATCH",
-      headers: { "x-map-session": abouzerdSession },
+      headers: { cookie: `${NEXUS_SESSION_COOKIE_NAME}=${abouzerdSession}` },
     });
     assert.equal(readOneRes.status, 200);
     const readOneJson = (await readOneRes.json()) as any;
@@ -217,7 +220,7 @@ test("Notifications REST endpoints enforce auth, sync idempotently, and update r
     // 7. Owner marks all read -> unreadCount becomes 0
     const readAllRes = await app.request("/api/notifications/read-all", {
       method: "POST",
-      headers: { "x-map-session": abouzerdSession },
+      headers: { cookie: `${NEXUS_SESSION_COOKIE_NAME}=${abouzerdSession}` },
     });
     assert.equal(readAllRes.status, 200);
     const readAllJson = (await readAllRes.json()) as any;
@@ -229,17 +232,17 @@ test("Notifications REST endpoints enforce auth, sync idempotently, and update r
     assert.equal(unauthAuditRes.status, 401);
 
     const badAuditIdRes = await app.request("/api/audits/bad-id", {
-      headers: { "x-map-session": abouzerdSession },
+      headers: { cookie: `${NEXUS_SESSION_COOKIE_NAME}=${abouzerdSession}` },
     });
     assert.equal(badAuditIdRes.status, 400);
 
     const otherUserAuditRes = await app.request("/api/audits/9001", {
-      headers: { "x-map-session": otherSession },
+      headers: { cookie: `${NEXUS_SESSION_COOKIE_NAME}=${otherSession}` },
     });
     assert.equal(otherUserAuditRes.status, 404);
 
     const auditDetailRes = await app.request("/api/audits/9001", {
-      headers: { "x-map-session": abouzerdSession },
+      headers: { cookie: `${NEXUS_SESSION_COOKIE_NAME}=${abouzerdSession}` },
     });
     assert.equal(auditDetailRes.status, 200);
     assert.match(auditDetailRes.headers.get("cache-control") ?? "", /no-store/);

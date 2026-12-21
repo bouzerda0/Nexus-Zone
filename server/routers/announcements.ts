@@ -6,7 +6,7 @@ import {
   resolveDiscordCredentials,
   syncDiscordAnnouncements,
 } from "../lib/discord-announcements.js";
-import { verifyBearerSecret } from "../lib/nexus-map.js";
+import { verifyBearerSecret } from "../lib/auth-helpers.js";
 
 const NO_STORE_CACHE_CONTROL = "no-store, no-cache, must-revalidate, max-age=0";
 const MIN_MANUAL_SYNC_COOLDOWN_MS = 5_000;
@@ -91,10 +91,9 @@ export async function handlePostSyncAnnouncements(c: Context) {
 
   const authHeader = c.req.header("authorization");
   const cronSecret = process.env.CRON_SECRET?.trim() || "";
-  const mapSyncSecret = (process.env.MAP_SYNC_SECRET ?? env.mapSyncSecret)?.trim() || "";
-  const isCronAuthorized =
-    (cronSecret && verifyBearerSecret(authHeader, cronSecret)) ||
-    (mapSyncSecret && verifyBearerSecret(authHeader, mapSyncSecret));
+  const isCronAuthorized = Boolean(
+    cronSecret && verifyBearerSecret(authHeader, cronSecret)
+  );
 
   const nowMs = Date.now();
   const withinCooldown =

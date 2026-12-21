@@ -4,7 +4,7 @@ import { trpc } from "@/providers/trpc";
 import { useNavigate, Link, useLocation } from "react-router";
 import { useAuth } from "@/hooks/useAuth";
 import { motion, useReducedMotion } from "framer-motion";
-import { Home, Activity, Loader2, Map as MapIcon, UserPlus, Users, Waves } from "lucide-react";
+import { FolderGit2, Home, Activity, Loader2, UserPlus, Users, Waves } from "lucide-react";
 import { EmptyState } from "@/components/EmptyState";
 import { HubFeatureCard, type HubModuleItem } from "@/components/HubFeatureCard";
 import { HUB_EASE_OUT, hubContainerVariants } from "@/components/hub-motion";
@@ -20,12 +20,12 @@ const modules: HubModuleItem[] = [
     path: "/piscine",
   },
   {
-    id: "map",
-    name: "Nexus Map",
-    description: "Live campus seats & clusters",
-    icon: MapIcon,
-    accent: "#38BDF8",
-    path: "/map",
+    id: "projects",
+    name: "Nexus Projects",
+    description: "Subjects, audits & peer status",
+    icon: FolderGit2,
+    accent: "#6366F1",
+    path: "/projects",
   },
   {
     id: "talents",

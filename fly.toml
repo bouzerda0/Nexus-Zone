@@ -8,10 +8,6 @@ primary_region = "cdg"
   NODE_ENV = "production"
   PORT = "8080"
   BACKEND_ONLY = "true"
-  ENABLE_MAP_MOCK = "false"
-  ENABLE_BUILTIN_SYNC = "true"
-  ZONE01_SYNC_MODE = "playwright"
-  ZONE01_PLAYWRIGHT_HEADLESS = "true"
 
 [http_service]
   internal_port = 8080

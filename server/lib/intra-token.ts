@@ -7,8 +7,7 @@ let ephemeralKeyBytes: Buffer | null = null;
 function getEncryptionKey(): Buffer {
   const configured =
     process.env.INTRA_TOKEN_ENCRYPTION_KEY?.trim() ||
-    process.env.JWT_SECRET?.trim() ||
-    process.env.MAP_SYNC_SECRET?.trim();
+    process.env.JWT_SECRET?.trim();
 
   if (configured) {
     return crypto
@@ -76,7 +75,7 @@ export function looksLikeZone01IntraJwt(token: string | null | undefined): boole
     const payloadJson = Buffer.from(segments[1], "base64url").toString("utf8");
     const payload = JSON.parse(payloadJson) as Record<string, unknown>;
     // Zone01 Hasura JWTs include Hasura claims or sub/login claims without Nexus-only scope
-    if (payload.scope === "nexus-map") return false;
+    if (payload.scope === "nexus-session") return false;
     return Boolean(
       payload["https://hasura.io/jwt/claims"] ||
         payload.sub ||

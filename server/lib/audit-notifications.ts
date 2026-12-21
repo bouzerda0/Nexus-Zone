@@ -1,7 +1,6 @@
 import { and, desc, eq, inArray, sql } from "drizzle-orm";
 import { decodeJwt } from "jose";
 import {
-  campusSeats,
   notifications,
   users,
   type AuditMemberDetail,
@@ -272,23 +271,11 @@ async function lookupCachedAvatarsByLogins(
 
   try {
     const db = getDb();
-    const [userRows, seatRows] = await Promise.all([
-      db
-        .select({ login: users.login, avatarUrl: users.avatarUrl })
-        .from(users)
-        .where(inArray(users.login, cleanLogins)),
-      db
-        .select({ login: campusSeats.login, avatarUrl: campusSeats.avatarUrl })
-        .from(campusSeats)
-        .where(inArray(campusSeats.login, cleanLogins)),
-    ]);
+    const userRows = await db
+      .select({ login: users.login, avatarUrl: users.avatarUrl })
+      .from(users)
+      .where(inArray(users.login, cleanLogins));
 
-    for (const row of seatRows) {
-      const normalized = normalizeZone01AvatarUrl(row.avatarUrl);
-      if (row.login && normalized) {
-        map.set(row.login.toLowerCase(), normalized);
-      }
-    }
     for (const row of userRows) {
       const normalized = normalizeZone01AvatarUrl(row.avatarUrl);
       if (row.login && normalized) {

@@ -89,8 +89,6 @@ function getAuthHeaders(): Record<string, string> {
   try {
     const jwt = window.localStorage.getItem("jwt");
     if (jwt) headers.Authorization = `Bearer ${jwt}`;
-    const mapToken = window.sessionStorage.getItem("nexus_map_session_token");
-    if (mapToken) headers["X-Map-Session"] = mapToken;
   } catch {
     // Ignore storage access failures
   }

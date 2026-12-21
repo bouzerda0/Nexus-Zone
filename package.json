@@ -20,8 +20,6 @@
     "db:migrate": "drizzle-kit migrate",
     "db:push": "drizzle-kit push",
     "db:seed:system-config": "tsx scripts/seed-system-config.ts",
-    "map:sync": "tsx scripts/sync-map.ts",
-    "map:sync:headed": "tsx scripts/sync-map.ts --playwright --headed",
     "java:doctor": "bash scripts/piscine-java.sh doctor",
     "java:run": "bash scripts/piscine-java.sh run",
     "java:test": "bash scripts/piscine-java.sh test",
@@ -100,7 +98,6 @@
     "superjson": "^2.2.6",
     "tailwind-merge": "^3.4.0",
     "three": "^0.184.0",
-    "undici": "^8.14.1",
     "vaul": "^1.1.2",
     "web-push": "^3.6.7",
     "zod": "^4.3.5"

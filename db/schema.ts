@@ -450,39 +450,6 @@ export const squadRequests = pgTable(
 export type SquadRequest = typeof squadRequests.$inferSelect;
 export type InsertSquadRequest = typeof squadRequests.$inferInsert;
 
-// ─── Module 8: Nexus Map (Live Campus Seating) ───────────────────────
-
-export const campusSeats = pgTable("campus_seats", {
-  seatId: varchar("seat_id", { length: 64 }).primaryKey(),
-  building: integer("building").notNull(),
-  row: varchar("row", { length: 16 }).notNull(),
-  position: integer("position").notNull(),
-  login: varchar("login", { length: 255 }).notNull(),
-  fullName: varchar("full_name", { length: 255 }).notNull(),
-  avatarUrl: text("avatar_url").notNull().default(""),
-  isAuditor: boolean("is_auditor").notNull().default(false),
-  updatedAt: timestamp("updated_at").defaultNow().notNull(),
-});
-
-export type CampusSeatRecord = typeof campusSeats.$inferSelect;
-export type InsertCampusSeatRecord = typeof campusSeats.$inferInsert;
-
-export const campusMapMeta = pgTable("campus_map_meta", {
-  id: integer("id").primaryKey().default(1),
-  lastSyncedAt: timestamp("last_synced_at").defaultNow().notNull(),
-});
-
-export const mapSnapshots = pgTable("map_snapshots", {
-  id: integer("id").primaryKey().default(1),
-  payload: jsonb("payload").$type<unknown>().notNull(),
-  syncedAt: timestamp("synced_at", { withTimezone: true }).notNull(),
-  syncedBy: text("synced_by"),
-});
-
-export type CampusMapMetaRow = typeof campusMapMeta.$inferSelect;
-export type CampusMapMetaRecord = typeof campusMapMeta.$inferSelect;
-export type MapSnapshot = typeof mapSnapshots.$inferSelect;
-
 // ─── Module 9: Piscine IDE Workspaces & Execution History ────────────
 
 export const piscineWorkspaces = pgTable(
@@ -592,3 +559,38 @@ export const systemConfig = pgTable("system_config", {
 
 export type SystemConfigRecord = typeof systemConfig.$inferSelect;
 export type InsertSystemConfigRecord = typeof systemConfig.$inferInsert;
+
+export interface CardCustomLink {
+  label: string;
+  url: string;
+}
+
+export const userCardProfiles = pgTable("user_card_profiles", {
+  userLogin: varchar("user_login", { length: 128 }).primaryKey(),
+  headline: varchar("headline", { length: 60 }),
+  bio: varchar("bio", { length: 160 }),
+  githubUrl: varchar("github_url", { length: 255 }),
+  linkedinUrl: varchar("linkedin_url", { length: 255 }),
+  portfolioUrl: varchar("portfolio_url", { length: 255 }),
+  customLinks: jsonb("custom_links")
+    .$type<CardCustomLink[]>()
+    .default(sql`'[]'::jsonb`)
+    .notNull(),
+  updatedAt: timestamp("updated_at", { withTimezone: true }).defaultNow().notNull(),
+});
+
+export type UserCardProfileRecord = typeof userCardProfiles.$inferSelect;
+export type InsertUserCardProfileRecord = typeof userCardProfiles.$inferInsert;
+
+// ─── Module 11: Projects Subject Cache ────────────────────────────────
+
+export const projectSubjectsCache = pgTable("project_subjects_cache", {
+  slug: text("slug").primaryKey(),
+  sourceUrl: text("source_url").notNull(),
+  content: text("content").notNull(),
+  fetchedAt: timestamp("fetched_at", { withTimezone: true }).defaultNow().notNull(),
+});
+
+export type ProjectSubjectCacheRecord = typeof projectSubjectsCache.$inferSelect;
+export type InsertProjectSubjectCacheRecord = typeof projectSubjectsCache.$inferInsert;
+

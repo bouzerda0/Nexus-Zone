@@ -26,18 +26,12 @@ import {
   type AuditVisualState,
 } from "@/lib/audit-details";
 
-const MAP_SESSION_STORAGE_KEY = "nexus_map_session_token";
-
 function getAuditAuthHeaders(): Record<string, string> {
   const headers: Record<string, string> = {};
   try {
     const jwt = window.localStorage.getItem("jwt");
     if (jwt) {
       headers.Authorization = `Bearer ${jwt}`;
-    }
-    const mapSession = window.sessionStorage.getItem(MAP_SESSION_STORAGE_KEY);
-    if (mapSession) {
-      headers["X-Map-Session"] = mapSession;
     }
   } catch {
     // Ignore storage access failures

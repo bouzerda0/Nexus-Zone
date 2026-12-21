@@ -1,0 +1,202 @@
+import crypto from "node:crypto";
+import { sql } from "drizzle-orm";
+import { SignJWT, jwtVerify } from "jose";
+import { ensureStartupSchema, getDb } from "../queries/connection.js";
+import { env } from "./env.js";
+
+export const NEXUS_SESSION_COOKIE_NAME = "nexus_session";
+
+let ephemeralSessionSigningSecret: string | null = null;
+
+function getSessionSigningSecret(): string {
+  const configured =
+    process.env.JWT_SECRET?.trim() ||
+    env.jwtSecret?.trim() ||
+    process.env.CRON_SECRET?.trim();
+  if (configured) return configured;
+  if (!ephemeralSessionSigningSecret) {
+    ephemeralSessionSigningSecret = crypto.randomBytes(32).toString("hex");
+  }
+  return ephemeralSessionSigningSecret;
+}
+
+function getSessionSigningKey(): Uint8Array {
+  return new TextEncoder().encode(getSessionSigningSecret());
+}
+
+export function verifySecretToken(
+  provided: string | undefined,
+  expectedSecret: string
+): boolean {
+  if (!provided || !expectedSecret) return false;
+  const trimmed = provided.trim();
+  if (!trimmed) return false;
+
+  const providedHash = crypto.createHash("sha256").update(trimmed).digest();
+  const expectedHash = crypto.createHash("sha256").update(expectedSecret).digest();
+  return crypto.timingSafeEqual(providedHash, expectedHash);
+}
+
+export function verifyBearerSecret(
+  authorizationHeader: string | undefined,
+  expectedSecret: string
+): boolean {
+  if (!authorizationHeader || !expectedSecret) return false;
+  const match = authorizationHeader.match(/^Bearer\s+(.+)$/i);
+  if (!match) return false;
+  return verifySecretToken(match[1], expectedSecret);
+}
+
+export async function signNexusSessionCookie(params: {
+  login: string;
+}): Promise<string> {
+  const cleanLogin = params.login.trim();
+  return new SignJWT({
+    login: cleanLogin,
+    scope: "nexus-session",
+  })
+    .setProtectedHeader({ alg: "HS256" })
+    .setSubject(cleanLogin)
+    .setIssuedAt()
+    .setExpirationTime("12h")
+    .sign(getSessionSigningKey());
+}
+
+export async function verifyNexusSessionCookie(
+  signedToken: string | undefined
+): Promise<{ login: string } | null> {
+  if (!signedToken) return null;
+  try {
+    const { payload } = await jwtVerify(signedToken, getSessionSigningKey(), {
+      algorithms: ["HS256"],
+    });
+    if (payload.scope !== "nexus-session") return null;
+    const login = typeof payload.login === "string" ? payload.login.trim() : "";
+    if (!login) return null;
+    return { login };
+  } catch {
+    return null;
+  }
+}
+
+const verifiedJwtCache = new Map<string, { login: string; expiresAtMs: number }>();
+
+export async function verifyZone01IntraJwt(
+  authorizationHeader: string | undefined,
+  options?: { fetchImpl?: typeof fetch }
+): Promise<{ login: string } | null> {
+  if (!authorizationHeader) return null;
+  const match = authorizationHeader.match(/^Bearer\s+(.+)$/i);
+  const token = match?.[1]?.trim();
+  if (!token) return null;
+
+  const tokenHash = crypto.createHash("sha256").update(token).digest("hex");
+  const now = Date.now();
+  const cached = verifiedJwtCache.get(tokenHash);
+  if (cached && cached.expiresAtMs > now && !options?.fetchImpl) {
+    return { login: cached.login };
+  }
+
+  const fetchFn = options?.fetchImpl ?? globalThis.fetch;
+  const intraBase = (process.env.INTRA_DOMAIN || env.intraDomain).replace(/\/$/, "");
+
+  try {
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), 5000);
+    const gqlRes = await fetchFn(`${intraBase}/api/graphql-engine/v1/graphql`, {
+      method: "POST",
+      signal: controller.signal,
+      headers: {
+        "content-type": "application/json",
+        authorization: `Bearer ${token}`,
+      },
+      body: JSON.stringify({
+        query: "{ user { id login } }",
+      }),
+    }).finally(() => clearTimeout(timer));
+
+    if (!gqlRes.ok) return null;
+    const json = (await gqlRes.json()) as {
+      data?: { user?: Array<{ id?: number; login?: string }> };
+      errors?: unknown[];
+    };
+    if (json.errors?.length) return null;
+
+    const userRow = json.data?.user?.[0];
+    const login = typeof userRow?.login === "string" ? userRow.login.trim() : "";
+    if (!login) return null;
+
+    if (!options?.fetchImpl) {
+      verifiedJwtCache.set(tokenHash, {
+        login,
+        expiresAtMs: now + 5 * 60_000,
+      });
+    }
+    return { login };
+  } catch {
+    return null;
+  }
+}
+
+export async function verifyNexusBearerAuth(
+  authorizationHeader: string | undefined,
+  options?: { fetchImpl?: typeof fetch }
+): Promise<{ login: string } | null> {
+  if (!authorizationHeader) return null;
+  const match = authorizationHeader.match(/^Bearer\s+(.+)$/i);
+  const token = match?.[1]?.trim();
+  if (!token) return null;
+
+  const appSecrets = [
+    process.env.JWT_SECRET?.trim(),
+    env.jwtSecret?.trim(),
+  ].filter((s): s is string => Boolean(s));
+
+  for (const secret of appSecrets) {
+    try {
+      const { payload } = await jwtVerify(
+        token,
+        new TextEncoder().encode(secret),
+        { algorithms: ["HS256"] }
+      );
+      const login =
+        typeof payload.login === "string"
+          ? payload.login.trim()
+          : typeof payload.sub === "string"
+          ? payload.sub.trim()
+          : "";
+      if (login) return { login };
+    } catch {
+      // Try next secret or fall back to Intra GraphQL check
+    }
+  }
+
+  return verifyZone01IntraJwt(authorizationHeader, options);
+}
+
+export async function checkDatabaseHealth(): Promise<{
+  ok: boolean;
+  mode: "http-api";
+  db: "connected" | "memory" | "disconnected";
+}> {
+  const url = (process.env.DATABASE_URL ?? env.databaseUrl ?? "").trim();
+  const hasDb = url.startsWith("postgres://") || url.startsWith("postgresql://");
+  if (!hasDb) {
+    return { ok: true, mode: "http-api", db: "memory" };
+  }
+
+  try {
+    await ensureStartupSchema();
+    const db = getDb();
+    await Promise.race([
+      db.execute(sql`SELECT 1`),
+      new Promise<never>((_, reject) =>
+        setTimeout(() => reject(new Error("DB health check timed out")), 3000)
+      ),
+    ]);
+    return { ok: true, mode: "http-api", db: "connected" };
+  } catch (err) {
+    console.error("[Health] Database health check failed:", err);
+    return { ok: false, mode: "http-api", db: "disconnected" };
+  }
+}

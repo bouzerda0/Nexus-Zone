@@ -18,9 +18,10 @@ const Squads = lazy(() => import("@/pages/Squads"));
 const Piscine = lazy(() => import("@/pages/Piscine"));
 const PiscineDetail = lazy(() => import("@/pages/PiscineDetail"));
 const PiscineObjectDetail = lazy(() => import("@/pages/PiscineObjectDetail"));
-const CampusMap = lazy(() => import("@/pages/CampusMap"));
 const AuditDetail = lazy(() => import("@/pages/AuditDetail"));
 const SquadAuditHubPage = lazy(() => import("@/pages/SquadAuditHub"));
+const Projects = lazy(() => import("@/pages/Projects"));
+const ProjectDetail = lazy(() => import("@/pages/ProjectDetail"));
 const AuthCallback = lazy(() => import("@/pages/AuthCallback"));
 
 function ProtectedRoute({ children }: { children: React.ReactNode }) {
@@ -196,11 +197,21 @@ export default function App() {
         }
       />
       <Route
-        path="/map"
+        path="/projects"
         element={
           <ProtectedRoute>
-            <Suspense fallback={<div className="min-h-screen flex items-center justify-center"><div className="w-10 h-10 rounded-full border-2 border-transparent animate-spin" style={{ borderTopColor: "#38BDF8" }} /></div>}>
-              <CampusMap />
+            <Suspense fallback={<div className="min-h-screen flex items-center justify-center"><div className="w-10 h-10 rounded-full border-2 border-transparent animate-spin" style={{ borderTopColor: "#6366F1" }} /></div>}>
+              <Projects />
+            </Suspense>
+          </ProtectedRoute>
+        }
+      />
+      <Route
+        path="/projects/:slug"
+        element={
+          <ProtectedRoute>
+            <Suspense fallback={<div className="min-h-screen flex items-center justify-center"><div className="w-10 h-10 rounded-full border-2 border-transparent animate-spin" style={{ borderTopColor: "#6366F1" }} /></div>}>
+              <ProjectDetail />
             </Suspense>
           </ProtectedRoute>
         }

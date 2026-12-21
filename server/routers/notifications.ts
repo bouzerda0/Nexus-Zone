@@ -8,11 +8,11 @@ import { notifications, users, squadPosts, pushSubscriptions } from "../../db/sc
 import { eq, and, desc } from "drizzle-orm";
 import { env } from "../lib/env.js";
 import {
-  MAP_SESSION_COOKIE_NAME,
-  verifyMapSessionCookie,
+  NEXUS_SESSION_COOKIE_NAME,
   verifyNexusBearerAuth,
+  verifyNexusSessionCookie,
   verifyZone01IntraJwt,
-} from "../lib/nexus-map.js";
+} from "../lib/auth-helpers.js";
 import { looksLikeZone01IntraJwt } from "../lib/intra-token.js";
 import {
   getAuditDetailsForUser,
@@ -90,14 +90,8 @@ async function resolveNotificationUser(
     };
   }
 
-  const headerSessionToken = c.req.header("x-map-session")?.trim();
-  const headerUser = await verifyMapSessionCookie(headerSessionToken);
-  if (headerUser) {
-    return { login: headerUser.login, viaCookie: false };
-  }
-
-  const rawSessionCookie = getCookie(c, MAP_SESSION_COOKIE_NAME);
-  const cookieUser = await verifyMapSessionCookie(rawSessionCookie);
+  const rawSessionCookie = getCookie(c, NEXUS_SESSION_COOKIE_NAME);
+  const cookieUser = await verifyNexusSessionCookie(rawSessionCookie);
   if (cookieUser) {
     return { login: cookieUser.login, viaCookie: true };
   }

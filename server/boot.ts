@@ -14,16 +14,14 @@ import { fetchRequestHandler } from "@trpc/server/adapters/fetch";
 import { appRouter } from "./router.js";
 import { createContext } from "./context.js";
 import { env } from "./lib/env.js";
-import { registerMapHttpRoutes } from "./routers/map.js";
+import { checkDatabaseHealth } from "./lib/auth-helpers.js";
+import { saveUserIntraToken } from "./lib/audit-notifications.js";
 import { registerAnnouncementsHttpRoutes } from "./routers/announcements.js";
 import { registerPiscineWarmupRoutes } from "./routers/piscineWarmup.js";
 import { registerNotificationsHttpRoutes } from "./routers/notifications.js";
 import { registerHubHttpRoutes } from "./routers/hub.js";
-import { saveUserIntraToken } from "./lib/audit-notifications.js";
-import {
-  isBuiltinSyncEnabled,
-  startBuiltinMapSync,
-} from "./lib/map-sync-worker.js";
+import { registerCardProfileHttpRoutes } from "./routers/cardProfile.js";
+import { registerProjectsHttpRoutes } from "./routers/projects.js";
 
 const entryScriptName =
   typeof process.argv[1] === "string" ? path.basename(process.argv[1]) : "";
@@ -199,32 +197,36 @@ app.use(
 const corsPolicy = cors({
   origin: (origin) => (isAllowedOrigin(origin) ? origin : null),
   credentials: true,
-  allowMethods: ["GET", "POST", "PATCH", "OPTIONS"],
+  allowMethods: ["GET", "POST", "PUT", "PATCH", "OPTIONS"],
   allowHeaders: [
     "Content-Type",
     "Authorization",
-    "X-Map-Session",
-    "x-map-sync-secret",
     "x-intra-token",
   ],
 });
 
-app.use("/api/*", async (c, next) => {
-  if (c.req.path === "/api/map/push") {
-    return next();
-  }
-  return corsPolicy(c, next);
-});
+app.use("/api/*", corsPolicy);
 app.use("/health", corsPolicy);
 
 app.use(bodyLimit({ maxSize: 50 * 1024 * 1024 }));
 app.get("/api/hello", (c) => c.json({ hello: "world", ts: Date.now() }));
 
-registerMapHttpRoutes(app);
+const handleHealthCheck = async (c: import("hono").Context) => {
+  c.header("Cache-Control", "no-store, no-cache, must-revalidate, max-age=0");
+  c.header("Pragma", "no-cache");
+  const status = await checkDatabaseHealth();
+  return c.json(status, status.ok ? 200 : 503);
+};
+
+app.get("/api/health", handleHealthCheck);
+app.get("/health", handleHealthCheck);
+
 registerAnnouncementsHttpRoutes(app);
 registerPiscineWarmupRoutes(app);
 registerNotificationsHttpRoutes(app);
 registerHubHttpRoutes(app);
+registerCardProfileHttpRoutes(app);
+registerProjectsHttpRoutes(app);
 
 app.use("/api/trpc/*", async (c) => {
   return fetchRequestHandler({
@@ -235,16 +237,6 @@ app.use("/api/trpc/*", async (c) => {
   });
 });
 app.all("/api/*", (c) => c.json({ error: "Not Found" }, 404));
-
-// Built-in sync worker stays disabled by default; only runs if explicitly opted in outside Vercel.
-if (!isBootCliEntry && !env.isProduction && isBuiltinSyncEnabled()) {
-  void startBuiltinMapSync().catch((err) => {
-    console.warn(
-      "[map:sync:builtin] Dev worker warning:",
-      err instanceof Error ? err.message : err
-    );
-  });
-}
 
 export default app;
 
@@ -262,9 +254,7 @@ async function main(): Promise<void> {
   console.log(
     `[boot] Env flags | hasDatabaseUrl=${Boolean(
       process.env.DATABASE_URL?.trim()
-    )} | hasMapSyncSecret=${Boolean(
-      process.env.MAP_SYNC_SECRET?.trim()
-    )} | builtinSync=${isBuiltinSyncEnabled()} | enableMapMock=${env.enableMapMock}`
+    )}`
   );
 
   if (hasFrontendAssets) {
@@ -303,18 +293,6 @@ async function main(): Promise<void> {
       );
     })
     .catch(() => {});
-
-  if (isBuiltinSyncEnabled()) {
-    console.log("[boot] Launching asynchronous built-in map sync worker...");
-    void startBuiltinMapSync().catch((err) => {
-      console.warn(
-        "[boot] Built-in sync worker startup warning (server remains online):",
-        err instanceof Error ? err.stack ?? err.message : err
-      );
-    });
-  } else {
-    console.log("[boot] Built-in map sync disabled (ENABLE_BUILTIN_SYNC=false).");
-  }
 }
 
 if (isBootCliEntry) {

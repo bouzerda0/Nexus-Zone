@@ -125,34 +125,6 @@ export function getDb(): DbInstance {
       startupSchemaPromise = (async () => {
         try {
           await client.unsafe(`
-            CREATE TABLE IF NOT EXISTS "campus_seats" (
-              "seat_id" varchar(64) PRIMARY KEY,
-              "building" integer NOT NULL,
-              "row" varchar(16) NOT NULL,
-              "position" integer NOT NULL,
-              "login" varchar(255) NOT NULL,
-              "full_name" varchar(255) NOT NULL,
-              "avatar_url" text NOT NULL DEFAULT '',
-              "is_auditor" boolean NOT NULL DEFAULT false,
-              "updated_at" timestamp NOT NULL DEFAULT now()
-            );
-            CREATE TABLE IF NOT EXISTS "campus_map_meta" (
-              "id" integer PRIMARY KEY DEFAULT 1,
-              "last_synced_at" timestamp NOT NULL DEFAULT now()
-            );
-            CREATE TABLE IF NOT EXISTS "map_snapshots" (
-              "id" integer PRIMARY KEY DEFAULT 1,
-              "payload" jsonb NOT NULL,
-              "synced_at" timestamptz NOT NULL DEFAULT now(),
-              "synced_by" text
-            );
-          `);
-        } catch (err) {
-          console.error("[DB] Startup campus_seats migration error:", err);
-        }
-
-        try {
-          await client.unsafe(`
             CREATE TABLE IF NOT EXISTS "piscine_workspaces" (
               "id" serial PRIMARY KEY,
               "user_key" varchar(128) NOT NULL,
@@ -193,6 +165,22 @@ export function getDb(): DbInstance {
               "key" text PRIMARY KEY,
               "value" text NOT NULL,
               "updated_at" timestamptz DEFAULT now()
+            );
+            CREATE TABLE IF NOT EXISTS "user_card_profiles" (
+              "user_login" varchar(128) PRIMARY KEY,
+              "headline" varchar(60),
+              "bio" varchar(160),
+              "github_url" varchar(255),
+              "linkedin_url" varchar(255),
+              "portfolio_url" varchar(255),
+              "custom_links" jsonb NOT NULL DEFAULT '[]'::jsonb,
+              "updated_at" timestamptz NOT NULL DEFAULT now()
+            );
+            CREATE TABLE IF NOT EXISTS "project_subjects_cache" (
+              "slug" text PRIMARY KEY,
+              "source_url" text NOT NULL,
+              "content" text NOT NULL,
+              "fetched_at" timestamptz NOT NULL DEFAULT now()
             );
           `);
         } catch (err) {

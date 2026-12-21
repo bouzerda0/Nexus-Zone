@@ -1,5 +1,5 @@
 # Backend-only production image for Fly.io (nexus-zone.fly.dev):
-# Express/Hono HTTP + GraphQL WS + built-in Playwright sync worker.
+# Express/Hono HTTP + Piscine Runner backend.
 FROM mcr.microsoft.com/playwright:v1.49.0-jammy
 
 WORKDIR /app
@@ -21,11 +21,7 @@ RUN npm run build:backend
 ENV NODE_ENV=production \
     PORT=8080 \
     BACKEND_ONLY=true \
-    SANDBOX_MODE=auto \
-    ENABLE_MAP_MOCK=false \
-    ENABLE_BUILTIN_SYNC=true \
-    ZONE01_SYNC_MODE=playwright \
-    ZONE01_PLAYWRIGHT_HEADLESS=true
+    SANDBOX_MODE=auto
 
 EXPOSE 8080
 
