@@ -86,6 +86,7 @@ export interface ProjectPeerItem {
 export interface ProjectSubjectPayload {
   configured: boolean;
   found: boolean;
+  kind: "subject" | "audit";
   slug: string;
   matchedSlug: string | null;
   sourceUrl: string | null;
@@ -95,6 +96,19 @@ export interface ProjectSubjectPayload {
   fetchedAt: string | null;
   cached: boolean;
   error: string | null;
+  status?: number | null;
+  contentType?: string | null;
+  authRequired?: boolean | null;
+}
+
+export interface ProjectSubjectMeta {
+  subjectPath: string | null;
+  auditPath: string | null;
+  language: string | null;
+  requiredAuditRatio: number | null;
+  auditDelaySeconds: number | null;
+  preQuestions: string[];
+  postQuestions: string[];
 }
 
 export interface ProjectDetailPayload {
@@ -123,6 +137,8 @@ export interface ProjectDetailPayload {
     working: ProjectPeerItem[];
   };
   subject: ProjectSubjectPayload;
+  audit?: ProjectSubjectPayload | null;
+  subjectMeta: ProjectSubjectMeta;
   canManageConfig: boolean;
 }
 

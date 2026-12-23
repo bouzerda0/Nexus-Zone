@@ -12,12 +12,10 @@ import {
   PlayCircle,
   RefreshCw,
   Search,
-  Settings,
 } from "lucide-react";
 import { ErrorBoundary } from "@/components/ErrorBoundary";
 import { Skeleton } from "@/components/Skeleton";
 import { EmptyState } from "@/components/EmptyState";
-import { ProjectSourceSettingsModal } from "@/components/projects/ProjectSourceSettingsModal";
 import { useProjectsDirectory } from "@/hooks/useProjects";
 import {
   PROJECT_FILTER_TABS,
@@ -78,7 +76,6 @@ function ProjectsDirectoryView() {
   const [searchQuery, setSearchQuery] = useState("");
   const [statusFilter, setStatusFilter] = useState<ProjectFilterTab>("all");
   const [programmeFilter, setProgrammeFilter] = useState("all");
-  const [settingsOpen, setSettingsOpen] = useState(false);
 
   const projects = data?.projects ?? [];
 
@@ -144,16 +141,6 @@ function ProjectsDirectoryView() {
         </div>
 
         <div className="flex items-center gap-2.5 shrink-0">
-          {data?.canManageConfig && (
-            <button
-              type="button"
-              onClick={() => setSettingsOpen(true)}
-              className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl text-xs font-medium border border-slate-200 dark:border-white/10 bg-white/80 dark:bg-white/[0.04] text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-white/[0.08] transition-colors whitespace-nowrap shrink-0 cursor-pointer"
-            >
-              <Settings size={14} aria-hidden="true" />
-              <span>Source Settings</span>
-            </button>
-          )}
           <button
             type="button"
             onClick={() => void refetch()}
@@ -326,13 +313,6 @@ function ProjectsDirectoryView() {
         </div>
       )}
 
-      {data?.canManageConfig && (
-        <ProjectSourceSettingsModal
-          isOpen={settingsOpen}
-          onClose={() => setSettingsOpen(false)}
-          onSaved={() => void refetch()}
-        />
-      )}
     </main>
   );
 }

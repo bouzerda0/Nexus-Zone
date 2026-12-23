@@ -4,9 +4,9 @@ import {
   normalizeZone01AvatarUrl,
 } from "./audit-notifications.js";
 import {
-  fetchProjectSubject,
-  fetchProjectsCatalogOptional,
-  type ProjectsCatalogEntry,
+  extractSubjectMeta,
+  fetchZone01Readme,
+  type Zone01SubjectMeta,
 } from "./projects-source.js";
 import {
   STATUS_BUCKET_LABELS,
@@ -632,7 +632,6 @@ export async function fetchProjectsDirectoryFromIntra(params: {
         fetchImpl: params.fetchImpl,
         signal: params.signal,
       }),
-      fetchProjectsCatalogOptional({ fetchImpl: params.fetchImpl }),
     ]);
 
     let coreRes = coreInitial;
@@ -956,38 +955,7 @@ export async function fetchProjectsDirectoryFromIntra(params: {
       });
     }
 
-    for (const cat of catalogItems as ProjectsCatalogEntry[]) {
-      if (!cat.slug || projectBySlug.has(cat.slug)) continue;
-      const programme = cat.track
-        ? { key: normalizeProjectSlug(cat.track) || "module", label: cat.track }
-        : { key: "module", label: "Cursus Module" };
-      const inStudentProgramme = enrolledKeys.has(programme.key);
-      const bucket = inStudentProgramme ? "next_in_programme" : "other_tracks";
-      projectBySlug.set(cat.slug, {
-        objectId: null,
-        slug: cat.slug,
-        title: cat.title ? formatProjectTitle(cat.title) : formatProjectTitle(cat.slug),
-        programmeKey: programme.key,
-        programmeLabel: programme.label,
-        inStudentProgramme,
-        bucket,
-        statusLabel: STATUS_BUCKET_LABELS[bucket],
-        grade: null,
-        isDone: false,
-        xpEarned: 0,
-        groupStatus: null,
-        pendingAuditCount: 0,
-        updatedAt: null,
-        description: cat.description ?? null,
-        fromCatalogOnly: true,
-      });
-    }
-
     const sortedProjects = sortProjectsByRelevance(Array.from(projectBySlug.values()));
-
-    const sourceStatus = await import("./projects-source.js").then((m) =>
-      m.getProjectsSourceConfig()
-    );
 
     return {
       ok: true,
@@ -996,7 +964,7 @@ export async function fetchProjectsDirectoryFromIntra(params: {
         login: myLogin,
         programmes: Array.from(programmesMap.values()),
         projects: sortedProjects,
-        sourceConfigured: !sourceStatus.isDefaultPlaceholder,
+        sourceConfigured: true,
         canManageConfig: params.canManageConfig,
         fetchedAt: new Date().toISOString(),
       },
@@ -1035,13 +1003,7 @@ export async function fetchProjectDetailFromIntra(params: {
   const ilikePattern = buildProjectIlikePattern(params.slug);
 
   try {
-    const [subject, lookupRes] = await Promise.all([
-      fetchProjectSubject({
-        slug: params.slug,
-        forceRefresh: params.forceRefreshSubject,
-        fetchImpl: params.fetchImpl,
-      }),
-      runIntraGql<{
+    const lookupRes = await runIntraGql<{
         me?: Array<{ id?: number; login?: string }>;
         projects?: Array<{
           id?: number;
@@ -1084,8 +1046,7 @@ export async function fetchProjectDetailFromIntra(params: {
         `,
         fetchImpl: params.fetchImpl,
         signal: params.signal,
-      }),
-    ]);
+      });
 
     let meAndProjects = lookupRes;
     if (meAndProjects.unauthorized) {
@@ -1149,19 +1110,30 @@ export async function fetchProjectDetailFromIntra(params: {
     );
     candidateSet.add(canonicalSlug);
 
-    let matchedObject =
-      (meAndProjects.data?.projects ?? []).find((obj) => {
-        const name = obj.name?.trim() || "";
-        if (!name) return false;
-        const normalized = normalizeProjectSlug(name);
-        const compactName = compactProjectKey(name);
-        return (
-          (compactTarget && compactName === compactTarget) ||
-          normalized === canonicalSlug ||
-          candidateSet.has(name.toLowerCase()) ||
-          candidateSet.has(normalized)
-        );
-      }) ?? null;
+    const matchedCandidates = (meAndProjects.data?.projects ?? []).filter((obj) => {
+      const name = obj.name?.trim() || "";
+      if (!name) return false;
+      const normalized = normalizeProjectSlug(name);
+      const compactName = compactProjectKey(name);
+      return (
+        (compactTarget && compactName === compactTarget) ||
+        normalized === canonicalSlug ||
+        candidateSet.has(name.toLowerCase()) ||
+        candidateSet.has(normalized)
+      );
+    });
+
+    const pickBestObject = (rows: typeof matchedCandidates) => {
+      if (rows.length === 0) return null;
+      const withSubject = rows.filter((row) => {
+        const meta = extractSubjectMeta(parseAttrsObject(row.attrs));
+        return Boolean(meta.subjectPath);
+      });
+      const pool = withSubject.length > 0 ? withSubject : rows;
+      return [...pool].sort((a, b) => Number(b.id ?? 0) - Number(a.id ?? 0))[0] ?? null;
+    };
+
+    let matchedObject = pickBestObject(matchedCandidates);
 
     if (!matchedObject && ilikePattern !== "%") {
       const nameFallbackRes = await runIntraGqlSafe<{
@@ -1190,12 +1162,11 @@ export async function fetchProjectDetailFromIntra(params: {
         timeoutMs: 5000,
       });
 
-      const fallbackObjects = nameFallbackRes.data?.object ?? [];
-      matchedObject =
-        fallbackObjects.find((obj) => {
-          const name = obj.name?.trim() || "";
-          return Boolean(name && compactTarget && compactProjectKey(name) === compactTarget);
-        }) ?? null;
+      const fallbackObjects = (nameFallbackRes.data?.object ?? []).filter((obj) => {
+        const name = obj.name?.trim() || "";
+        return Boolean(name && compactTarget && compactProjectKey(name) === compactTarget);
+      });
+      matchedObject = pickBestObject(fallbackObjects) ?? matchedObject;
     }
 
     const objectId = matchedObject?.id ? Number(matchedObject.id) : null;
@@ -1204,6 +1175,28 @@ export async function fetchProjectDetailFromIntra(params: {
       : formatProjectTitle(params.slug);
     const attrs = parseAttrsObject(matchedObject?.attrs);
     const defaultProg = deriveProgrammeFromObjectParents(matchedObject?.parents, attrs);
+    const subjectMeta: Zone01SubjectMeta = extractSubjectMeta(attrs);
+
+    const [subjectReadme, auditReadme] = await Promise.all([
+      fetchZone01Readme({
+        kind: "subject",
+        slug: params.slug,
+        contentPath: subjectMeta.subjectPath,
+        intraJwt: token,
+        forceRefresh: params.forceRefreshSubject,
+        fetchImpl: params.fetchImpl,
+      }),
+      subjectMeta.auditPath
+        ? fetchZone01Readme({
+            kind: "audit",
+            slug: params.slug,
+            contentPath: subjectMeta.auditPath,
+            intraJwt: token,
+            forceRefresh: params.forceRefreshSubject,
+            fetchImpl: params.fetchImpl,
+          })
+        : Promise.resolve(null),
+    ]);
 
     interface DetailRaw {
       attempts?: Array<{
@@ -1748,7 +1741,7 @@ export async function fetchProjectDetailFromIntra(params: {
       };
     }
 
-    if (!matchedObject && !subject.found && (raw.attempts?.length ?? 0) === 0 && (raw.myGroup?.length ?? 0) === 0 && (latestProgressRes.data?.latest_progress?.length ?? 0) === 0) {
+    if (!matchedObject && !subjectReadme.found && (raw.attempts?.length ?? 0) === 0 && (raw.myGroup?.length ?? 0) === 0 && (latestProgressRes.data?.latest_progress?.length ?? 0) === 0) {
       return {
         ok: false,
         status: 404,
@@ -2057,7 +2050,51 @@ export async function fetchProjectDetailFromIntra(params: {
           completed: completedPeers,
           working: workingPeers,
         },
-        subject,
+        subject: {
+          configured: subjectReadme.configured,
+          found: subjectReadme.found,
+          kind: "subject",
+          slug: canonicalSlug,
+          matchedSlug: matchedObject?.name ? normalizeProjectSlug(matchedObject.name) : canonicalSlug,
+          sourceUrl: subjectReadme.sourceUrl,
+          rawUrl: subjectReadme.sourceUrl,
+          attemptedUrl: subjectReadme.sourceUrl,
+          content: subjectReadme.content,
+          fetchedAt: subjectReadme.fetchedAt,
+          cached: subjectReadme.cached,
+          error: subjectReadme.error,
+          status: subjectReadme.status,
+          contentType: subjectReadme.contentType,
+          authRequired: subjectReadme.authRequired,
+        },
+        audit: auditReadme
+          ? {
+              configured: auditReadme.configured,
+              found: auditReadme.found,
+              kind: "audit",
+              slug: canonicalSlug,
+              matchedSlug: matchedObject?.name ? normalizeProjectSlug(matchedObject.name) : canonicalSlug,
+              sourceUrl: auditReadme.sourceUrl,
+              rawUrl: auditReadme.sourceUrl,
+              attemptedUrl: auditReadme.sourceUrl,
+              content: auditReadme.content,
+              fetchedAt: auditReadme.fetchedAt,
+              cached: auditReadme.cached,
+              error: auditReadme.error,
+              status: auditReadme.status,
+              contentType: auditReadme.contentType,
+              authRequired: auditReadme.authRequired,
+            }
+          : null,
+        subjectMeta: {
+          subjectPath: subjectMeta.subjectPath,
+          auditPath: subjectMeta.auditPath,
+          language: subjectMeta.language,
+          requiredAuditRatio: subjectMeta.requiredAuditRatio,
+          auditDelaySeconds: subjectMeta.auditDelaySeconds,
+          preQuestions: subjectMeta.preQuestions,
+          postQuestions: subjectMeta.postQuestions,
+        },
         canManageConfig: params.canManageConfig,
       },
     };
