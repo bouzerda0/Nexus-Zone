@@ -6,14 +6,26 @@ export type PiscineOutcomeStatus =
   | "review"
   | "unknown";
 
-export type PiscineOutcomeSource = "graphql" | "level" | "cache" | "event" | "none";
+export type PiscineOutcomeSource = "graphql" | "level" | "cache" | "event" | "snapshot" | "none";
 
-export type PiscineRuleMode = "moduleLevel" | "moduleMembership" | "eventLevel";
+export type PiscineResolutionMethod =
+  | "time_guard"
+  | "retake"
+  | "module_membership"
+  | "module_delta"
+  | "locked_baseline"
+  | "baseline"
+  | "auto_gap"
+  | "unknown";
+
+export type PiscineRuleMode = "moduleLevel" | "moduleMembership" | "piscineLevel";
 
 export interface PiscineStatusResolution {
   status: PiscineOutcomeStatus;
   source: PiscineOutcomeSource;
+  method?: PiscineResolutionMethod;
   reason?: string;
+  delta?: number | null;
 }
 
 export interface PiscineGraphqlVerdict {
@@ -33,11 +45,46 @@ export interface CachedPiscineOutcome {
   updatedAt?: string | null;
 }
 
+export type PiscineSnapshotPhase = "start" | "final";
+
+export interface PiscineSnapshotRow {
+  userLogin: string;
+  moduleLevel: number | null;
+  piscineLevel: number | null;
+  capturedAt?: string | null;
+}
+
+export interface PiscineSnapshotState {
+  eventId: number;
+  startCapturedAt: string | null;
+  finalUpdatedAt: string | null;
+  isLocked: boolean;
+}
+
+export interface PiscineSnapshotBundle {
+  state: PiscineSnapshotState | null;
+  startByLogin: Record<string, PiscineSnapshotRow>;
+  finalByLogin: Record<string, PiscineSnapshotRow>;
+}
+
+export interface GapBoundary {
+  failMax: number;
+  passMin: number;
+  gapWidth: number;
+}
+
 export const OUJDA_MODULE_PATH = "/oujda/module";
 export const OUJDA_MODULE_EVENT_ID = 41;
+export const MIN_PISCINE_DURATION_MS = 24 * 60 * 60 * 1000;
+
+export const GO_SELECTION_PATHS: ReadonlySet<string> = new Set([
+  "/oujda/piscine-go",
+  "/oujda/piscine-go-oujda",
+]);
 
 export interface PiscinePassRule {
   mode: PiscineRuleMode;
+  familyKey?: string;
   sourceEventId?: number;
   sourceLabel?: string;
   minPassLevel?: number;
@@ -47,13 +94,23 @@ export interface PiscinePassRule {
   label?: string;
 }
 
-export const PISCINE_STATUS_CONFIG: {
+const GO_SELECTION_RULE: PiscinePassRule = {
+  mode: "moduleMembership",
+  familyKey: "go",
+  sourceEventId: OUJDA_MODULE_EVENT_ID,
+  sourceLabel: "Module",
+  detectRetakesByLaterEdition: true,
+  label: "Piscine Go",
+};
+
+export const PISCINE_RULES: {
   byPath: Readonly<Record<string, PiscinePassRule | null>>;
   byEventId: Readonly<Record<number, PiscinePassRule | null>>;
 } = {
   byPath: {
     "/oujda/module/piscine-rust": {
       mode: "moduleLevel",
+      familyKey: "rust",
       sourceEventId: OUJDA_MODULE_EVENT_ID,
       sourceLabel: "Module",
       minPassLevel: 37,
@@ -62,15 +119,88 @@ export const PISCINE_STATUS_CONFIG: {
       detectRetakesByLaterEdition: true,
       label: "Piscine Rust",
     },
-    "/oujda/module/piscine-js": null,
-    "/oujda/piscine-go": null,
-    "/oujda/piscine-go-oujda": null,
+    "/oujda/module/piscine-js": {
+      mode: "moduleLevel",
+      familyKey: "js",
+      sourceEventId: OUJDA_MODULE_EVENT_ID,
+      sourceLabel: "Module",
+      minPassLevel: 35,
+      failMaxLevel: 22,
+      operator: "gte",
+      detectRetakesByLaterEdition: true,
+      label: "Piscine JS",
+    },
+    "/oujda/module/piscine-java": {
+      mode: "moduleLevel",
+      familyKey: "java",
+      sourceEventId: OUJDA_MODULE_EVENT_ID,
+      sourceLabel: "Module",
+      minPassLevel: 42,
+      failMaxLevel: 41,
+      operator: "gte",
+      detectRetakesByLaterEdition: true,
+      label: "Piscine Java",
+    },
+    "/oujda/module/ai-piscine": {
+      mode: "piscineLevel",
+      familyKey: "ai",
+      sourceLabel: "Piscine",
+      minPassLevel: 13,
+      failMaxLevel: 6,
+      operator: "gte",
+      detectRetakesByLaterEdition: true,
+      label: "AI Piscine",
+    },
+    "/oujda/module/piscine-flutter": {
+      mode: "piscineLevel",
+      familyKey: "flutter",
+      sourceLabel: "Piscine",
+      minPassLevel: 13,
+      failMaxLevel: 5,
+      operator: "gte",
+      detectRetakesByLaterEdition: true,
+      label: "Piscine Flutter",
+    },
+    "/oujda/module/piscine-blockchain": {
+      mode: "piscineLevel",
+      familyKey: "blockchain",
+      sourceLabel: "Piscine",
+      minPassLevel: 10,
+      failMaxLevel: 2,
+      operator: "gte",
+      detectRetakesByLaterEdition: true,
+      label: "Piscine Blockchain",
+    },
+    "/oujda/module/piscine-ux": {
+      mode: "piscineLevel",
+      familyKey: "ux",
+      sourceLabel: "Piscine",
+      minPassLevel: 3,
+      failMaxLevel: 1,
+      operator: "gte",
+      detectRetakesByLaterEdition: true,
+      label: "Piscine UX",
+    },
+    "/oujda/module/piscine-scripting": {
+      mode: "piscineLevel",
+      familyKey: "scripting",
+      sourceLabel: "Piscine",
+      minPassLevel: 15,
+      failMaxLevel: 9,
+      operator: "gte",
+      detectRetakesByLaterEdition: true,
+      label: "Piscine Scripting",
+    },
+    "/oujda/piscine-go": GO_SELECTION_RULE,
+    "/oujda/piscine-go-oujda": GO_SELECTION_RULE,
   },
   byEventId: {},
 };
 
+export const PISCINE_STATUS_CONFIG = PISCINE_RULES;
+
 export const PISCINE_PASS_LEVELS: Readonly<Record<number, PiscinePassRule | null>> =
-  PISCINE_STATUS_CONFIG.byEventId;
+  PISCINE_RULES.byEventId;
 
 export interface EditionSummaryInput {
   eventId: number;
@@ -91,6 +221,13 @@ export interface ResolvePiscineStatusInput {
   hasModuleEntry?: boolean;
   moduleEventId?: number | null;
   supersededByEventId?: number | null;
+  startSnapshot?: PiscineSnapshotRow | null;
+  finalSnapshot?: PiscineSnapshotRow | null;
+  isSnapshotLocked?: boolean;
+  hasSignificantOverlap?: boolean;
+  deltaGap?: GapBoundary | null;
+  autoGap?: GapBoundary | null;
+  useAutoGapOnShiftedBaseline?: boolean;
   nowMs?: number;
   config?: {
     byPath?: Readonly<Record<string, PiscinePassRule | null>>;
@@ -105,6 +242,53 @@ export function normalizePiscineLogin(login: string): string {
 export function normalizePiscinePath(path: string | null | undefined): string {
   if (typeof path !== "string") return "";
   return path.trim().toLowerCase().replace(/\/+$/, "");
+}
+
+export function isGoSelectionPath(path: string | null | undefined): boolean {
+  return GO_SELECTION_PATHS.has(normalizePiscinePath(path));
+}
+
+export function isModulePiscinePath(path: string | null | undefined): boolean {
+  return normalizePiscinePath(path).startsWith(`${OUJDA_MODULE_PATH}/`);
+}
+
+export function isExcludedPiscineEvent(event: {
+  id?: number | string | null;
+  path?: string | null;
+  startDate?: string | null;
+  endDate?: string | null;
+  startAt?: string | null;
+  endAt?: string | null;
+}): boolean {
+  const normPath = normalizePiscinePath(event?.path);
+  if (!normPath) return true;
+
+  if (normPath.startsWith("/discovery-track/") || normPath.includes("/discovery-track/")) {
+    return true;
+  }
+
+  if (!isModulePiscinePath(normPath) && !isGoSelectionPath(normPath)) {
+    return true;
+  }
+
+  const startRaw = event?.startDate ?? event?.startAt ?? null;
+  const endRaw = event?.endDate ?? event?.endAt ?? null;
+  if (startRaw && endRaw) {
+    const startMs = Date.parse(startRaw);
+    const endMs = Date.parse(endRaw);
+    if (Number.isFinite(startMs) && Number.isFinite(endMs) && endMs - startMs < MIN_PISCINE_DURATION_MS) {
+      return true;
+    }
+  }
+
+  return false;
+}
+
+export function getPiscineFamilyKey(path: string | null | undefined): string {
+  const normPath = normalizePiscinePath(path);
+  if (!normPath) return "";
+  if (isGoSelectionPath(normPath)) return "go";
+  return normPath;
 }
 
 export function resolveModuleEventId(
@@ -164,7 +348,7 @@ export function parseVerifiedLevel(raw: unknown): number | null {
 
 export function findPiscinePassRuleByEventId(
   eventId: number | null | undefined,
-  thresholds: Readonly<Record<number, PiscinePassRule | null>> = PISCINE_STATUS_CONFIG.byEventId
+  thresholds: Readonly<Record<number, PiscinePassRule | null>> = PISCINE_RULES.byEventId
 ): PiscinePassRule | null {
   if (typeof eventId !== "number" || !Number.isInteger(eventId) || eventId <= 0) {
     return null;
@@ -181,8 +365,8 @@ export function findPiscinePassRule(params: {
     byEventId?: Readonly<Record<number, PiscinePassRule | null>>;
   };
 }): PiscinePassRule | null {
-  const byEventId = params.config?.byEventId ?? PISCINE_STATUS_CONFIG.byEventId;
-  const byPath = params.config?.byPath ?? PISCINE_STATUS_CONFIG.byPath;
+  const byEventId = params.config?.byEventId ?? PISCINE_RULES.byEventId;
+  const byPath = params.config?.byPath ?? PISCINE_RULES.byPath;
 
   let rule: PiscinePassRule | null = null;
   if (
@@ -196,13 +380,15 @@ export function findPiscinePassRule(params: {
     const normPath = normalizePiscinePath(params.path);
     if (normPath && Object.prototype.hasOwnProperty.call(byPath, normPath)) {
       rule = byPath[normPath] ?? null;
+    } else if (isGoSelectionPath(normPath)) {
+      rule = GO_SELECTION_RULE;
     }
   }
 
   if (!rule) return null;
 
   if (
-    rule.mode !== "eventLevel" &&
+    rule.mode !== "piscineLevel" &&
     typeof params.moduleEventIdOverride === "number" &&
     Number.isInteger(params.moduleEventIdOverride) &&
     params.moduleEventIdOverride > 0
@@ -244,6 +430,95 @@ export function getEditionTimeState(params: {
   return "unknown";
 }
 
+export function hasSignificantModuleOverlap(
+  target: EditionSummaryInput,
+  allEditions: ReadonlyArray<EditionSummaryInput>
+): boolean {
+  if (!isModulePiscinePath(target.path)) return false;
+  const startMs = target.startDate ? Date.parse(target.startDate) : Number.NaN;
+  const endMs = target.endDate ? Date.parse(target.endDate) : Number.NaN;
+  if (!Number.isFinite(startMs) || !Number.isFinite(endMs) || endMs <= startMs) {
+    return false;
+  }
+  const targetDuration = endMs - startMs;
+
+  for (const other of allEditions) {
+    if (other.eventId === target.eventId) continue;
+    if (isExcludedPiscineEvent({ id: other.eventId, path: other.path, startDate: other.startDate, endDate: other.endDate })) {
+      continue;
+    }
+    if (!isModulePiscinePath(other.path)) continue;
+    const oStart = other.startDate ? Date.parse(other.startDate) : Number.NaN;
+    const oEnd = other.endDate ? Date.parse(other.endDate) : Number.NaN;
+    if (!Number.isFinite(oStart) || !Number.isFinite(oEnd) || oEnd <= oStart) continue;
+
+    const overlapStart = Math.max(startMs, oStart);
+    const overlapEnd = Math.min(endMs, oEnd);
+    const overlapMs = overlapEnd - overlapStart;
+    if (overlapMs > 0 && overlapMs / targetDuration > 0.5) {
+      return true;
+    }
+  }
+  return false;
+}
+
+export function detectWidestGap(
+  values: ReadonlyArray<number | null | undefined>,
+  options?: { minGapWidth?: number }
+): GapBoundary | null {
+  const minGapWidth = options?.minGapWidth ?? 2;
+  const unique = Array.from(
+    new Set(
+      values.filter((v): v is number => typeof v === "number" && Number.isFinite(v))
+    )
+  ).sort((a, b) => a - b);
+
+  if (unique.length < 2) return null;
+
+  let bestGap: GapBoundary | null = null;
+  let tied = false;
+
+  for (let i = 0; i < unique.length - 1; i += 1) {
+    const prev = unique[i];
+    const next = unique[i + 1];
+    const width = next - prev;
+    if (width < minGapWidth) continue;
+    if (!bestGap || width > bestGap.gapWidth) {
+      bestGap = { failMax: prev, passMin: next, gapWidth: width };
+      tied = false;
+    } else if (width === bestGap.gapWidth) {
+      tied = true;
+    }
+  }
+
+  if (!bestGap || tied) return null;
+  return bestGap;
+}
+
+export function computeModuleDelta(
+  startSnapshot: PiscineSnapshotRow | null | undefined,
+  finalSnapshot: PiscineSnapshotRow | null | undefined
+): number | null {
+  const startLvl = parseVerifiedLevel(startSnapshot?.moduleLevel);
+  const finalLvl = parseVerifiedLevel(finalSnapshot?.moduleLevel);
+  if (startLvl === null || finalLvl === null) return null;
+  return finalLvl - startLvl;
+}
+
+export function isBaselineShifted(
+  values: ReadonlyArray<number | null | undefined>,
+  rule: PiscinePassRule
+): boolean {
+  if (typeof rule.minPassLevel !== "number") return false;
+  const nums = values.filter((v): v is number => typeof v === "number" && Number.isFinite(v));
+  if (nums.length < 2) return false;
+  const op = rule.operator ?? "gte";
+  const allPass = nums.every((v) => (op === "gte" ? v >= rule.minPassLevel! : v > rule.minPassLevel!));
+  const failBound = typeof rule.failMaxLevel === "number" ? rule.failMaxLevel : rule.minPassLevel - 1;
+  const allFail = nums.every((v) => v <= failBound);
+  return allPass || allFail;
+}
+
 export function findLaterAttemptEventId(params: {
   login: string;
   currentEventId: number;
@@ -253,10 +528,11 @@ export function findLaterAttemptEventId(params: {
   enrollmentsByEventId:
     | Readonly<Record<number, ReadonlyArray<string> | ReadonlySet<string>>>
     | ReadonlyMap<number, ReadonlySet<string>>;
+  nowMs?: number;
 }): number | null {
   const loginKey = normalizePiscineLogin(params.login);
-  const targetPath = normalizePiscinePath(params.currentPath);
-  if (!loginKey || !targetPath) return null;
+  const targetFamily = getPiscineFamilyKey(params.currentPath);
+  if (!loginKey || !targetFamily) return null;
 
   const currentEdition = params.allEditions.find((e) => e.eventId === params.currentEventId);
   const curStartRaw = params.currentStartDate ?? currentEdition?.startDate ?? null;
@@ -277,7 +553,24 @@ export function findLaterAttemptEventId(params: {
 
   for (const ed of params.allEditions) {
     if (ed.eventId === params.currentEventId) continue;
-    if (normalizePiscinePath(ed.path) !== targetPath) continue;
+    if (
+      isExcludedPiscineEvent({
+        id: ed.eventId,
+        path: ed.path,
+        startDate: ed.startDate,
+        endDate: ed.endDate,
+      })
+    ) {
+      continue;
+    }
+    if (getPiscineFamilyKey(ed.path) !== targetFamily) continue;
+
+    const timeState = getEditionTimeState({
+      startDate: ed.startDate,
+      endDate: ed.endDate,
+      nowMs: params.nowMs,
+    });
+    if (timeState === "upcoming") continue;
 
     const edStartMs = ed.startDate ? Date.parse(ed.startDate) : Number.NaN;
     const isLater =
@@ -336,7 +629,7 @@ export function isRootPiscineVerdictRecord(
 }
 
 export function resolvePiscineStatus(input: ResolvePiscineStatusInput): PiscineStatusResolution {
-  // 1. Time state guard before evaluating pass/fail on any edition
+  // 1. Time state guard
   const timeState = getEditionTimeState({
     startDate: input.startDate,
     endDate: input.endDate,
@@ -347,6 +640,7 @@ export function resolvePiscineStatus(input: ResolvePiscineStatusInput): PiscineS
     return {
       status: "upcoming",
       source: "event",
+      method: "time_guard",
       reason: input.startDate
         ? `Upcoming edition (starts ${formatIsoDay(input.startDate)})`
         : "Upcoming edition",
@@ -357,33 +651,15 @@ export function resolvePiscineStatus(input: ResolvePiscineStatusInput): PiscineS
     return {
       status: "in_progress",
       source: "event",
+      method: "time_guard",
       reason: input.endDate
         ? `Edition in progress (ends ${formatIsoDay(input.endDate)})`
         : "Edition in progress",
     };
   }
 
-  // 2. Per-edition / per-path rule lookup (unconfigured non-Rust piscines stay unknown)
-  const rule = findPiscinePassRule({
-    eventId: input.eventId,
-    path: input.path,
-    moduleEventIdOverride: input.moduleEventId,
-    config: input.config,
-  });
-
-  if (!rule) {
-    return {
-      status: "unknown",
-      source: "none",
-      reason: input.eventId
-        ? `No pass threshold configured for event ${input.eventId}`
-        : "No pass threshold configured for this piscine",
-    };
-  }
-
-  // 3. Retake override for earlier editions when student retook the exact same path later
+  // 2. Cross-edition retake override
   if (
-    rule.detectRetakesByLaterEdition &&
     typeof input.supersededByEventId === "number" &&
     Number.isInteger(input.supersededByEventId) &&
     input.supersededByEventId > 0 &&
@@ -392,93 +668,182 @@ export function resolvePiscineStatus(input: ResolvePiscineStatusInput): PiscineS
     return {
       status: "failed",
       source: "event",
+      method: "retake",
       reason: `Retook in later edition (event ${input.supersededByEventId})`,
     };
   }
 
-  const effectiveEventId =
-    rule.mode === "eventLevel"
-      ? input.eventId
-      : rule.sourceEventId ?? OUJDA_MODULE_EVENT_ID;
-  const levelLabel = rule.mode === "eventLevel" ? "Piscine" : rule.sourceLabel ?? "Module";
+  const isLocked = Boolean(input.isSnapshotLocked && input.finalSnapshot);
+  const normPath = normalizePiscinePath(input.path);
+  const effectiveModuleEventId = input.moduleEventId ?? OUJDA_MODULE_EVENT_ID;
+  const rule = findPiscinePassRule({
+    eventId: input.eventId,
+    path: normPath,
+    moduleEventIdOverride: effectiveModuleEventId,
+    config: input.config,
+  });
 
-  // 4. Module membership mode (used only when verified for a track)
-  if (rule.mode === "moduleMembership") {
+  // 3. Go selection piscines (outside /oujda/module/)
+  if (isGoSelectionPath(normPath) || rule?.mode === "moduleMembership") {
+    if (isLocked) {
+      const enrolled =
+        input.finalSnapshot?.moduleLevel !== null && input.finalSnapshot?.moduleLevel !== undefined;
+      return {
+        status: enrolled ? "passed" : "failed",
+        source: "snapshot",
+        method: "module_membership",
+        reason: enrolled
+          ? `Locked snapshot: enrolled in ${OUJDA_MODULE_PATH} (event ${effectiveModuleEventId})`
+          : `Locked snapshot: not in ${OUJDA_MODULE_PATH} (event ${effectiveModuleEventId})`,
+      };
+    }
+
     if (input.hasModuleEntry === undefined && input.moduleLevel === undefined) {
       return {
         status: "unknown",
         source: "none",
-        reason: `Module membership unavailable (event ${effectiveEventId})`,
+        method: "module_membership",
+        reason: `Module membership unavailable (event ${effectiveModuleEventId})`,
       };
     }
-    const enrolled = Boolean(input.hasModuleEntry ?? (parseVerifiedLevel(input.moduleLevel) !== null));
+    const enrolled = Boolean(input.hasModuleEntry ?? parseVerifiedLevel(input.moduleLevel) !== null);
     return {
       status: enrolled ? "passed" : "failed",
       source: "level",
+      method: "module_membership",
       reason: enrolled
-        ? `Enrolled in ${OUJDA_MODULE_PATH} (event ${effectiveEventId})`
-        : `Not enrolled in ${OUJDA_MODULE_PATH} (event ${effectiveEventId})`,
+        ? `Enrolled in ${OUJDA_MODULE_PATH} (event ${effectiveModuleEventId})`
+        : `Not in ${OUJDA_MODULE_PATH} (event ${effectiveModuleEventId})`,
     };
   }
 
-  // 5. Level threshold mode (moduleLevel or eventLevel)
-  const usesExternalSource = rule.mode === "moduleLevel";
-  const rawLevel = usesExternalSource ? input.moduleLevel : input.level;
-  const explicitFlag = usesExternalSource ? input.hasModuleLevel : input.hasLevel;
-  const verifiedLevel = parseVerifiedLevel(rawLevel);
-  const hasRealLevel =
-    explicitFlag !== undefined ? explicitFlag && verifiedLevel !== null : verifiedLevel !== null;
+  // 4. In-module sequential piscines with BOTH start AND final snapshots (no >50% overlap)
+  const delta = computeModuleDelta(input.startSnapshot, input.finalSnapshot);
+  if (isModulePiscinePath(normPath) && !input.hasSignificantOverlap && delta !== null) {
+    const startLvl = parseVerifiedLevel(input.startSnapshot?.moduleLevel)!;
+    const finalLvl = parseVerifiedLevel(input.finalSnapshot?.moduleLevel)!;
+    const signedDelta = delta >= 0 ? `+${delta}` : `${delta}`;
+    const reason = `Module ${startLvl} → ${finalLvl} (${signedDelta})`;
 
-  if (!hasRealLevel || verifiedLevel === null) {
+    if (input.deltaGap) {
+      if (delta <= input.deltaGap.failMax) {
+        return { status: "failed", source: "snapshot", method: "module_delta", reason, delta };
+      }
+      if (delta >= input.deltaGap.passMin) {
+        return { status: "passed", source: "snapshot", method: "module_delta", reason, delta };
+      }
+      return { status: "review", source: "snapshot", method: "module_delta", reason, delta };
+    }
+
+    if (delta <= 0) {
+      return { status: "failed", source: "snapshot", method: "module_delta", reason, delta };
+    }
+    if (delta >= 2) {
+      return { status: "passed", source: "snapshot", method: "module_delta", reason, delta };
+    }
+    return { status: "review", source: "snapshot", method: "module_delta", reason, delta };
+  }
+
+  // 5. Fallback: locked final snapshot if present, else live Hasura levels
+  const preferredMode: PiscineRuleMode =
+    rule?.mode ?? (input.hasSignificantOverlap ? "piscineLevel" : "moduleLevel");
+  const usesModuleLevel = preferredMode === "moduleLevel";
+
+  const snapshotLevel = usesModuleLevel
+    ? parseVerifiedLevel(input.finalSnapshot?.moduleLevel)
+    : parseVerifiedLevel(input.finalSnapshot?.piscineLevel);
+  const liveLevel = usesModuleLevel
+    ? parseVerifiedLevel(input.moduleLevel)
+    : parseVerifiedLevel(input.level);
+  const explicitFlag = usesModuleLevel ? input.hasModuleLevel : input.hasLevel;
+
+  const hasLiveLevel =
+    explicitFlag !== undefined ? explicitFlag && liveLevel !== null : liveLevel !== null;
+
+  const verifiedLevel = isLocked ? snapshotLevel : hasLiveLevel ? liveLevel : null;
+  const source: PiscineOutcomeSource = isLocked ? "snapshot" : "level";
+  const shortLabel = usesModuleLevel ? "module" : "piscine";
+  const levelLabel = usesModuleLevel ? "Module" : "Piscine";
+  const effectiveEventId = usesModuleLevel ? effectiveModuleEventId : input.eventId ?? null;
+
+  if (verifiedLevel === null) {
     return {
       status: "unknown",
       source: "none",
+      method: "unknown",
       reason: effectiveEventId
         ? `${levelLabel} level unavailable for this student (event ${effectiveEventId})`
         : `${levelLabel} level unavailable for this student`,
+      delta,
     };
   }
 
-  if (typeof rule.minPassLevel !== "number") {
+  const shouldUseAutoGap =
+    Boolean(input.autoGap) && (!rule || Boolean(input.useAutoGapOnShiftedBaseline));
+
+  if (shouldUseAutoGap && input.autoGap) {
+    const gapLabel = `Auto-detected gap (levels ${input.autoGap.failMax}–${input.autoGap.passMin})`;
+    const reason = isLocked ? `Locked snapshot: ${gapLabel}` : gapLabel;
+    if (verifiedLevel <= input.autoGap.failMax) {
+      return { status: "failed", source, method: "auto_gap", reason, delta };
+    }
+    if (verifiedLevel >= input.autoGap.passMin) {
+      return { status: "passed", source, method: "auto_gap", reason, delta };
+    }
+    return { status: "review", source, method: "auto_gap", reason, delta };
+  }
+
+  if (!rule || typeof rule.minPassLevel !== "number") {
     return {
       status: "unknown",
       source: "none",
-      reason: `No pass threshold configured for event ${effectiveEventId}`,
+      method: "unknown",
+      reason: input.eventId
+        ? `No unambiguous threshold for event ${input.eventId}`
+        : "No unambiguous threshold for this piscine",
+      delta,
     };
   }
 
+  const method: PiscineResolutionMethod = isLocked ? "locked_baseline" : "baseline";
   const op = rule.operator ?? "gte";
   const passed = op === "gte" ? verifiedLevel >= rule.minPassLevel : verifiedLevel > rule.minPassLevel;
+
   if (passed) {
     const cmp = op === "gte" ? "≥" : ">";
-    return {
-      status: "passed",
-      source: "level",
-      reason: `${levelLabel} level ${verifiedLevel} ${cmp} ${rule.minPassLevel} (event ${effectiveEventId})`,
-    };
+    const reason = isLocked
+      ? `Locked snapshot: ${shortLabel} ${verifiedLevel} ${cmp} ${rule.minPassLevel}`
+      : effectiveEventId
+      ? `${levelLabel} level ${verifiedLevel} ${cmp} ${rule.minPassLevel} (event ${effectiveEventId})`
+      : `${levelLabel} level ${verifiedLevel} ${cmp} ${rule.minPassLevel}`;
+    return { status: "passed", source, method, reason, delta };
   }
 
   if (typeof rule.failMaxLevel === "number") {
     if (verifiedLevel <= rule.failMaxLevel) {
-      return {
-        status: "failed",
-        source: "level",
-        reason: `${levelLabel} level ${verifiedLevel} ≤ ${rule.failMaxLevel} (event ${effectiveEventId})`,
-      };
+      const reason = isLocked
+        ? `Locked snapshot: ${shortLabel} ${verifiedLevel} ≤ ${rule.failMaxLevel}`
+        : effectiveEventId
+        ? `${levelLabel} level ${verifiedLevel} ≤ ${rule.failMaxLevel} (event ${effectiveEventId})`
+        : `${levelLabel} level ${verifiedLevel} ≤ ${rule.failMaxLevel}`;
+      return { status: "failed", source, method, reason, delta };
     }
-    return {
-      status: "review",
-      source: "level",
-      reason: `${levelLabel} level ${verifiedLevel} needs review (${rule.failMaxLevel} < ${verifiedLevel} < ${rule.minPassLevel}, event ${effectiveEventId})`,
-    };
+    const low = rule.failMaxLevel + 1;
+    const high = op === "gte" ? rule.minPassLevel - 1 : rule.minPassLevel;
+    const rangeLabel = low === high ? `${low}` : `${low}–${high}`;
+    const reason = isLocked
+      ? `Locked snapshot: ${shortLabel} ${verifiedLevel} in review range (${rangeLabel})`
+      : `${levelLabel} level ${verifiedLevel} in review range (${rangeLabel})`;
+    return { status: "review", source, method, reason, delta };
   }
 
   const cmp = op === "gte" ? "<" : "≤";
-  return {
-    status: "failed",
-    source: "level",
-    reason: `${levelLabel} level ${verifiedLevel} ${cmp} ${rule.minPassLevel} (event ${effectiveEventId})`,
-  };
+  const reason = isLocked
+    ? `Locked snapshot: ${shortLabel} ${verifiedLevel} ${cmp} ${rule.minPassLevel}`
+    : effectiveEventId
+    ? `${levelLabel} level ${verifiedLevel} ${cmp} ${rule.minPassLevel} (event ${effectiveEventId})`
+    : `${levelLabel} level ${verifiedLevel} ${cmp} ${rule.minPassLevel}`;
+  return { status: "failed", source, method, reason, delta };
 }
 
 export interface PiscineStatusBadgeStyle {

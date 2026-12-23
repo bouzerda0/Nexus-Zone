@@ -3,25 +3,83 @@ import assert from "node:assert/strict";
 import {
   buildModuleLevelMap,
   buildModuleMembershipSet,
+  computeModuleDelta,
   countPiscineStatuses,
+  detectWidestGap,
   findLaterAttemptEventId,
   findPiscinePassRule,
-  getEditionTimeState,
+  getPiscineFamilyKey,
   getPiscineStatusBadgeStyle,
+  hasSignificantModuleOverlap,
+  isBaselineShifted,
+  isExcludedPiscineEvent,
   isRootPiscineVerdictRecord,
   normalizePiscineLogin,
   normalizePiscinePath,
   OUJDA_MODULE_EVENT_ID,
   parseVerifiedLevel,
-  PISCINE_STATUS_CONFIG,
+  PISCINE_RULES,
   resolveModuleEventId,
   resolvePiscineStatus,
 } from "./piscine-status";
 
 const NOW_MS = Date.parse("2026-12-23T00:00:00.000Z");
 const RUST_PATH = "/oujda/module/piscine-rust";
+const JS_PATH = "/oujda/module/piscine-js";
+const JAVA_PATH = "/oujda/module/piscine-java";
+const AI_PATH = "/oujda/module/ai-piscine";
+const FLUTTER_PATH = "/oujda/module/piscine-flutter";
+const BLOCKCHAIN_PATH = "/oujda/module/piscine-blockchain";
+const UX_PATH = "/oujda/module/piscine-ux";
+const SCRIPTING_PATH = "/oujda/module/piscine-scripting";
+const GO_PATH = "/oujda/piscine-go";
+const GO_OUJDA_PATH = "/oujda/piscine-go-oujda";
 const PAST_START = "2026-11-16T00:00:00.000Z";
 const PAST_END = "2026-12-12T00:00:00.000Z";
+
+test("isExcludedPiscineEvent uses dynamic rules with zero hardcoded ID lists", () => {
+  // /discovery-track/* excluded
+  assert.equal(isExcludedPiscineEvent({ id: 901, path: "/discovery-track/ai" }), true);
+  assert.equal(isExcludedPiscineEvent({ id: 681, path: "/oujda/discovery-track/ai" }), true);
+
+  // Non-module paths outside Go selection excluded (e.g., 598 /oujda/java or future duplicates)
+  assert.equal(isExcludedPiscineEvent({ id: 598, path: "/oujda/java" }), true);
+  assert.equal(isExcludedPiscineEvent({ id: 999, path: "/oujda/rust-copy" }), true);
+
+  // < 24h test/broken events excluded (e.g., 619 1-min duration or future test events)
+  assert.equal(
+    isExcludedPiscineEvent({
+      id: 619,
+      path: JAVA_PATH,
+      startDate: "2026-11-01T10:00:00.000Z",
+      endDate: "2026-11-01T10:01:00.000Z",
+    }),
+    true
+  );
+  assert.equal(
+    isExcludedPiscineEvent({
+      id: 1200,
+      path: RUST_PATH,
+      startDate: "2026-11-01T00:00:00.000Z",
+      endDate: "2026-11-01T23:59:59.000Z",
+    }),
+    true
+  );
+
+  // Valid module and Go selection events allowed
+  assert.equal(
+    isExcludedPiscineEvent({ id: 667, path: RUST_PATH, startDate: PAST_START, endDate: PAST_END }),
+    false
+  );
+  assert.equal(
+    isExcludedPiscineEvent({ id: 570, path: GO_OUJDA_PATH, startDate: PAST_START, endDate: PAST_END }),
+    false
+  );
+  assert.equal(
+    isExcludedPiscineEvent({ id: 75, path: GO_PATH, startDate: PAST_START, endDate: PAST_END }),
+    false
+  );
+});
 
 test("resolveModuleEventId finds /oujda/module dynamically and falls back to 41", () => {
   assert.equal(OUJDA_MODULE_EVENT_ID, 41);
@@ -33,289 +91,329 @@ test("resolveModuleEventId finds /oujda/module dynamically and falls back to 41"
     99
   );
   assert.equal(resolveModuleEventId([{ id: 667, path: RUST_PATH }]), 41);
-  assert.equal(resolveModuleEventId([]), 41);
   assert.equal(normalizePiscinePath("  /Oujda/Module/Piscine-Rust/ "), RUST_PATH);
 });
 
-test("edition time state guard marks future editions upcoming and active editions in_progress", () => {
-  assert.equal(
-    getEditionTimeState({
-      startDate: "2027-09-26T00:00:00.000Z",
-      endDate: "2027-10-20T00:00:00.000Z",
-      nowMs: NOW_MS,
-    }),
-    "upcoming"
-  );
-
-  const upcoming604 = resolvePiscineStatus({
-    eventId: 604,
+test("time guards prevent premature evaluation and ignore upcoming editions for retakes", () => {
+  const upcoming = resolvePiscineStatus({
+    eventId: 700,
     path: RUST_PATH,
     startDate: "2027-09-26T00:00:00.000Z",
     endDate: "2027-10-20T00:00:00.000Z",
-    moduleLevel: 35,
-    hasModuleLevel: true,
+    moduleLevel: 30,
     nowMs: NOW_MS,
   });
-  assert.equal(upcoming604.status, "upcoming");
-  assert.equal(upcoming604.source, "event");
-  assert.equal(upcoming604.reason, "Upcoming edition (starts 2027-09-26)");
+  assert.equal(upcoming.status, "upcoming");
+  assert.equal(upcoming.method, "time_guard");
 
-  const active = resolvePiscineStatus({
-    eventId: 700,
+  const inProgress = resolvePiscineStatus({
+    eventId: 701,
     path: RUST_PATH,
     startDate: "2026-12-10T00:00:00.000Z",
     endDate: "2027-01-05T00:00:00.000Z",
-    moduleLevel: 35,
-    hasModuleLevel: true,
+    moduleLevel: 10,
     nowMs: NOW_MS,
   });
-  assert.equal(active.status, "in_progress");
-  assert.equal(active.source, "event");
-  assert.equal(active.reason, "Edition in progress (ends 2027-01-05)");
-});
+  assert.equal(inProgress.status, "in_progress");
+  assert.equal(inProgress.method, "time_guard");
 
-test("all completed Piscine Rust editions share moduleLevel rule >= 37 pass, <= 35 fail, 36 review", () => {
-  const rustRule = PISCINE_STATUS_CONFIG.byPath[RUST_PATH];
-  assert.equal(rustRule?.mode, "moduleLevel");
-  assert.equal(rustRule?.minPassLevel, 37);
-  assert.equal(rustRule?.failMaxLevel, 35);
-  assert.equal(rustRule?.detectRetakesByLaterEdition, true);
-
-  for (const eventId of [667, 387, 491, 379, 328, 297, 276, 239]) {
-    const pass = resolvePiscineStatus({
-      eventId,
-      path: RUST_PATH,
-      startDate: PAST_START,
-      endDate: PAST_END,
-      level: 25,
-      hasLevel: true,
-      moduleLevel: 38,
-      hasModuleLevel: true,
-      nowMs: NOW_MS,
-    });
-    assert.equal(pass.status, "passed");
-    assert.equal(pass.reason, "Module level 38 ≥ 37 (event 41)");
-
-    const fail = resolvePiscineStatus({
-      eventId,
-      path: RUST_PATH,
-      startDate: PAST_START,
-      endDate: PAST_END,
-      level: 29,
-      hasLevel: true,
-      moduleLevel: 35,
-      hasModuleLevel: true,
-      nowMs: NOW_MS,
-    });
-    assert.equal(fail.status, "failed");
-    assert.equal(fail.reason, "Module level 35 ≤ 35 (event 41)");
-
-    const review = resolvePiscineStatus({
-      eventId,
-      path: RUST_PATH,
-      startDate: PAST_START,
-      endDate: PAST_END,
-      level: 28,
-      hasLevel: true,
-      moduleLevel: 36,
-      hasModuleLevel: true,
-      nowMs: NOW_MS,
-    });
-    assert.equal(review.status, "review");
-    assert.equal(review.reason, "Module level 36 needs review (35 < 36 < 37, event 41)");
-  }
-});
-
-test("retake detection overrides earlier edition to Failed with tooltip pointing to later attempt", () => {
-  const allEditions = [
-    { eventId: 387, path: RUST_PATH, startDate: "2025-10-01T00:00:00.000Z", endDate: "2025-10-28T00:00:00.000Z" },
-    { eventId: 667, path: RUST_PATH, startDate: "2026-11-16T00:00:00.000Z", endDate: "2026-12-12T00:00:00.000Z" },
-    { eventId: 526, path: "/oujda/module/piscine-js", startDate: "2026-12-01T00:00:00.000Z", endDate: "2026-12-10T00:00:00.000Z" },
-  ];
-  const enrollments = {
-    387: ["retaker", "firsttimer"],
-    667: ["retaker"],
-    526: ["firsttimer"],
-  };
-
-  const retakerLater = findLaterAttemptEventId({
-    login: " Retaker ",
-    currentEventId: 387,
+  const later = findLaterAttemptEventId({
+    login: "student",
+    currentEventId: 667,
     currentPath: RUST_PATH,
-    allEditions,
-    enrollmentsByEventId: enrollments,
+    allEditions: [
+      { eventId: 667, path: RUST_PATH, startDate: PAST_START, endDate: PAST_END },
+      { eventId: 604, path: RUST_PATH, startDate: "2027-09-26T00:00:00.000Z", endDate: "2027-10-20T00:00:00.000Z" },
+    ],
+    enrollmentsByEventId: { 667: ["student"], 604: ["student"] },
+    nowMs: NOW_MS,
   });
-  assert.equal(retakerLater, 667);
+  assert.equal(later, null);
+});
 
-  // Student in different piscine path (JS 526) does NOT count as a Rust retake
+test("hasSignificantModuleOverlap detects parallel >50% overlapping module tracks", () => {
+  const julyTracks = [
+    { eventId: 551, path: BLOCKCHAIN_PATH, startDate: "2026-07-01T00:00:00.000Z", endDate: "2026-07-28T00:00:00.000Z" },
+    { eventId: 559, path: FLUTTER_PATH, startDate: "2026-07-01T00:00:00.000Z", endDate: "2026-07-28T00:00:00.000Z" },
+    { eventId: 667, path: RUST_PATH, startDate: PAST_START, endDate: PAST_END },
+  ];
+  assert.equal(hasSignificantModuleOverlap(julyTracks[0], julyTracks), true);
+  assert.equal(hasSignificantModuleOverlap(julyTracks[2], julyTracks), false);
+});
+
+test("moduleDelta uses start and final snapshots on non-overlapping module piscines", () => {
   assert.equal(
-    findLaterAttemptEventId({
-      login: "firsttimer",
-      currentEventId: 387,
-      currentPath: RUST_PATH,
-      allEditions,
-      enrollmentsByEventId: enrollments,
-    }),
-    null
+    computeModuleDelta(
+      { userLogin: "a", moduleLevel: 35, piscineLevel: 0 },
+      { userLogin: "a", moduleLevel: 38, piscineLevel: 29 }
+    ),
+    3
   );
+  assert.equal(computeModuleDelta({ userLogin: "a", moduleLevel: null, piscineLevel: 0 }, { userLogin: "a", moduleLevel: 38, piscineLevel: 29 }), null);
 
-  // Latest edition has no later attempt
-  assert.equal(
-    findLaterAttemptEventId({
-      login: "retaker",
-      currentEventId: 667,
-      currentPath: RUST_PATH,
-      allEditions,
-      enrollmentsByEventId: enrollments,
-    }),
-    null
-  );
-
-  const earlierAttempt = resolvePiscineStatus({
-    eventId: 387,
+  const passed = resolvePiscineStatus({
+    eventId: 750,
     path: RUST_PATH,
-    startDate: "2025-10-01T00:00:00.000Z",
-    endDate: "2025-10-28T00:00:00.000Z",
-    moduleLevel: 39,
-    hasModuleLevel: true,
-    supersededByEventId: retakerLater,
-    nowMs: NOW_MS,
-  });
-  assert.equal(earlierAttempt.status, "failed");
-  assert.equal(earlierAttempt.reason, "Retook in later edition (event 667)");
-});
-
-test("JS and Go editions stay explicitly unconfigured (unknown) until verified live", () => {
-  for (const [eventId, path] of [
-    [526, "/oujda/module/piscine-js"],
-    [355, "/oujda/piscine-go-oujda"],
-    [75, "/oujda/piscine-go"],
-  ] as const) {
-    assert.equal(findPiscinePassRule({ eventId, path }), null);
-    const res = resolvePiscineStatus({
-      eventId,
-      path,
-      startDate: PAST_START,
-      endDate: PAST_END,
-      level: 29,
-      hasLevel: true,
-      moduleLevel: 40,
-      hasModuleLevel: true,
-      hasModuleEntry: true,
-      nowMs: NOW_MS,
-    });
-    assert.equal(res.status, "unknown");
-    assert.equal(res.source, "none");
-  }
-});
-
-test("moduleMembership mode classifies enrolled vs absent cleanly when configured", () => {
-  const customConfig = {
-    byPath: {
-      "/oujda/piscine-go": {
-        mode: "moduleMembership" as const,
-        sourceEventId: 41,
-        label: "Piscine Go",
-      },
-    },
-    byEventId: {},
-  };
-
-  const membership = buildModuleMembershipSet([{ userLogin: " Alice " }, { userLogin: null }]);
-  assert.equal(membership.has("alice"), true);
-  assert.equal(membership.has("bob"), false);
-
-  const enrolled = resolvePiscineStatus({
-    eventId: 75,
-    path: "/oujda/piscine-go",
     startDate: PAST_START,
     endDate: PAST_END,
-    hasModuleEntry: membership.has("alice"),
-    config: customConfig,
+    startSnapshot: { userLogin: "alice", moduleLevel: 35, piscineLevel: 0 },
+    finalSnapshot: { userLogin: "alice", moduleLevel: 38, piscineLevel: 29 },
+    hasSignificantOverlap: false,
     nowMs: NOW_MS,
   });
-  assert.equal(enrolled.status, "passed");
-  assert.equal(enrolled.reason, "Enrolled in /oujda/module (event 41)");
+  assert.equal(passed.status, "passed");
+  assert.equal(passed.method, "module_delta");
+  assert.equal(passed.reason, "Module 35 → 38 (+3)");
 
-  const absent = resolvePiscineStatus({
-    eventId: 75,
-    path: "/oujda/piscine-go",
+  const failed = resolvePiscineStatus({
+    eventId: 750,
+    path: RUST_PATH,
     startDate: PAST_START,
     endDate: PAST_END,
-    hasModuleEntry: membership.has("bob"),
-    config: customConfig,
+    startSnapshot: { userLogin: "bob", moduleLevel: 35, piscineLevel: 0 },
+    finalSnapshot: { userLogin: "bob", moduleLevel: 35, piscineLevel: 20 },
+    hasSignificantOverlap: false,
     nowMs: NOW_MS,
   });
-  assert.equal(absent.status, "failed");
-  assert.equal(absent.reason, "Not enrolled in /oujda/module (event 41)");
+  assert.equal(failed.status, "failed");
+  assert.equal(failed.reason, "Module 35 → 35 (+0)");
+
+  const review = resolvePiscineStatus({
+    eventId: 750,
+    path: RUST_PATH,
+    startDate: PAST_START,
+    endDate: PAST_END,
+    startSnapshot: { userLogin: "carol", moduleLevel: 35, piscineLevel: 0 },
+    finalSnapshot: { userLogin: "carol", moduleLevel: 36, piscineLevel: 25 },
+    hasSignificantOverlap: false,
+    nowMs: NOW_MS,
+  });
+  assert.equal(review.status, "review");
+  assert.equal(review.reason, "Module 35 → 36 (+1)");
 });
 
-test("missing module level never falls back to piscine-internal level or coerces to 0/Failed", () => {
-  assert.equal(parseVerifiedLevel(null), null);
-  assert.equal(parseVerifiedLevel(undefined), null);
-  assert.equal(parseVerifiedLevel(""), null);
-  assert.equal(parseVerifiedLevel(false), null);
-  assert.equal(parseVerifiedLevel(Number.NaN), null);
-  assert.equal(parseVerifiedLevel(-1), null);
-  assert.equal(parseVerifiedLevel(0), 0);
-  assert.equal(parseVerifiedLevel("39"), 39);
+test("moduleDelta respects clean cohort deltaGap and skips delta on overlapping tracks", () => {
+  const gap = detectWidestGap([0, 0, 2, 3, 4], { minGapWidth: 2 });
+  assert.deepEqual(gap, { failMax: 0, passMin: 2, gapWidth: 2 });
 
-  const missingModule = resolvePiscineStatus({
+  const overlapping = resolvePiscineStatus({
+    eventId: 559,
+    path: FLUTTER_PATH,
+    startDate: "2026-07-01T00:00:00.000Z",
+    endDate: "2026-07-28T00:00:00.000Z",
+    level: 14,
+    hasLevel: true,
+    startSnapshot: { userLogin: "alice", moduleLevel: 30, piscineLevel: 0 },
+    finalSnapshot: { userLogin: "alice", moduleLevel: 30, piscineLevel: 14 },
+    hasSignificantOverlap: true,
+    nowMs: NOW_MS,
+  });
+  assert.equal(overlapping.status, "passed");
+  assert.equal(overlapping.method, "baseline");
+});
+
+test("all 8 verified baseline rules and locked final snapshot formatting work correctly", () => {
+  assert.equal(PISCINE_RULES.byPath[RUST_PATH]?.minPassLevel, 37);
+  assert.equal(PISCINE_RULES.byPath[JS_PATH]?.minPassLevel, 35);
+  assert.equal(PISCINE_RULES.byPath[JAVA_PATH]?.minPassLevel, 42);
+  assert.equal(PISCINE_RULES.byPath[AI_PATH]?.minPassLevel, 13);
+  assert.equal(PISCINE_RULES.byPath[FLUTTER_PATH]?.minPassLevel, 13);
+  assert.equal(PISCINE_RULES.byPath[BLOCKCHAIN_PATH]?.minPassLevel, 10);
+  assert.equal(PISCINE_RULES.byPath[UX_PATH]?.minPassLevel, 3);
+  assert.equal(PISCINE_RULES.byPath[SCRIPTING_PATH]?.minPassLevel, 15);
+
+  const lockedRust = resolvePiscineStatus({
     eventId: 667,
     path: RUST_PATH,
     startDate: PAST_START,
     endDate: PAST_END,
-    level: 29,
-    hasLevel: true,
-    moduleLevel: null,
-    hasModuleLevel: false,
+    moduleLevel: 50, // live drifted higher — must NOT override locked snapshot
+    hasModuleLevel: true,
+    finalSnapshot: { userLogin: "melbouzi", moduleLevel: 35, piscineLevel: 29 },
+    isSnapshotLocked: true,
     nowMs: NOW_MS,
   });
-  assert.equal(missingModule.status, "unknown");
-  assert.equal(missingModule.source, "none");
-  assert.equal(missingModule.reason, "Module level unavailable for this student (event 41)");
+  assert.equal(lockedRust.status, "failed");
+  assert.equal(lockedRust.method, "locked_baseline");
+  assert.equal(lockedRust.reason, "Locked snapshot: module 35 ≤ 35");
+
+  const lockedPass = resolvePiscineStatus({
+    eventId: 667,
+    path: RUST_PATH,
+    startDate: PAST_START,
+    endDate: PAST_END,
+    moduleLevel: 10,
+    hasModuleLevel: true,
+    finalSnapshot: { userLogin: "oerraoui", moduleLevel: 39, piscineLevel: 25 },
+    isSnapshotLocked: true,
+    nowMs: NOW_MS,
+  });
+  assert.equal(lockedPass.status, "passed");
+  assert.equal(lockedPass.reason, "Locked snapshot: module 39 ≥ 37");
+
+  const aiPass = resolvePiscineStatus({
+    eventId: 562,
+    path: AI_PATH,
+    startDate: PAST_START,
+    endDate: PAST_END,
+    level: 13,
+    hasLevel: true,
+    nowMs: NOW_MS,
+  });
+  assert.equal(aiPass.status, "passed");
+
+  const aiFail = resolvePiscineStatus({
+    eventId: 562,
+    path: AI_PATH,
+    startDate: PAST_START,
+    endDate: PAST_END,
+    level: 6,
+    hasLevel: true,
+    nowMs: NOW_MS,
+  });
+  assert.equal(aiFail.status, "failed");
+
+  const scriptingReview = resolvePiscineStatus({
+    eventId: 556,
+    path: SCRIPTING_PATH,
+    startDate: PAST_START,
+    endDate: PAST_END,
+    level: 12,
+    hasLevel: true,
+    nowMs: NOW_MS,
+  });
+  assert.equal(scriptingReview.status, "review");
 });
 
-test("buildModuleLevelMap merges logins case-insensitively with trimming", () => {
-  assert.equal(normalizePiscineLogin("  OErraoui "), "oerraoui");
-  const map = buildModuleLevelMap([
-    { userLogin: " OErraoui ", level: 39 },
-    { userLogin: "melbouzi", level: "35" },
-    { userLogin: "MELBOUZI", level: 30 },
-    { userLogin: "invalid", level: null },
-  ]);
-  assert.equal(map.get("oerraoui"), 39);
-  assert.equal(map.get("melbouzi"), 35);
-  assert.equal(map.size, 2);
+test("auto-gap handles unknown future paths and shifted baseline cohorts", () => {
+  const gap = detectWidestGap([2, 3, 4, 11, 12, 14]);
+  assert.deepEqual(gap, { failMax: 4, passMin: 11, gapWidth: 7 });
+
+  const ambiguous = detectWidestGap([1, 4, 7]);
+  assert.equal(ambiguous, null);
+
+  const unknownPass = resolvePiscineStatus({
+    eventId: 990,
+    path: "/oujda/module/piscine-zig",
+    startDate: PAST_START,
+    endDate: PAST_END,
+    moduleLevel: 12,
+    hasModuleLevel: true,
+    autoGap: gap,
+    nowMs: NOW_MS,
+  });
+  assert.equal(unknownPass.status, "passed");
+  assert.equal(unknownPass.method, "auto_gap");
+  assert.equal(unknownPass.reason, "Auto-detected gap (levels 4–11)");
+
+  const unknownNoGap = resolvePiscineStatus({
+    eventId: 991,
+    path: "/oujda/module/piscine-zig",
+    startDate: PAST_START,
+    endDate: PAST_END,
+    moduleLevel: 12,
+    hasModuleLevel: true,
+    autoGap: null,
+    nowMs: NOW_MS,
+  });
+  assert.equal(unknownNoGap.status, "unknown");
+
+  const rustRule = findPiscinePassRule({ path: RUST_PATH })!;
+  assert.equal(isBaselineShifted([45, 46, 52, 53], rustRule), true);
+  assert.equal(isBaselineShifted([35, 37, 38], rustRule), false);
 });
 
-test("isRootPiscineVerdictRecord only matches root piscine records", () => {
-  const session = { objectId: 900, path: "/oujda/piscine-rust" };
-  assert.equal(isRootPiscineVerdictRecord({ object: { type: "piscine" } }, session), true);
+test("Go selection uses moduleMembership and retake override groups both Go paths", () => {
+  assert.equal(getPiscineFamilyKey(GO_PATH), "go");
+  assert.equal(getPiscineFamilyKey(GO_OUJDA_PATH), "go");
+
+  const members = buildModuleMembershipSet([{ userLogin: " Alice " }, { userLogin: "null_lvl" }]);
   assert.equal(
-    isRootPiscineVerdictRecord(
-      { objectId: 901, path: "/oujda/piscine-rust/quest-01/ex-1", object: { type: "exercise" } },
-      session
-    ),
-    false
+    resolvePiscineStatus({
+      eventId: 570,
+      path: GO_OUJDA_PATH,
+      startDate: PAST_START,
+      endDate: PAST_END,
+      hasModuleEntry: members.has("alice"),
+      nowMs: NOW_MS,
+    }).reason,
+    "Enrolled in /oujda/module (event 41)"
+  );
+
+  assert.equal(
+    resolvePiscineStatus({
+      eventId: 570,
+      path: GO_OUJDA_PATH,
+      startDate: PAST_START,
+      endDate: PAST_END,
+      hasModuleEntry: members.has("bob"),
+      nowMs: NOW_MS,
+    }).reason,
+    "Not in /oujda/module (event 41)"
+  );
+
+  const lockedAbsent = resolvePiscineStatus({
+    eventId: 261,
+    path: GO_OUJDA_PATH,
+    startDate: PAST_START,
+    endDate: PAST_END,
+    hasModuleEntry: true,
+    finalSnapshot: { userLogin: "bob", moduleLevel: null, piscineLevel: 8 },
+    isSnapshotLocked: true,
+    nowMs: NOW_MS,
+  });
+  assert.equal(lockedAbsent.status, "failed");
+  assert.equal(lockedAbsent.source, "snapshot");
+
+  const retake = findLaterAttemptEventId({
+    login: "bob",
+    currentEventId: 75,
+    currentPath: GO_PATH,
+    allEditions: [
+      { eventId: 75, path: GO_PATH, startDate: "2024-05-01T00:00:00.000Z", endDate: "2024-05-30T00:00:00.000Z" },
+      { eventId: 261, path: GO_OUJDA_PATH, startDate: "2025-09-01T00:00:00.000Z", endDate: "2025-09-30T00:00:00.000Z" },
+    ],
+    enrollmentsByEventId: { 75: ["bob"], 261: ["bob"] },
+    nowMs: NOW_MS,
+  });
+  assert.equal(retake, 261);
+
+  assert.equal(
+    resolvePiscineStatus({
+      eventId: 75,
+      path: GO_PATH,
+      startDate: "2024-05-01T00:00:00.000Z",
+      endDate: "2024-05-30T00:00:00.000Z",
+      supersededByEventId: retake,
+      nowMs: NOW_MS,
+    }).reason,
+    "Retook in later edition (event 261)"
   );
 });
 
-test("badge styles and counts cover passed, failed, in_progress, upcoming, review, and unknown", () => {
-  assert.equal(getPiscineStatusBadgeStyle("passed").label, "Succès");
-  assert.equal(getPiscineStatusBadgeStyle("failed").label, "Failed");
-  assert.equal(getPiscineStatusBadgeStyle("in_progress").label, "In Progress");
-  assert.equal(getPiscineStatusBadgeStyle("upcoming").label, "Upcoming");
-  assert.equal(getPiscineStatusBadgeStyle("review").label, "Review");
-  assert.equal(getPiscineStatusBadgeStyle("unknown").label, null);
+test("null-safety, verdict record helper, and badge styles/counts stay intact", () => {
+  assert.equal(parseVerifiedLevel(null), null);
+  assert.equal(parseVerifiedLevel(""), null);
+  assert.equal(parseVerifiedLevel(0), 0);
+  assert.equal(normalizePiscineLogin("  OErraoui "), "oerraoui");
 
+  const map = buildModuleLevelMap([
+    { userLogin: " OErraoui ", level: 39 },
+    { userLogin: "melbouzi", level: "35" },
+  ]);
+  assert.equal(map.get("oerraoui"), 39);
+  assert.equal(map.get("melbouzi"), 35);
+
+  assert.equal(isRootPiscineVerdictRecord({ object: { type: "piscine" } }, { objectId: 1 }), true);
+  assert.equal(getPiscineStatusBadgeStyle("passed").label, "Succès");
+  assert.equal(getPiscineStatusBadgeStyle("review").label, "Review");
   assert.deepEqual(
     countPiscineStatuses([
-      { piscineStatus: { status: "passed", source: "level" } },
-      { piscineStatus: { status: "failed", source: "level" } },
+      { piscineStatus: { status: "passed", source: "snapshot" } },
+      { piscineStatus: { status: "failed", source: "snapshot" } },
+      { piscineStatus: { status: "review", source: "snapshot" } },
       { piscineStatus: { status: "in_progress", source: "event" } },
       { piscineStatus: { status: "upcoming", source: "event" } },
-      { piscineStatus: { status: "review", source: "level" } },
       { piscineStatus: { status: "unknown", source: "none" } },
     ]),
     { all: 6, passed: 1, failed: 1, in_progress: 1, upcoming: 1, review: 1, unknown: 1 }

@@ -8,6 +8,8 @@ import {
   CalendarClock,
   CheckCircle2,
   CircleDot,
+  Database,
+  Lock,
   Trophy,
   Search,
   ChevronDown,
@@ -166,6 +168,7 @@ function PiscineDetailPage() {
     allSessions: discovery?.allSessions,
     moduleEventId: discovery?.moduleEventId ?? null,
     moduleLevelsByLogin: discovery?.moduleLevelsByLogin ?? null,
+    moduleMemberLogins: discovery?.moduleMemberLogins ?? null,
     enrollmentsByEventId: discovery?.enrollmentsByEventId ?? null,
   });
 
@@ -578,7 +581,10 @@ function PiscineDetailPage() {
                 >
                   {catalogItem.sessions.map((s) => {
                     const edCounts = discovery?.editionStatusCounts?.[s.eventId];
-                    const dateRange = `${formatShortDate(s.startDate)}${s.endDate ? ` – ${formatShortDate(s.endDate)}` : ""}`;
+                    const monthYear = s.startDate
+                      ? new Date(s.startDate).toLocaleDateString(undefined, { month: "long", year: "numeric" })
+                      : "Unknown date";
+                    const isLocked = Boolean(discovery?.snapshotStatesByEventId?.[s.eventId]?.isLocked);
                     const stateTag =
                       s.status === "upcoming"
                         ? " · Upcoming"
@@ -587,9 +593,10 @@ function PiscineDetailPage() {
                         : edCounts && (edCounts.passed > 0 || edCounts.failed > 0)
                         ? ` · ${edCounts.passed}✓ / ${edCounts.failed}✗`
                         : "";
+                    const lockTag = isLocked ? " · Locked" : "";
                     return (
                       <option key={s.eventId} value={s.eventId}>
-                        {s.name} · {dateRange} · #{s.eventId} ({s.participantCount}){stateTag}
+                        {s.name} · {monthYear} · #{s.eventId} ({s.participantCount}){stateTag}{lockTag}
                       </option>
                     );
                   })}
@@ -782,6 +789,9 @@ function PiscineDetailPage() {
                 isFetching={detailsFetching}
                 peerLevelsRestricted={details.capabilities.peerLevelsAccessible === false}
                 showModuleLevel={details.participants.some((p) => p.moduleEventId != null)}
+                showModuleDelta={Boolean(details.hasModuleDelta)}
+                dataSourceLabel={details.dataSourceLabel}
+                isSnapshotLocked={Boolean(details.snapshotState?.isLocked)}
               />
             )}
           </motion.div>
@@ -1540,6 +1550,9 @@ function LeaderboardSection({
   isFetching,
   peerLevelsRestricted = false,
   showModuleLevel = false,
+  showModuleDelta = false,
+  dataSourceLabel,
+  isSnapshotLocked = false,
 }: {
   participants: PiscineParticipantRow[];
   search: string;
@@ -1563,6 +1576,9 @@ function LeaderboardSection({
   isFetching: boolean;
   peerLevelsRestricted?: boolean;
   showModuleLevel?: boolean;
+  showModuleDelta?: boolean;
+  dataSourceLabel?: "Locked snapshot" | "Module Δ snapshot" | "Auto-gap" | "Baseline" | "Live";
+  isSnapshotLocked?: boolean;
 }) {
   const hasKnownStatuses =
     statusCounts.passed > 0 ||
@@ -1764,6 +1780,24 @@ function LeaderboardSection({
                     <span className="opacity-80">{statusCounts.unknown}</span>
                   </button>
                 )}
+
+                {dataSourceLabel && (
+                  <span
+                    title={
+                      isSnapshotLocked
+                        ? "Frozen final snapshot stored in Neon"
+                        : `Classification source: ${dataSourceLabel}`
+                    }
+                    className="ml-auto inline-flex items-center gap-1 px-2 py-0.5 rounded-md text-[11px] font-medium border border-slate-200/80 dark:border-white/10 bg-white/50 dark:bg-slate-900/50 text-slate-500 dark:text-slate-400 whitespace-nowrap shrink-0"
+                  >
+                    {isSnapshotLocked ? (
+                      <Lock size={11} aria-hidden="true" />
+                    ) : (
+                      <Database size={11} aria-hidden="true" />
+                    )}
+                    <span>{dataSourceLabel}</span>
+                  </span>
+                )}
               </div>
 
               {peerLevelsRestricted && statusCounts.unknown > 0 && (
@@ -1815,6 +1849,11 @@ function LeaderboardSection({
                       onClick={() => onSortChange("moduleLevel")}
                     >
                       Module Lvl
+                    </th>
+                  )}
+                  {showModuleDelta && (
+                    <th className="py-3 px-2.5 sm:px-3 text-right whitespace-nowrap">
+                      Δ
                     </th>
                   )}
                   <th
@@ -1927,6 +1966,31 @@ function LeaderboardSection({
                       {showModuleLevel && (
                         <td className="py-2.5 px-2.5 sm:px-4 text-right font-semibold text-slate-900 dark:text-slate-100 whitespace-nowrap tabular-nums">
                           {row.moduleLevel !== null && row.moduleLevel !== undefined ? row.moduleLevel : "—"}
+                        </td>
+                      )}
+
+                      {showModuleDelta && (
+                        <td
+                          title={
+                            row.startModuleLevel !== null && row.startModuleLevel !== undefined && row.moduleLevel !== null && row.moduleLevel !== undefined
+                              ? `Module ${row.startModuleLevel} → ${row.moduleLevel}`
+                              : undefined
+                          }
+                          className={`py-2.5 px-2.5 sm:px-3 text-right font-semibold whitespace-nowrap tabular-nums ${
+                            row.moduleDelta === null || row.moduleDelta === undefined
+                              ? "text-slate-400 dark:text-slate-600"
+                              : row.moduleDelta >= 2
+                              ? "text-emerald-600 dark:text-emerald-400"
+                              : row.moduleDelta <= 0
+                              ? "text-rose-600 dark:text-rose-400"
+                              : "text-violet-600 dark:text-violet-400"
+                          }`}
+                        >
+                          {row.moduleDelta !== null && row.moduleDelta !== undefined
+                            ? row.moduleDelta >= 0
+                              ? `+${row.moduleDelta}`
+                              : `${row.moduleDelta}`
+                            : "—"}
                         </td>
                       )}
 
@@ -2078,8 +2142,28 @@ function LeaderboardSection({
                           <>
                             <div>
                               <dt className="text-slate-500 dark:text-slate-400">Module Level</dt>
-                              <dd className="font-semibold text-slate-900 dark:text-white tabular-nums">
-                                {row.moduleLevel !== null && row.moduleLevel !== undefined ? row.moduleLevel : "—"}
+                              <dd className="font-semibold text-slate-900 dark:text-white tabular-nums inline-flex items-center gap-1.5">
+                                <span>
+                                  {row.moduleLevel !== null && row.moduleLevel !== undefined ? row.moduleLevel : "—"}
+                                </span>
+                                {showModuleDelta && row.moduleDelta !== null && row.moduleDelta !== undefined && (
+                                  <span
+                                    title={
+                                      row.startModuleLevel !== null && row.startModuleLevel !== undefined && row.moduleLevel !== null && row.moduleLevel !== undefined
+                                        ? `Module ${row.startModuleLevel} → ${row.moduleLevel}`
+                                        : undefined
+                                    }
+                                    className={`text-[11px] font-semibold ${
+                                      row.moduleDelta >= 2
+                                        ? "text-emerald-600 dark:text-emerald-400"
+                                        : row.moduleDelta <= 0
+                                        ? "text-rose-600 dark:text-rose-400"
+                                        : "text-violet-600 dark:text-violet-400"
+                                    }`}
+                                  >
+                                    ({row.moduleDelta >= 0 ? `+${row.moduleDelta}` : row.moduleDelta})
+                                  </span>
+                                )}
                               </dd>
                             </div>
                             <div>

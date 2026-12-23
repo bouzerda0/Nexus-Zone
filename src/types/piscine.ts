@@ -1,4 +1,9 @@
-import type { PiscineStatusCounts, PiscineStatusResolution } from "@/lib/piscine-status";
+import type {
+  PiscineResolutionMethod,
+  PiscineSnapshotState,
+  PiscineStatusCounts,
+  PiscineStatusResolution,
+} from "@/lib/piscine-status";
 
 export type PiscineTechKey =
   | "go"
@@ -109,6 +114,8 @@ export interface PiscineParticipantRow {
   level: number | null;
   hasLevel: boolean;
   moduleLevel?: number | null;
+  startModuleLevel?: number | null;
+  moduleDelta?: number | null;
   moduleEventId?: number | null;
   retakeEventId?: number | null;
   auditRatio: number;
@@ -153,6 +160,11 @@ export interface PiscineSessionDetails {
     }>;
   } | null;
   capabilities: SchemaCapabilityReport;
+  snapshotState?: PiscineSnapshotState | null;
+  dataSourceLabel?: "Locked snapshot" | "Module Δ snapshot" | "Auto-gap" | "Baseline" | "Live";
+  primaryMethod?: PiscineResolutionMethod;
+  hasModuleDelta?: boolean;
+  hasSignificantOverlap?: boolean;
 }
 
 export interface PiscineProgramData {
@@ -225,6 +237,8 @@ export interface PiscineDiscoveryResult {
   capabilities: SchemaCapabilityReport;
   moduleEventId?: number;
   moduleLevelsByLogin?: Record<string, number>;
+  moduleMemberLogins?: string[];
   enrollmentsByEventId?: Record<number, string[]>;
   editionStatusCounts?: Record<number, PiscineStatusCounts & { retakes: number }>;
+  snapshotStatesByEventId?: Record<number, PiscineSnapshotState>;
 }

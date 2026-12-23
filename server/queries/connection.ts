@@ -192,6 +192,23 @@ export function getDb(): DbInstance {
               "updated_at" timestamptz NOT NULL DEFAULT now(),
               PRIMARY KEY ("user_login", "piscine_key")
             );
+            CREATE TABLE IF NOT EXISTS "piscine_snapshots" (
+              "event_id" integer NOT NULL,
+              "phase" text NOT NULL CHECK ("phase" IN ('start', 'final')),
+              "user_login" text NOT NULL,
+              "module_level" integer,
+              "piscine_level" integer,
+              "captured_at" timestamptz NOT NULL DEFAULT now(),
+              PRIMARY KEY ("event_id", "phase", "user_login")
+            );
+            CREATE INDEX IF NOT EXISTS "piscine_snapshots_event_phase_idx"
+              ON "piscine_snapshots" ("event_id", "phase");
+            CREATE TABLE IF NOT EXISTS "piscine_snapshot_state" (
+              "event_id" integer PRIMARY KEY,
+              "start_captured_at" timestamptz,
+              "final_updated_at" timestamptz,
+              "is_locked" boolean NOT NULL DEFAULT false
+            );
           `);
         } catch (err) {
           console.error("[DB] Startup system_config migration error:", err);

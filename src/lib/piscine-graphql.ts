@@ -16,14 +16,25 @@ import type {
 } from "@/types/piscine";
 import {
   buildModuleLevelMap,
+  buildModuleMembershipSet,
+  computeModuleDelta,
+  detectWidestGap,
   findLaterAttemptEventId,
   findPiscinePassRule,
   getEditionTimeState,
+  hasSignificantModuleOverlap,
+  isBaselineShifted,
+  isExcludedPiscineEvent,
+  isGoSelectionPath,
+  isModulePiscinePath,
   normalizePiscineLogin,
   OUJDA_MODULE_EVENT_ID,
   parseVerifiedLevel,
   resolveModuleEventId,
   resolvePiscineStatus,
+  type PiscineResolutionMethod,
+  type PiscineSnapshotBundle,
+  type PiscineSnapshotState,
   type PiscineStatusCounts,
 } from "@/lib/piscine-status";
 
@@ -275,6 +286,7 @@ interface SharedModuleLevelsEntry {
   tokenKey: string;
   moduleEventId: number;
   levelsByLogin: Map<string, number>;
+  memberLogins: Set<string>;
   fetchedAt: number;
 }
 
@@ -293,6 +305,81 @@ function getTokenCacheKey(): string {
 export function clearSharedModuleLevelsCache(): void {
   sharedModuleLevelsCache = null;
   sharedModuleLevelsInFlight = null;
+}
+
+function getApiAuthHeader(): string | null {
+  try {
+    const token = localStorage.getItem("jwt")?.trim();
+    return token ? `Bearer ${token}` : null;
+  } catch {
+    return null;
+  }
+}
+
+async function fetchSnapshotStates(
+  eventIds: number[],
+  signal?: AbortSignal
+): Promise<Record<number, PiscineSnapshotState>> {
+  const auth = getApiAuthHeader();
+  if (!auth || eventIds.length === 0) return {};
+  try {
+    const res = await fetch(
+      `/api/piscine/snapshots?eventIds=${encodeURIComponent(eventIds.slice(0, 120).join(","))}`,
+      { headers: { Authorization: auth }, signal }
+    );
+    if (!res.ok) return {};
+    const json = (await res.json()) as { ok?: boolean; states?: Record<number, PiscineSnapshotState> };
+    return json.ok && json.states ? json.states : {};
+  } catch {
+    return {};
+  }
+}
+
+async function fetchSnapshotBundle(
+  eventId: number,
+  signal?: AbortSignal
+): Promise<PiscineSnapshotBundle | null> {
+  const auth = getApiAuthHeader();
+  if (!auth) return null;
+  try {
+    const res = await fetch(`/api/piscine/snapshots?eventId=${encodeURIComponent(String(eventId))}`, {
+      headers: { Authorization: auth },
+      signal,
+    });
+    if (!res.ok) return null;
+    const json = (await res.json()) as { ok?: boolean } & Partial<PiscineSnapshotBundle>;
+    if (!json.ok) return null;
+    return {
+      state: json.state ?? null,
+      startByLogin: json.startByLogin ?? {},
+      finalByLogin: json.finalByLogin ?? {},
+    };
+  } catch {
+    return null;
+  }
+}
+
+const triggeredSnapshotEventsThisTab = new Set<number>();
+
+function triggerOpportunisticSnapshots(eventIds: number[]): void {
+  const auth = getApiAuthHeader();
+  if (!auth) return;
+  const freshIds = eventIds
+    .filter((id) => Number.isInteger(id) && id > 0 && !triggeredSnapshotEventsThisTab.has(id))
+    .slice(0, 12);
+  if (freshIds.length === 0) return;
+  for (const id of freshIds) triggeredSnapshotEventsThisTab.add(id);
+
+  void fetch("/api/piscine/snapshots/trigger", {
+    method: "POST",
+    headers: {
+      "Content-Type": "application/json",
+      Authorization: auth,
+    },
+    body: JSON.stringify({ eventIds: freshIds }),
+  }).catch(() => {
+    for (const id of freshIds) triggeredSnapshotEventsThisTab.delete(id);
+  });
 }
 
 async function fetchModuleEventUsersOnce(
@@ -329,14 +416,17 @@ async function fetchModuleEventUsersOnce(
     signal
   )
     .then((res) => {
-      const levelsByLogin = buildModuleLevelMap(res.data?.moduleUsers ?? []);
+      const moduleUsers = res.data?.moduleUsers ?? [];
+      const levelsByLogin = buildModuleLevelMap(moduleUsers);
+      const memberLogins = buildModuleMembershipSet(moduleUsers);
       const entry: SharedModuleLevelsEntry = {
         tokenKey,
         moduleEventId,
         levelsByLogin,
+        memberLogins,
         fetchedAt: Date.now(),
       };
-      if (levelsByLogin.size > 0 || !res.errorMessage) {
+      if (memberLogins.size > 0 || !res.errorMessage) {
         sharedModuleLevelsCache = entry;
       }
       return entry;
@@ -498,7 +588,9 @@ export async function discoverPiscines(signal?: AbortSignal): Promise<PiscineDis
     throw new Error(piscineEventsRes.errorMessage || "Unable to query Zone01 piscine events");
   }
 
-  let rawEvents: any[] = piscineEventsRes.data.event.filter(isRootPiscineEvent);
+  let rawEvents: any[] = piscineEventsRes.data.event
+    .filter(isRootPiscineEvent)
+    .filter((ev: any) => !isExcludedPiscineEvent({ id: Number(ev.id), path: ev.path }));
   capabilities.accessibleEntities.push("event(type=piscine)");
 
   const extraById = new Map<number, any>();
@@ -542,13 +634,14 @@ export async function discoverPiscines(signal?: AbortSignal): Promise<PiscineDis
       tokenKey: getTokenCacheKey(),
       moduleEventId: resolvedModuleEventId,
       levelsByLogin: buildModuleLevelMap(allPiscineMetaRes.data.moduleUsers),
+      memberLogins: buildModuleMembershipSet(allPiscineMetaRes.data.moduleUsers),
       fetchedAt: Date.now(),
     };
     sharedModuleLevelsCache = moduleEntry;
   } else {
     moduleEntry = await fetchModuleEventUsersOnce(resolvedModuleEventId, signal);
   }
-  if (moduleEntry.levelsByLogin.size > 0) {
+  if (moduleEntry.memberLogins.size > 0) {
     capabilities.accessibleEntities.push(`event_user(module:${moduleEntry.moduleEventId})`);
   }
 
@@ -560,19 +653,28 @@ export async function discoverPiscines(signal?: AbortSignal): Promise<PiscineDis
     }
   }
 
-  rawEvents = rawEvents.map((ev) => {
-    const id = Number(ev.id);
-    const extra = extraById.get(id);
-    const meta = metaById.get(id);
-    const cohortLabels = cohortsById.get(id) || [];
-    return {
-      ...ev,
-      startAt: meta?.startAt ?? null,
-      endAt: meta?.endAt ?? extra?.endAt ?? null,
-      parentId: extra?.parentId ?? null,
-      cohorts: cohortLabels.map((lbl) => ({ labelName: lbl })),
-    };
-  });
+  rawEvents = rawEvents
+    .map((ev) => {
+      const id = Number(ev.id);
+      const extra = extraById.get(id);
+      const meta = metaById.get(id);
+      const cohortLabels = cohortsById.get(id) || [];
+      return {
+        ...ev,
+        startAt: meta?.startAt ?? null,
+        endAt: meta?.endAt ?? extra?.endAt ?? null,
+        parentId: extra?.parentId ?? null,
+        cohorts: cohortLabels.map((lbl) => ({ labelName: lbl })),
+      };
+    })
+    .filter((ev) =>
+      !isExcludedPiscineEvent({
+        id: Number(ev.id),
+        path: ev.path,
+        startDate: ev.startAt,
+        endDate: ev.endAt,
+      })
+    );
 
   // 2. Keep strictly root piscine events keyed by exact eventId (never fall back to path _ilike or sub-events)
   const regularCursusEvents = (cursusCountRes.data?.event ?? []).filter(isRegularCursusEvent);
@@ -804,7 +906,14 @@ export async function discoverPiscines(signal?: AbortSignal): Promise<PiscineDis
     enrollmentsByEventId[evId] = Array.from(loginSet);
   }
 
-  // Precompute per-edition summary counts using the single shared module level map + retake check
+  // Fetch lightweight snapshot lock/capture states in parallel and trigger opportunistic captures
+  const snapshotStatesByEventId = await fetchSnapshotStates(eventIds, signal);
+  const snapshotTriggerCandidates = sessions
+    .filter((s) => s.status !== "upcoming" && !snapshotStatesByEventId[s.eventId]?.isLocked)
+    .map((s) => s.eventId);
+  triggerOpportunisticSnapshots(snapshotTriggerCandidates);
+
+  // Precompute per-edition summary counts using the single shared module level map + retake/overlap checks
   const allEditionsSummary = sessions.map((s) => ({
     eventId: s.eventId,
     path: s.path,
@@ -834,21 +943,43 @@ export async function discoverPiscines(signal?: AbortSignal): Promise<PiscineDis
       startDate: session.startDate,
       endDate: session.endDate,
     });
+    const isOverlapping = hasSignificantModuleOverlap(
+      {
+        eventId: session.eventId,
+        path: session.path,
+        startDate: session.startDate,
+        endDate: session.endDate,
+      },
+      allEditionsSummary
+    );
+    const shouldCheckRetake =
+      timeState === "completed" &&
+      (rule?.detectRetakesByLaterEdition ?? (isModulePiscinePath(session.path) || isGoSelectionPath(session.path)));
+    const moduleLevelsForCohort: Array<number | null> = [];
+    for (const login of logins) {
+      moduleLevelsForCohort.push(moduleEntry.levelsByLogin.get(login) ?? null);
+    }
+    const autoGap = !isOverlapping ? detectWidestGap(moduleLevelsForCohort) : null;
+    const useAutoGapOnShiftedBaseline = Boolean(
+      rule &&
+        rule.mode === "moduleLevel" &&
+        autoGap &&
+        isBaselineShifted(moduleLevelsForCohort, rule)
+    );
 
     for (const login of logins) {
       const moduleLevel = moduleEntry.levelsByLogin.get(login) ?? null;
-      const hasModuleEntry = moduleEntry.levelsByLogin.has(login);
-      const supersededByEventId =
-        timeState === "completed" && rule?.detectRetakesByLaterEdition
-          ? findLaterAttemptEventId({
-              login,
-              currentEventId: session.eventId,
-              currentPath: session.path,
-              currentStartDate: session.startDate,
-              allEditions: allEditionsSummary,
-              enrollmentsByEventId: participantSetByEvent,
-            })
-          : null;
+      const hasModuleEntry = moduleEntry.memberLogins.has(login);
+      const supersededByEventId = shouldCheckRetake
+        ? findLaterAttemptEventId({
+            login,
+            currentEventId: session.eventId,
+            currentPath: session.path,
+            currentStartDate: session.startDate,
+            allEditions: allEditionsSummary,
+            enrollmentsByEventId: participantSetByEvent,
+          })
+        : null;
       if (supersededByEventId !== null) {
         counts.retakes += 1;
       }
@@ -862,6 +993,9 @@ export async function discoverPiscines(signal?: AbortSignal): Promise<PiscineDis
         hasModuleEntry,
         moduleEventId: moduleEntry.moduleEventId,
         supersededByEventId,
+        hasSignificantOverlap: isOverlapping,
+        autoGap,
+        useAutoGapOnShiftedBaseline,
       });
       if (res.status === "passed") counts.passed += 1;
       else if (res.status === "failed") counts.failed += 1;
@@ -919,8 +1053,10 @@ export async function discoverPiscines(signal?: AbortSignal): Promise<PiscineDis
     capabilities,
     moduleEventId: moduleEntry.moduleEventId,
     moduleLevelsByLogin,
+    moduleMemberLogins: Array.from(moduleEntry.memberLogins),
     enrollmentsByEventId,
     editionStatusCounts,
+    snapshotStatesByEventId,
   };
 }
 
@@ -954,6 +1090,7 @@ export interface SessionFetchFilters {
   allSessions?: ReadonlyArray<PiscineSession>;
   moduleEventId?: number | null;
   moduleLevelsByLogin?: Readonly<Record<string, number>> | null;
+  moduleMemberLogins?: ReadonlyArray<string> | null;
   enrollmentsByEventId?: Readonly<Record<number, ReadonlyArray<string>>> | null;
 }
 
@@ -1011,8 +1148,10 @@ export async function fetchPiscineSessionDetails(
     moduleEventIdOverride: preferredModuleEventId,
   });
   const moduleEventId =
-    statusRule && statusRule.mode !== "eventLevel"
-      ? statusRule.sourceEventId ?? preferredModuleEventId
+    statusRule?.mode === "piscineLevel"
+      ? null
+      : isModulePiscinePath(session.path) || isGoSelectionPath(session.path)
+      ? statusRule?.sourceEventId ?? preferredModuleEventId
       : null;
 
   const providedModuleLevels =
@@ -1021,11 +1160,18 @@ export async function fetchPiscineSessionDetails(
           Object.entries(filters.moduleLevelsByLogin).map(([k, v]) => [normalizePiscineLogin(k), v])
         )
       : null;
+  const providedMemberLogins =
+    filters.moduleMemberLogins && filters.moduleMemberLogins.length > 0
+      ? new Set<string>(filters.moduleMemberLogins.map(normalizePiscineLogin))
+      : providedModuleLevels
+      ? new Set<string>(providedModuleLevels.keys())
+      : null;
 
   // Run core parallel queries cleanly separated so optional schema differences never break core data
   const [
     participantsRes,
     moduleEntryRes,
+    snapshotBundle,
     txRes,
     progressRes,
     resultRes,
@@ -1061,10 +1207,17 @@ export async function fetchPiscineSessionDetails(
 
     // A2. Reuse shared cached /oujda/module levels map (fetch once if not yet cached)
     moduleEventId
-      ? providedModuleLevels
-        ? Promise.resolve({ moduleEventId, levelsByLogin: providedModuleLevels })
+      ? providedModuleLevels && providedMemberLogins
+        ? Promise.resolve({
+            moduleEventId,
+            levelsByLogin: providedModuleLevels,
+            memberLogins: providedMemberLogins,
+          })
         : fetchModuleEventUsersOnce(moduleEventId, signal)
       : Promise.resolve(null),
+
+    // A3. Persisted Neon snapshot bundle (start / final / isLocked)
+    fetchSnapshotBundle(eventId, signal),
 
     // B. Session XP Transactions (strictly scoped to eventId + optional date range)
     rawGqlRequest<{ transaction: any[] }>(
@@ -1726,9 +1879,12 @@ export async function fetchPiscineSessionDetails(
   let moduleLevelByLogin: Map<string, number> = moduleEntryRes?.levelsByLogin
     ? new Map(moduleEntryRes.levelsByLogin)
     : new Map();
+  let moduleMemberSet: Set<string> = moduleEntryRes?.memberLogins
+    ? new Set(moduleEntryRes.memberLogins)
+    : new Set(moduleLevelByLogin.keys());
 
   if (!participantsRes.data?.event_user && participantsRes.errorMessage) {
-    if (moduleEventId && moduleLevelByLogin.size === 0) {
+    if (moduleEventId && moduleMemberSet.size === 0) {
       const leanRes = await rawGqlRequest<{ piscineUsers: any[]; moduleUsers: any[] }>(
         `
         query PiscineWithModuleLevels($piscineEventId: Int!, $moduleEventId: Int!) {
@@ -1757,11 +1913,13 @@ export async function fetchPiscineSessionDetails(
       }
       if (leanRes.data?.moduleUsers) {
         moduleLevelByLogin = buildModuleLevelMap(leanRes.data.moduleUsers);
-        if (moduleLevelByLogin.size > 0) {
+        moduleMemberSet = buildModuleMembershipSet(leanRes.data.moduleUsers);
+        if (moduleMemberSet.size > 0) {
           sharedModuleLevelsCache = {
             tokenKey: getTokenCacheKey(),
             moduleEventId,
             levelsByLogin: moduleLevelByLogin,
+            memberLogins: moduleMemberSet,
             fetchedAt: Date.now(),
           };
         }
@@ -1863,7 +2021,70 @@ export async function fetchPiscineSessionDetails(
   capabilities.selfOnlyViews = selfOnlyViews;
   capabilities.cachedOutcomesCount = 0;
 
+  // Trigger opportunistic snapshot capture in background if edition has started and is not locked
+  const snapshotState = snapshotBundle?.state ?? null;
+  const isSnapshotLocked = Boolean(snapshotState?.isLocked);
+  const sessionTimeState = getEditionTimeState({
+    startDate: session.startDate,
+    endDate: session.endDate,
+  });
+  if (sessionTimeState !== "upcoming" && !isSnapshotLocked) {
+    triggerOpportunisticSnapshots([eventId]);
+  }
+
+  const allEditionsForChecks = filters.allSessions ?? [];
+  const hasOverlap = hasSignificantModuleOverlap(
+    {
+      eventId,
+      path: session.path,
+      startDate: session.startDate,
+      endDate: session.endDate,
+    },
+    allEditionsForChecks
+  );
+  const startByLogin = snapshotBundle?.startByLogin ?? {};
+  const finalByLogin = snapshotBundle?.finalByLogin ?? {};
+
+  const cohortDeltas: Array<number | null> = [];
+  const cohortLevelsForGap: Array<number | null> = [];
+  const preferredGapMode =
+    statusRule?.mode ?? (hasOverlap ? "piscineLevel" : "moduleLevel");
+  const gapUsesModuleLevel = preferredGapMode === "moduleLevel";
+
+  for (const p of participantMap.values()) {
+    const key = normalizePiscineLogin(p.login);
+    const startSnap = startByLogin[key] ?? null;
+    const finalSnap = finalByLogin[key] ?? null;
+    cohortDeltas.push(computeModuleDelta(startSnap, finalSnap));
+    const effectiveGapLvl = gapUsesModuleLevel
+      ? isSnapshotLocked && finalSnap
+        ? parseVerifiedLevel(finalSnap.moduleLevel)
+        : moduleEventId
+        ? moduleLevelByLogin.get(key) ?? null
+        : null
+      : isSnapshotLocked && finalSnap
+      ? parseVerifiedLevel(finalSnap.piscineLevel)
+      : p.level;
+    cohortLevelsForGap.push(effectiveGapLvl);
+  }
+
+  const deltaGap = !hasOverlap ? detectWidestGap(cohortDeltas, { minGapWidth: 2 }) : null;
+  const autoGap = detectWidestGap(cohortLevelsForGap, { minGapWidth: 2 });
+  const useAutoGapOnShiftedBaseline = Boolean(
+    statusRule &&
+      statusRule.mode !== "moduleMembership" &&
+      autoGap &&
+      isBaselineShifted(cohortLevelsForGap, statusRule)
+  );
+  const shouldCheckRetake =
+    sessionTimeState === "completed" &&
+    (statusRule?.detectRetakesByLaterEdition ??
+      (isModulePiscinePath(session.path) || isGoSelectionPath(session.path)));
+
   // Format participant rows with strict session-scoped metrics and safe null-aware status resolution
+  let hasAnyModuleDelta = false;
+  const methodCounts = new Map<PiscineResolutionMethod, number>();
+
   let participants: PiscineParticipantRow[] = Array.from(participantMap.values()).map((p) => {
     const key = p.login.toLowerCase();
     const isMe = Boolean(currentUser.login && key === currentUser.login.toLowerCase());
@@ -1918,22 +2139,28 @@ export async function fetchPiscineSessionDetails(
         ? new Date(p.joinedAt).toLocaleDateString(undefined, { month: "short", year: "numeric" })
         : null;
 
-    const rawLiveLevel = p.level;
-    const hasLiveLevel = rawLiveLevel !== null;
     const normalizedLogin = normalizePiscineLogin(p.login);
-    const hasModuleEntry = moduleEventId ? moduleLevelByLogin.has(normalizedLogin) : false;
-    const moduleLevel = moduleEventId ? moduleLevelByLogin.get(normalizedLogin) ?? null : null;
-    const hasModuleLevel = moduleLevel !== null;
+    const startSnap = startByLogin[normalizedLogin] ?? null;
+    const finalSnap = finalByLogin[normalizedLogin] ?? null;
+    const moduleDelta = !hasOverlap ? computeModuleDelta(startSnap, finalSnap) : null;
+    if (moduleDelta !== null) hasAnyModuleDelta = true;
 
-    const sessionTimeState = getEditionTimeState({
-      startDate: session.startDate,
-      endDate: session.endDate,
-    });
+    const displayPiscineLevel =
+      isSnapshotLocked && finalSnap?.piscineLevel !== undefined && finalSnap?.piscineLevel !== null
+        ? finalSnap.piscineLevel
+        : p.level;
+    const hasDisplayLevel = displayPiscineLevel !== null;
+
+    const hasModuleEntry = moduleEventId ? moduleMemberSet.has(normalizedLogin) : false;
+    const liveModuleLevel = moduleEventId ? moduleLevelByLogin.get(normalizedLogin) ?? null : null;
+    const displayModuleLevel =
+      isSnapshotLocked && finalSnap?.moduleLevel !== undefined
+        ? finalSnap.moduleLevel
+        : liveModuleLevel;
+    const hasDisplayModuleLevel = displayModuleLevel !== null;
+
     const supersededByEventId =
-      sessionTimeState === "completed" &&
-      statusRule?.detectRetakesByLaterEdition &&
-      filters.allSessions &&
-      filters.enrollmentsByEventId
+      shouldCheckRetake && filters.allSessions && filters.enrollmentsByEventId
         ? findLaterAttemptEventId({
             login: normalizedLogin,
             currentEventId: eventId,
@@ -1949,14 +2176,25 @@ export async function fetchPiscineSessionDetails(
       path: session.path,
       startDate: session.startDate,
       endDate: session.endDate,
-      level: rawLiveLevel,
-      hasLevel: hasLiveLevel,
-      moduleLevel,
-      hasModuleLevel,
+      level: p.level,
+      hasLevel: p.level !== null,
+      moduleLevel: liveModuleLevel,
+      hasModuleLevel: liveModuleLevel !== null,
       hasModuleEntry,
       moduleEventId: moduleEventId ?? undefined,
       supersededByEventId,
+      startSnapshot: startSnap,
+      finalSnapshot: finalSnap,
+      isSnapshotLocked,
+      hasSignificantOverlap: hasOverlap,
+      deltaGap,
+      autoGap,
+      useAutoGapOnShiftedBaseline,
     });
+
+    if (piscineStatus.method && piscineStatus.method !== "retake") {
+      methodCounts.set(piscineStatus.method, (methodCounts.get(piscineStatus.method) ?? 0) + 1);
+    }
 
     return {
       login: p.login,
@@ -1966,9 +2204,11 @@ export async function fetchPiscineSessionDetails(
       lastName: p.lastName,
       fullName,
       avatarUrl: p.avatarUrl,
-      level: rawLiveLevel,
-      hasLevel: hasLiveLevel,
-      moduleLevel,
+      level: displayPiscineLevel,
+      hasLevel: hasDisplayLevel,
+      moduleLevel: hasDisplayModuleLevel ? displayModuleLevel : null,
+      startModuleLevel: startSnap?.moduleLevel ?? null,
+      moduleDelta,
       moduleEventId,
       retakeEventId: supersededByEventId,
       auditRatio: p.auditRatio,
@@ -1987,6 +2227,26 @@ export async function fetchPiscineSessionDetails(
       piscineStatus,
     };
   });
+
+  // Derive primary resolution method and subtle UI data source indicator
+  let primaryMethod: PiscineResolutionMethod = "unknown";
+  let topMethodCount = 0;
+  for (const [m, count] of methodCounts.entries()) {
+    if (count > topMethodCount) {
+      topMethodCount = count;
+      primaryMethod = m;
+    }
+  }
+  const dataSourceLabel: NonNullable<PiscineSessionDetails["dataSourceLabel"]> =
+    primaryMethod === "module_delta"
+      ? "Module Δ snapshot"
+      : isSnapshotLocked
+      ? "Locked snapshot"
+      : primaryMethod === "auto_gap"
+      ? "Auto-gap"
+      : primaryMethod === "baseline"
+      ? "Baseline"
+      : "Live";
 
   // Optional cohort filter
   if (cohort && cohort !== "All") {
@@ -2077,6 +2337,11 @@ export async function fetchPiscineSessionDetails(
     participants,
     userPersonalStats,
     capabilities,
+    snapshotState,
+    dataSourceLabel,
+    primaryMethod,
+    hasModuleDelta: hasAnyModuleDelta,
+    hasSignificantOverlap: hasOverlap,
   };
 }
 

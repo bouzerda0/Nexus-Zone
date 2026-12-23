@@ -13,7 +13,17 @@ import {
   type CachedPiscineOutcome,
   type PiscineGraphqlVerdict,
   type PiscineOutcomeStatus,
+  type PiscineSnapshotBundle,
+  type PiscineSnapshotState,
 } from "../../src/lib/piscine-status.js";
+import {
+  defaultSnapshotStore,
+  runOpportunisticSnapshot,
+  scheduleOpportunisticSnapshot,
+  type IntraEventSnapshotData,
+  type PiscineSnapshotStore,
+  type SnapshotTriggerResult,
+} from "../lib/piscine-snapshots.js";
 
 const NO_STORE_CACHE_CONTROL = "no-store, no-cache, must-revalidate, max-age=0";
 const PISCINE_KEY_RE = /^[a-zA-Z0-9._-]{1,64}$/;
@@ -436,6 +446,12 @@ export interface PiscineOutcomesRouteDeps {
     status: PiscineOutcomeStatus;
     source: string;
   }) => Promise<CachedPiscineOutcome>;
+  snapshotStore?: PiscineSnapshotStore;
+  fetchSnapshotEventData?: (args: {
+    intraJwt: string;
+    eventId: number;
+  }) => Promise<IntraEventSnapshotData | null>;
+  awaitSnapshotTrigger?: boolean;
 }
 
 export async function handleGetPiscineOutcomes(
@@ -558,10 +574,132 @@ export async function handleSyncOwnPiscineOutcome(
   }
 }
 
+export async function handleGetPiscineSnapshots(
+  c: Context,
+  deps?: PiscineOutcomesRouteDeps
+) {
+  applyNoStoreHeaders(c);
+
+  const auth = await (deps?.verifyAuth ?? verifyNexusBearerAuth)(c.req.header("authorization"));
+  if (!auth?.login) {
+    return c.json({ ok: false, error: "Authentication required." }, 401);
+  }
+
+  const store = deps?.snapshotStore ?? defaultSnapshotStore;
+  const rawEventIds = c.req.query("eventIds")?.trim();
+  if (rawEventIds) {
+    const parsedIds = rawEventIds
+      .split(",")
+      .map((s) => Number(s.trim()))
+      .filter((n) => Number.isInteger(n) && n > 0)
+      .slice(0, 120);
+    try {
+      const states: Record<number, PiscineSnapshotState> = await store.listStates(parsedIds);
+      return c.json({ ok: true, states }, 200);
+    } catch (err) {
+      console.error("[piscine-snapshots] GET states failed:", err instanceof Error ? err.message : "unknown");
+      return c.json({ ok: false, error: "Failed to load snapshot states." }, 500);
+    }
+  }
+
+  const rawEventId = c.req.query("eventId")?.trim() ?? "";
+  const eventId = Number(rawEventId);
+  if (!Number.isInteger(eventId) || eventId <= 0) {
+    return c.json({ ok: false, error: "Invalid eventId parameter." }, 400);
+  }
+
+  try {
+    const bundle: PiscineSnapshotBundle = await store.getBundle(eventId);
+    return c.json({ ok: true, ...bundle }, 200);
+  } catch (err) {
+    console.error("[piscine-snapshots] GET bundle failed:", err instanceof Error ? err.message : "unknown");
+    return c.json({ ok: false, error: "Failed to load piscine snapshot." }, 500);
+  }
+}
+
+export async function handleTriggerPiscineSnapshots(
+  c: Context,
+  deps?: PiscineOutcomesRouteDeps
+) {
+  applyNoStoreHeaders(c);
+
+  const intraToken = extractIntraBearerToken(c);
+  if (!intraToken) {
+    return c.json({ ok: false, error: "Zone01 bearer token required." }, 401);
+  }
+
+  const auth = await (deps?.verifyIntraJwt ?? verifyZone01IntraJwt)(`Bearer ${intraToken}`);
+  if (!auth?.login || !LOGIN_RE.test(auth.login.trim())) {
+    return c.json({ ok: false, error: "Invalid or expired Zone01 JWT." }, 401);
+  }
+
+  let body: { eventId?: unknown; eventIds?: unknown } | null = null;
+  try {
+    body = (await c.req.json()) as { eventId?: unknown; eventIds?: unknown };
+  } catch {
+    return c.json({ ok: false, error: "Invalid JSON payload." }, 400);
+  }
+
+  if (!body || typeof body !== "object" || Array.isArray(body)) {
+    return c.json({ ok: false, error: "Invalid request body." }, 400);
+  }
+
+  const idSet = new Set<number>();
+  if (body.eventId !== undefined) {
+    const id = Number(body.eventId);
+    if (!Number.isInteger(id) || id <= 0) {
+      return c.json({ ok: false, error: "Invalid eventId." }, 400);
+    }
+    idSet.add(id);
+  }
+  if (Array.isArray(body.eventIds)) {
+    for (const raw of body.eventIds.slice(0, 12)) {
+      const id = Number(raw);
+      if (Number.isInteger(id) && id > 0) idSet.add(id);
+    }
+  }
+
+  const eventIds = Array.from(idSet).slice(0, 12);
+  if (eventIds.length === 0) {
+    return c.json({ ok: false, error: "At least one valid eventId is required." }, 400);
+  }
+
+  const store = deps?.snapshotStore ?? defaultSnapshotStore;
+  const fetchEventData = deps?.fetchSnapshotEventData;
+
+  if (deps?.awaitSnapshotTrigger) {
+    const results: SnapshotTriggerResult[] = [];
+    for (const eventId of eventIds) {
+      results.push(
+        await runOpportunisticSnapshot({
+          eventId,
+          intraJwt: intraToken,
+          store,
+          fetchEventData,
+        })
+      );
+    }
+    return c.json({ ok: true, scheduled: eventIds, results }, 200);
+  }
+
+  for (const eventId of eventIds) {
+    scheduleOpportunisticSnapshot({
+      eventId,
+      intraJwt: intraToken,
+      store,
+      fetchEventData,
+    });
+  }
+
+  return c.json({ ok: true, scheduled: eventIds }, 202);
+}
+
 export function registerPiscineOutcomesHttpRoutes(
   app: Hono<{ Bindings: HttpBindings }>,
   deps?: PiscineOutcomesRouteDeps
 ): void {
   app.get("/api/piscine/outcomes", (c) => handleGetPiscineOutcomes(c, deps));
   app.post("/api/piscine/outcomes/sync", (c) => handleSyncOwnPiscineOutcome(c, deps));
+  app.get("/api/piscine/snapshots", (c) => handleGetPiscineSnapshots(c, deps));
+  app.post("/api/piscine/snapshots/trigger", (c) => handleTriggerPiscineSnapshots(c, deps));
 }

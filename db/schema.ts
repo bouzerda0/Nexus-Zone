@@ -615,4 +615,33 @@ export const piscineOutcomes = pgTable(
 export type PiscineOutcomeRecord = typeof piscineOutcomes.$inferSelect;
 export type InsertPiscineOutcomeRecord = typeof piscineOutcomes.$inferInsert;
 
+// ─── Module 13: Piscine Edition Snapshots (No JWTs Stored) ────────────
 
+export const piscineSnapshots = pgTable(
+  "piscine_snapshots",
+  {
+    eventId: integer("event_id").notNull(),
+    phase: text("phase").notNull(),
+    userLogin: text("user_login").notNull(),
+    moduleLevel: integer("module_level"),
+    piscineLevel: integer("piscine_level"),
+    capturedAt: timestamp("captured_at", { withTimezone: true }).defaultNow().notNull(),
+  },
+  (table) => [
+    primaryKey({ columns: [table.eventId, table.phase, table.userLogin] }),
+    index("piscine_snapshots_event_phase_idx").on(table.eventId, table.phase),
+  ]
+);
+
+export type PiscineSnapshotRecord = typeof piscineSnapshots.$inferSelect;
+export type InsertPiscineSnapshotRecord = typeof piscineSnapshots.$inferInsert;
+
+export const piscineSnapshotState = pgTable("piscine_snapshot_state", {
+  eventId: integer("event_id").primaryKey(),
+  startCapturedAt: timestamp("start_captured_at", { withTimezone: true }),
+  finalUpdatedAt: timestamp("final_updated_at", { withTimezone: true }),
+  isLocked: boolean("is_locked").default(false).notNull(),
+});
+
+export type PiscineSnapshotStateRecord = typeof piscineSnapshotState.$inferSelect;
+export type InsertPiscineSnapshotStateRecord = typeof piscineSnapshotState.$inferInsert;

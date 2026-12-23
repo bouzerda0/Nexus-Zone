@@ -153,6 +153,7 @@ export function usePiscineSessionDetails(params: {
   allSessions?: PiscineSession[];
   moduleEventId?: number | null;
   moduleLevelsByLogin?: Record<string, number> | null;
+  moduleMemberLogins?: string[] | null;
   enrollmentsByEventId?: Record<number, string[]> | null;
 }) {
   const {
@@ -163,6 +164,7 @@ export function usePiscineSessionDetails(params: {
     allSessions,
     moduleEventId,
     moduleLevelsByLogin,
+    moduleMemberLogins,
     enrollmentsByEventId,
   } = params;
   const token = localStorage.getItem("jwt");
@@ -189,6 +191,7 @@ export function usePiscineSessionDetails(params: {
           allSessions,
           moduleEventId,
           moduleLevelsByLogin,
+          moduleMemberLogins,
           enrollmentsByEventId,
         },
         signal
