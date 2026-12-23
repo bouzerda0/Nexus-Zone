@@ -5,8 +5,18 @@ import { Users, Code2, Github, Linkedin, Search } from "lucide-react";
 import { Skeleton } from "@/components/Skeleton";
 import { EmptyState } from "@/components/EmptyState";
 import { ErrorBoundary } from "@/components/ErrorBoundary";
+import {
+  computeCohortSummaries,
+  extractGraphqlCohortLabel,
+  getSortedCohortNames,
+  normalizeAndClassifyTalents,
+  normalizeTalentLogin,
+  type NormalizedTalent,
+} from "@/lib/cohorts";
+import { normalizeZone01Avatar } from "@/lib/squads";
 
 const ACCENT = "#4c1d95";
+const GRAPHQL_ENDPOINT = "https://learn.zone01oujda.ma/api/graphql-engine/v1/graphql";
 
 const TALENTS_QUERY = `
 query GetTalentsData {
@@ -16,7 +26,7 @@ query GetTalentsData {
       level: { _gt: 0 }
     }
     order_by: { level: desc }
-    limit: 1000
+    limit: 2000
   ) {
     userLogin
     userName
@@ -32,41 +42,35 @@ query GetTalentsData {
 }
 `;
 
-type Talent = {
-  login: string;
-  userName?: string;
-  firstName?: string;
-  lastName?: string;
-  level: number;
-  auditRatio: number;
-  avatarUrl: string | null;
-  createdAt: string;
-  displayRank?: number;
-};
-
-const getTalentCohort = (dateString: string) => {
-  if (!dateString) return "Unknown Cohort";
-  const yyyyMm = dateString.substring(0, 7); // Extracts "YYYY-MM"
-  switch (yyyyMm) {
-    case "2024-04": return "Cohort 1";
-    case "2024-07": return "Cohort 2";
-    case "2024-09": return "Cohort 3";
-    case "2024-12": return "Cohort 4";
-    case "2025-06": return "Cohort 5";
-    case "2025-11": return "Cohort 6";
-    default: return "Cohort 6"; // Fallback for edge cases
+const TALENT_COHORT_LABELS_QUERY = `
+query GetTalentCohortLabels {
+  event_user(
+    where: {
+      event: { cohorts: { labelName: { _is_null: false } } }
+    }
+    limit: 2000
+  ) {
+    userLogin
+    event {
+      path
+      createdAt
+      cohorts {
+        labelName
+      }
+    }
   }
-};
+}
+`;
 
 export default function Talents() {
   return <ErrorBoundary><TalentsPage /></ErrorBoundary>;
 }
 
 const TALENTS_CACHE_TTL_MS = 60_000;
-let talentsMemoryCache: { token: string; data: Talent[]; expiresAt: number } | null = null;
+let talentsMemoryCache: { token: string; data: NormalizedTalent[]; expiresAt: number } | null = null;
 
 function TalentsPage() {
-  const [talents, setTalents] = useState<Talent[]>(() => {
+  const [talents, setTalents] = useState<NormalizedTalent[]>(() => {
     const token = localStorage.getItem("jwt");
     if (token && talentsMemoryCache && talentsMemoryCache.token === token && talentsMemoryCache.expiresAt > Date.now()) {
       return talentsMemoryCache.data;
@@ -101,62 +105,51 @@ function TalentsPage() {
       };
     }
 
+    const fetchGql = async (query: string) => {
+      const res = await fetch(GRAPHQL_ENDPOINT, {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+          Authorization: `Bearer ${token}`,
+        },
+        body: JSON.stringify({ query }),
+      });
+      if (!res.ok) throw new Error(`HTTP error! status: ${res.status}`);
+      return res.json();
+    };
+
     const fetchTalents = async () => {
       setLoading(true);
       setError(null);
       try {
         if (!token) throw new Error("Authentication required");
 
-        const res = await fetch("https://learn.zone01oujda.ma/api/graphql-engine/v1/graphql", {
-          method: "POST",
-          headers: {
-            "Content-Type": "application/json",
-            Authorization: `Bearer ${token}`,
-          },
-          body: JSON.stringify({ query: TALENTS_QUERY }),
-        });
+        const [talentsJson, cohortLabelsJson] = await Promise.all([
+          fetchGql(TALENTS_QUERY),
+          fetchGql(TALENT_COHORT_LABELS_QUERY).catch(() => null),
+        ]);
 
-        if (!res.ok) throw new Error(`HTTP error! status: ${res.status}`);
-
-        const json = await res.json();
-        
-        if (json.errors) {
-          throw new Error(json.errors[0]?.message || "GraphQL Error");
+        if (talentsJson.errors) {
+          throw new Error(talentsJson.errors[0]?.message || "GraphQL Error");
         }
 
-        const rawUsers = json.data?.event_user || [];
-        
-        // Deduplicate based on userLogin using reduce
-        const uniqueTalentsMap = rawUsers.reduce((acc: Record<string, any>, current: any) => {
-          if (!current.userLogin) return acc;
-          const login = current.userLogin;
-          const level = Number(current.level) || 0;
-          const auditRatio = Number(current.userAuditRatio) || 0;
-          const avatarUrl = current.publicUser?.avatarUrl || null;
-          const createdAt = current.createdAt || "";
-          const userName = current.userName || "";
-          const firstName = current.publicUser?.firstName || "";
-          const lastName = current.publicUser?.lastName || "";
-          
-          if (!acc[login] || level > acc[login].level) {
-            acc[login] = {
-              login,
-              userName,
-              firstName,
-              lastName,
-              level,
-              auditRatio,
-              avatarUrl,
-              createdAt,
-            };
+        const externalCohortLabels = new Map<string, string>();
+        if (cohortLabelsJson && !cohortLabelsJson.errors && Array.isArray(cohortLabelsJson.data?.event_user)) {
+          for (const row of cohortLabelsJson.data.event_user) {
+            const key = normalizeTalentLogin(row?.userLogin);
+            if (!key || externalCohortLabels.has(key)) continue;
+            const label = extractGraphqlCohortLabel(row);
+            if (label) {
+              externalCohortLabels.set(key, label);
+            }
           }
-          return acc;
-        }, {} as Record<string, any>);
+        }
 
-        const parsedTalents = Object.values(uniqueTalentsMap) as Talent[];
-        
-        // Ensure sorted by level descending
-        parsedTalents.sort((a, b) => b.level - a.level);
+        const rawUsers = Array.isArray(talentsJson.data?.event_user)
+          ? talentsJson.data.event_user
+          : [];
+
+        const parsedTalents = normalizeAndClassifyTalents(rawUsers, externalCohortLabels);
 
         talentsMemoryCache = { token, data: parsedTalents, expiresAt: Date.now() + TALENTS_CACHE_TTL_MS };
         if (!cancelled) {
@@ -179,11 +172,23 @@ function TalentsPage() {
     };
   }, []);
 
+  const cohortNames = useMemo(() => getSortedCohortNames(talents), [talents]);
+
+  const cohortSummaries = useMemo(() => computeCohortSummaries(talents), [talents]);
+
+  const cohortSummaryMap = useMemo(() => {
+    const map = new Map<string, (typeof cohortSummaries)[number]>();
+    for (const summary of cohortSummaries) {
+      map.set(summary.name, summary);
+    }
+    return map;
+  }, [cohortSummaries]);
+
   const filteredTalents = useMemo(() => {
     let result = talents;
 
     if (selectedCohort !== "All") {
-      result = result.filter(t => getTalentCohort(t.createdAt) === selectedCohort);
+      result = result.filter(t => t.cohort === selectedCohort);
     }
 
     result = result.map((t, index) => ({
@@ -195,14 +200,40 @@ function TalentsPage() {
       const searchLower = searchQuery.toLowerCase();
       result = result.filter(t => 
         t.login.toLowerCase().includes(searchLower) ||
-        (t.userName && t.userName.toLowerCase().includes(searchLower)) ||
-        (t.firstName && t.firstName.toLowerCase().includes(searchLower)) ||
-        (t.lastName && t.lastName.toLowerCase().includes(searchLower))
+        t.userName.toLowerCase().includes(searchLower) ||
+        t.firstName.toLowerCase().includes(searchLower) ||
+        t.lastName.toLowerCase().includes(searchLower)
       );
     }
 
     return result;
   }, [talents, searchQuery, selectedCohort]);
+
+  const activeStats = useMemo(() => {
+    if (selectedCohort !== "All") {
+      return cohortSummaryMap.get(selectedCohort) ?? {
+        name: selectedCohort,
+        memberCount: 0,
+        avgLevel: 0,
+        avgAuditRatio: 0,
+      };
+    }
+    const count = talents.length;
+    const avgLevel = count > 0
+      ? Math.round((talents.reduce((sum, t) => sum + t.level, 0) / count) * 10) / 10
+      : 0;
+    const avgAuditRatio = count > 0
+      ? Math.round((talents.reduce((sum, t) => sum + t.auditRatio, 0) / count) * 100) / 100
+      : 0;
+    return {
+      name: "All Cohorts",
+      memberCount: count,
+      avgLevel,
+      avgAuditRatio,
+    };
+  }, [selectedCohort, cohortSummaryMap, talents]);
+
+  const cohortTabs = useMemo(() => ["All", ...cohortNames], [cohortNames]);
 
   return (
     <div className="min-h-screen px-4 md:px-6 py-8" style={{ maxWidth: 1200, margin: "0 auto" }}>
@@ -211,31 +242,54 @@ function TalentsPage() {
         <span className="mx-2">/</span><span>Talent</span>
       </div>
 
-      <div className="mb-8">
-        <h1 className="text-4xl font-bold pl-4 !text-[#4c1d95]" style={{ borderLeft: `4px solid ${ACCENT}` }}>
-          Talent Directory
-        </h1>
-        <p className="text-base mt-2" style={{ color: "hsl(var(--foreground) / 0.5)" }}>
-          Discover and connect with {filteredTalents.length || "fellow"} Zone 01 Oujda talents
-        </p>
+      <div className="mb-8 flex flex-col sm:flex-row sm:items-end sm:justify-between gap-4">
+        <div>
+          <h1 className="text-4xl font-bold pl-4 !text-[#4c1d95]" style={{ borderLeft: `4px solid ${ACCENT}` }}>
+            Talent Directory
+          </h1>
+          <p className="text-base mt-2" style={{ color: "hsl(var(--foreground) / 0.5)" }}>
+            Discover and connect with {filteredTalents.length} Zone 01 Oujda talent{filteredTalents.length === 1 ? "" : "s"}
+          </p>
+        </div>
+
+        {!loading && talents.length > 0 && (
+          <div className="flex flex-wrap items-center gap-4 text-xs sm:text-sm font-medium text-slate-600 dark:text-slate-300 tabular-nums">
+            <span>
+              <strong className="text-slate-900 dark:text-white">{activeStats.memberCount}</strong> in {activeStats.name}
+            </span>
+            <span className="text-slate-300 dark:text-slate-700" aria-hidden="true">·</span>
+            <span>
+              Avg Level <strong className="text-slate-900 dark:text-white">{activeStats.avgLevel}</strong>
+            </span>
+            <span className="text-slate-300 dark:text-slate-700" aria-hidden="true">·</span>
+            <span>
+              Avg Ratio <strong className="text-slate-900 dark:text-white">{activeStats.avgAuditRatio.toFixed(2)}</strong>
+            </span>
+          </div>
+        )}
       </div>
 
       <div className="sticky top-[68px] z-30 mb-8 flex flex-col gap-4">
         <div className="w-full overflow-x-auto pb-2 custom-scrollbar hide-scrollbar" style={{ scrollbarWidth: 'none', msOverflowStyle: 'none' }}>
           <div className="flex items-center gap-2 w-max">
-            {["All", "Cohort 1", "Cohort 2", "Cohort 3", "Cohort 4", "Cohort 5", "Cohort 6"].map(cohort => (
-              <button
-                key={cohort}
-                onClick={() => setSelectedCohort(cohort)}
-                className={`px-5 py-2.5 rounded-full text-sm font-semibold transition-all duration-300 ${
-                  selectedCohort === cohort
-                    ? "bg-[#4c1d95] text-white shadow-[0_0_15px_rgba(76,29,149,0.4)] border border-[#4c1d95]"
-                    : "bg-white/60 dark:bg-slate-800/60 backdrop-blur-xl border border-slate-300 dark:border-slate-700 text-slate-700 dark:text-slate-300 hover:bg-white dark:hover:bg-slate-700 hover:border-[#4c1d95]/50"
-                }`}
-              >
-                {cohort === "All" ? "All Cohorts" : cohort}
-              </button>
-            ))}
+            {cohortTabs.map(cohort => {
+              const count = cohort === "All"
+                ? talents.length
+                : (cohortSummaryMap.get(cohort)?.memberCount ?? 0);
+              return (
+                <button
+                  key={cohort}
+                  onClick={() => setSelectedCohort(cohort)}
+                  className={`px-5 py-2.5 rounded-full text-sm font-semibold transition-all duration-300 whitespace-nowrap ${
+                    selectedCohort === cohort
+                      ? "bg-[#4c1d95] text-white shadow-[0_0_15px_rgba(76,29,149,0.4)] border border-[#4c1d95]"
+                      : "bg-white/60 dark:bg-slate-800/60 backdrop-blur-xl border border-slate-300 dark:border-slate-700 text-slate-700 dark:text-slate-300 hover:bg-white dark:hover:bg-slate-700 hover:border-[#4c1d95]/50"
+                  }`}
+                >
+                  {cohort === "All" ? `All Cohorts (${count})` : `${cohort} (${count})`}
+                </button>
+              );
+            })}
           </div>
         </div>
 
@@ -290,10 +344,13 @@ function TalentsPage() {
   );
 }
 
-function TalentCard({ talent }: { talent: Talent }) {
+function TalentCard({ talent }: { talent: NormalizedTalent }) {
   const joinedDate = talent.createdAt
     ? new Date(talent.createdAt).toLocaleDateString('en-GB', { month: 'short', year: 'numeric' })
     : 'Unknown Date';
+  const avatarSrc =
+    normalizeZone01Avatar(talent.avatarUrl) ||
+    `https://ui-avatars.com/api/?name=${encodeURIComponent(talent.login)}&background=random`;
 
   let extraCardStyle = "";
   let badgeStyle = "text-gray-400";
@@ -332,9 +389,9 @@ function TalentCard({ talent }: { talent: Talent }) {
           )}
 
           <img
-            src={talent.avatarUrl || `https://ui-avatars.com/api/?name=${talent.login}&background=random`}
+            src={avatarSrc}
             onError={(e: any) => {
-              e.target.src = `https://ui-avatars.com/api/?name=${talent.login}&background=random`;
+              e.target.src = `https://ui-avatars.com/api/?name=${encodeURIComponent(talent.login)}&background=random`;
             }}
             className="w-24 h-24 rounded-full object-cover mx-auto ring-2 ring-purple-500/30 group-hover:ring-purple-500 transition-all shadow-lg bg-white mt-4"
             alt={talent.login}
@@ -346,7 +403,7 @@ function TalentCard({ talent }: { talent: Talent }) {
           
           <div className="flex flex-col items-center gap-1 mt-1 mb-3">
             <span className="text-xs font-semibold text-purple-600 dark:text-purple-400">
-              {getTalentCohort(talent.createdAt)}
+              {talent.cohort}
             </span>
             <span className="text-[10px] text-slate-500 dark:text-slate-400">
               Joined: {joinedDate}

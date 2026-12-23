@@ -182,6 +182,16 @@ export function getDb(): DbInstance {
               "content" text NOT NULL,
               "fetched_at" timestamptz NOT NULL DEFAULT now()
             );
+            CREATE TABLE IF NOT EXISTS "piscine_outcomes" (
+              "user_login" text NOT NULL,
+              "piscine_key" text NOT NULL,
+              "event_id" integer,
+              "level" real,
+              "status" text NOT NULL,
+              "source" text NOT NULL,
+              "updated_at" timestamptz NOT NULL DEFAULT now(),
+              PRIMARY KEY ("user_login", "piscine_key")
+            );
           `);
         } catch (err) {
           console.error("[DB] Startup system_config migration error:", err);

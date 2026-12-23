@@ -24,12 +24,18 @@ export const PISCINE_BTN_PRIMARY =
 
 export const PISCINE_EASE = [0.16, 1, 0.3, 1] as const;
 
+const PISCINE_SURFACE_BASE =
+  "rounded-2xl bg-white/70 dark:bg-slate-900/45 backdrop-blur-xl shadow-[0_8px_32px_rgba(15,23,42,0.06)] dark:shadow-[0_8px_32px_rgba(0,0,0,0.32)] transition-colors duration-200";
+const PISCINE_SURFACE_BORDER =
+  "border border-slate-200/80 dark:border-white/[0.09]";
+
 export function PiscineGlassCard({
   children,
   className = "",
   interactive = false,
   index = 0,
   hoverBorderClass,
+  borderOverrideClass,
   ...props
 }: HTMLMotionProps<"div"> & {
   children: ReactNode;
@@ -37,6 +43,7 @@ export function PiscineGlassCard({
   interactive?: boolean;
   index?: number;
   hoverBorderClass?: string;
+  borderOverrideClass?: string;
 }) {
   return (
     <motion.div
@@ -49,7 +56,9 @@ export function PiscineGlassCard({
       }}
       whileHover={interactive ? { y: -5, scale: 1.012 } : undefined}
       whileTap={interactive ? { scale: 0.99 } : undefined}
-      className={`group relative overflow-hidden flex flex-col ${PISCINE_SURFACE} ${
+      className={`group relative overflow-hidden flex flex-col ${PISCINE_SURFACE_BASE} ${
+        borderOverrideClass || PISCINE_SURFACE_BORDER
+      } ${
         interactive
           ? hoverBorderClass ||
             "hover:border-slate-300/90 dark:hover:border-white/20 hover:shadow-[0_14px_40px_rgba(15,23,42,0.1)] dark:hover:shadow-[0_14px_40px_rgba(0,0,0,0.45)]"

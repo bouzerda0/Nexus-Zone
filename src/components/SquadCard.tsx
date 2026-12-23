@@ -5,12 +5,18 @@ import {
 } from "lucide-react";
 import { trpc } from "@/providers/trpc";
 import { toast } from "sonner";
+import {
+  isSquadMemberLeader,
+  normalizeZone01Avatar,
+  resolveCardLeaderLogin,
+} from "@/lib/squads";
 
 export interface SquadPost {
   id: number;
   authorId: number;
   authorLogin: string;
   authorAvatarUrl: string | null;
+  captainLogin?: string | null;
   projectId: string;
   projectName: string;
   description: string | null;
@@ -20,7 +26,7 @@ export interface SquadPost {
   createdAt: string | Date;
   currentUserRequestStatus: "pending" | "accepted" | "rejected" | null;
   language?: string;
-  members?: { login: string; avatarUrl: string | null }[];
+  members?: { login: string; avatarUrl: string | null; isLeader?: boolean }[];
 }
 
 export interface SquadCardProps {
@@ -250,8 +256,9 @@ const LANGUAGE_CONFIG: Record<
 export default function SquadCard({ post, currentUserId, onEdit, onManageRequests }: SquadCardProps) {
   const utils = trpc.useUtils();
   const [hasCopied, setHasCopied] = React.useState(false);
-  const isAuthor = post.authorId === currentUserId;
+  const isAuthor = Boolean(currentUserId && post.authorId > 0 && post.authorId === currentUserId);
   const isFull = post.currentMembers >= post.maxMembers;
+  const resolvedLeaderLogin = resolveCardLeaderLogin(post);
   
   const cleanProjectName = post.projectName.replace(/\s+(Project|Group)$/i, '');
   const language = post.language || detectLanguage(post.projectName, post.projectId);
@@ -334,12 +341,11 @@ export default function SquadCard({ post, currentUserId, onEdit, onManageRequest
             {/* 1. Render actual joined members */}
             {post.members?.map((member, index) => {
               const memberInitials = (member.login || "?").toUpperCase().slice(0, 2);
-              const mAvatarSrc = member.avatarUrl 
-                ? (member.avatarUrl.startsWith("http") ? member.avatarUrl : `https://learn.zone01oujda.ma${member.avatarUrl}`)
-                : undefined;
+              const mAvatarSrc = normalizeZone01Avatar(member.avatarUrl) ?? undefined;
+              const isLeader = isSquadMemberLeader(member, resolvedLeaderLogin);
 
               return (
-                <div key={index} style={{ zIndex: 50 - index }} className="relative w-16 h-16 rounded-full border-[3px] border-white dark:border-[#131521] shadow-lg flex items-center justify-center hover:scale-110 transition-transform duration-300 hover:z-50 overflow-visible bg-slate-100 dark:bg-slate-800" title={member.login}>
+                <div key={`${member.login}-${index}`} style={{ zIndex: 50 - index }} className="relative w-16 h-16 rounded-full border-[3px] border-white dark:border-[#131521] shadow-lg flex items-center justify-center hover:scale-110 transition-transform duration-300 hover:z-50 overflow-visible bg-slate-100 dark:bg-slate-800" title={isLeader ? `${member.login} (Team Leader)` : member.login}>
                   {/* Existing Avatar Image/Initials Logic here */}
                   {mAvatarSrc ? (
                     <img src={mAvatarSrc} alt={member.login} className="w-full h-full rounded-full object-cover" />
@@ -349,11 +355,11 @@ export default function SquadCard({ post, currentUserId, onEdit, onManageRequest
                     </div>
                   )}
 
-                  {/* NEW: Leader Crown Badge */}
-                  {index === 0 && (
+                  {/* Leader Crown Badge */}
+                  {isLeader && (
                     <div 
                       className="absolute -top-1.5 -right-1.5 bg-gradient-to-b from-yellow-300 via-amber-400 to-amber-600 border-[2.5px] border-[#131521] rounded-full p-[3px] shadow-[0_0_12px_rgba(251,191,36,0.8)] z-20 hover:rotate-12 transition-transform duration-300"
-                      title="Team Leader"
+                      title={`Team Leader: @${member.login}`}
                     >
                       <Crown className="w-3.5 h-3.5 text-[#3b2100] drop-shadow-sm" strokeWidth={3.5} />
                     </div>
@@ -447,25 +453,24 @@ export default function SquadCard({ post, currentUserId, onEdit, onManageRequest
           <div className="flex gap-2 w-full">
             {/* Button 1: Contact Leader */}
             <button
-              disabled={hasCopied}
+              disabled={hasCopied || !resolvedLeaderLogin}
               className={`flex-1 py-2.5 rounded-xl text-xs sm:text-sm font-bold transition-all duration-300 flex items-center justify-center gap-1.5 ${
-                hasCopied
+                !resolvedLeaderLogin
+                  ? "bg-slate-100 dark:bg-slate-800/60 text-slate-400 dark:text-slate-500 border border-slate-200 dark:border-white/5 cursor-not-allowed"
+                  : hasCopied
                   ? "bg-emerald-500/20 text-emerald-400 border border-emerald-500/50 shadow-[0_0_15px_rgba(16,185,129,0.2)] scale-95"
                   : "bg-blue-500/10 text-blue-400 border border-blue-500/30 hover:bg-blue-500 hover:text-white shadow-[0_0_10px_rgba(59,130,246,0.1)] hover:shadow-[0_0_15px_rgba(59,130,246,0.3)]"
               }`}
               onClick={(e) => {
                 e.preventDefault();
-                if (!hasCopied) {
-                  const leaderLogin = post.members?.[0]?.login;
-                  if (leaderLogin) {
-                    navigator.clipboard.writeText(leaderLogin);
-                    setHasCopied(true);
-                    toast.success(`Copied leader username: @${leaderLogin}\nMessage them on Discord!`);
-                    setTimeout(() => setHasCopied(false), 2500);
-                  }
+                if (!hasCopied && resolvedLeaderLogin) {
+                  navigator.clipboard.writeText(resolvedLeaderLogin);
+                  setHasCopied(true);
+                  toast.success(`Copied leader username: @${resolvedLeaderLogin}\nMessage them on Discord!`);
+                  setTimeout(() => setHasCopied(false), 2500);
                 }
               }}
-              title="Copy Leader Username"
+              title={resolvedLeaderLogin ? `Copy Leader Username (@${resolvedLeaderLogin})` : "No leader assigned"}
             >
               {hasCopied ? (
                 <div className="flex items-center gap-1.5 animate-pulse">
@@ -475,7 +480,7 @@ export default function SquadCard({ post, currentUserId, onEdit, onManageRequest
               ) : (
                 <>
                   <MessageCircle className="w-4 h-4" />
-                  Contact
+                  {resolvedLeaderLogin ? "Contact" : "No Leader"}
                 </>
               )}
             </button>

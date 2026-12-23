@@ -1,3 +1,5 @@
+import type { PiscineStatusCounts, PiscineStatusResolution } from "@/lib/piscine-status";
+
 export type PiscineTechKey =
   | "go"
   | "javascript"
@@ -19,6 +21,10 @@ export interface SchemaCapabilityReport {
   availabilityAccessible: boolean;
   registrationAccessible: boolean;
   pathArchiveAccessible: boolean;
+  peerLevelsAccessible?: boolean;
+  cachedOutcomesCount?: number;
+  crossUserViews?: string[];
+  selfOnlyViews?: string[];
 }
 
 export interface PiscineSubEvent {
@@ -100,7 +106,11 @@ export interface PiscineParticipantRow {
   lastName: string;
   fullName: string;
   avatarUrl: string | null;
-  level: number;
+  level: number | null;
+  hasLevel: boolean;
+  moduleLevel?: number | null;
+  moduleEventId?: number | null;
+  retakeEventId?: number | null;
   auditRatio: number;
   joinedAt: string | null;
   cohort: string | null;
@@ -115,6 +125,7 @@ export interface PiscineParticipantRow {
   isCurrentUser: boolean;
   xpDataRestricted: boolean;
   progressDataRestricted: boolean;
+  piscineStatus: PiscineStatusResolution;
 }
 
 export interface PiscineSessionDetails {
@@ -212,4 +223,8 @@ export interface PiscineDiscoveryResult {
   allSessions: PiscineSession[];
   regularCursusCount: number;
   capabilities: SchemaCapabilityReport;
+  moduleEventId?: number;
+  moduleLevelsByLogin?: Record<string, number>;
+  enrollmentsByEventId?: Record<number, string[]>;
+  editionStatusCounts?: Record<number, PiscineStatusCounts & { retakes: number }>;
 }

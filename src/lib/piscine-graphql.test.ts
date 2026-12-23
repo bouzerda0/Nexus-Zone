@@ -41,6 +41,8 @@ test("isRegularCursusEvent, isPiscineRelatedEvent, and isRootPiscineEvent separa
   const cursus = { id: 1, path: "/oujda/module", object: { name: "Module", type: "module" } };
   const piscineGo = { id: 2, path: "/oujda/piscine-go", object: { name: "Piscine Go", type: "piscine" } };
   const piscineExam = { id: 3, path: "/oujda/piscine-go/exam-01", object: { name: "Exam 01", type: "exam" } };
+  const piscineRaid = { id: 5, path: "/oujda/module/piscine-rust/raid-01", object: { name: "Raid 01", type: "raid" } };
+  const untypedPathMatch = { id: 6, path: "/oujda/module/piscine-rust", object: { name: "Piscine Rust", type: "module" } };
   const piscineJs = { id: 4, path: "/oujda/module/piscine-js", object: { name: "piscine-js", type: "piscine" } };
 
   assert.equal(isRegularCursusEvent(cursus), true);
@@ -53,6 +55,8 @@ test("isRegularCursusEvent, isPiscineRelatedEvent, and isRootPiscineEvent separa
 
   assert.equal(isPiscineRelatedEvent(piscineExam), true);
   assert.equal(isRootPiscineEvent(piscineExam), false);
+  assert.equal(isRootPiscineEvent(piscineRaid), false);
+  assert.equal(isRootPiscineEvent(untypedPathMatch), false);
 
   assert.equal(isRegularCursusEvent(piscineJs), false);
   assert.equal(isRootPiscineEvent(piscineJs), true);

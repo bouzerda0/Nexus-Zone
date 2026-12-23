@@ -262,26 +262,31 @@ export function normalizeHubGraphqlData(
     seenSquadIds.add(id);
 
     const rawMembers = Array.isArray(row.members) ? row.members : [];
-    const memberSet = new Set<string>();
+    const memberMap = new Map<string, string>();
     for (const m of rawMembers) {
       const login = m?.userLogin?.trim();
-      if (login) memberSet.add(login);
+      const key = login?.toLowerCase();
+      if (login && key && !memberMap.has(key)) {
+        memberMap.set(key, login);
+      }
     }
 
-    const captainLogin =
-      row.captainLogin?.trim() || Array.from(memberSet)[0] || "";
-    if (!captainLogin) continue;
+    const captainLogin = row.captainLogin?.trim() || "";
+    const captainKey = captainLogin.toLowerCase();
+    if (!captainKey && memberMap.size === 0) continue;
 
-    if (!memberSet.has(captainLogin)) {
-      memberSet.add(captainLogin);
+    if (captainKey && !memberMap.has(captainKey)) {
+      memberMap.set(captainKey, captainLogin);
     }
 
-    const orderedMembers = [
-      captainLogin,
-      ...Array.from(memberSet).filter(
-        (login) => login.toLowerCase() !== captainLogin.toLowerCase()
-      ),
-    ];
+    const orderedMembers = captainKey
+      ? [
+          memberMap.get(captainKey) || captainLogin,
+          ...Array.from(memberMap.entries())
+            .filter(([key]) => key !== captainKey)
+            .map(([, login]) => login),
+        ]
+      : Array.from(memberMap.values());
 
     const projectName = row.object?.name?.trim() || "Unknown Project";
     const projectType = row.object?.type?.trim() || null;
@@ -291,7 +296,7 @@ export function normalizeHubGraphqlData(
       id,
       projectName,
       projectType,
-      captainLogin,
+      captainLogin: captainKey ? memberMap.get(captainKey) || captainLogin : "",
       members: orderedMembers,
       createdAt,
     });

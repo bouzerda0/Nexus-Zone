@@ -5,6 +5,7 @@ import {
   ArrowLeft,
   ArrowUpRight,
   BookOpen,
+  CalendarClock,
   CheckCircle2,
   CircleDot,
   Trophy,
@@ -60,12 +61,19 @@ import {
   PiscineTypeLabel,
 } from "@/components/piscine/PiscineUI";
 import type { PiscineProgramNode, PiscineParticipantRow } from "@/types/piscine";
+import {
+  countPiscineStatuses,
+  getPiscineStatusBadgeStyle,
+  type PiscineStatusResolution,
+} from "@/lib/piscine-status";
 
 type ActiveTab = "program" | "leaderboard";
+type OutcomeFilter = "All" | "passed" | "failed" | "in_progress" | "upcoming" | "review" | "unknown";
 type SortField =
   | "rank"
   | "sessionXp"
   | "level"
+  | "moduleLevel"
   | "validatedExercises"
   | "completedProjects"
   | "completionPercent"
@@ -129,11 +137,13 @@ function PiscineDetailPage() {
   const [startDate, setStartDate] = useState<string>("");
   const [endDate, setEndDate] = useState<string>("");
   const [selectedCohort, setSelectedCohort] = useState<string>("All");
+  const [outcomeFilter, setOutcomeFilter] = useState<OutcomeFilter>("All");
 
   useEffect(() => {
     setStartDate("");
     setEndDate("");
     setSelectedCohort("All");
+    setOutcomeFilter("All");
   }, [activeSession?.eventId]);
 
   // Shared Program query — independent of session selection and date filters
@@ -153,6 +163,10 @@ function PiscineDetailPage() {
     startDate: startDate || undefined,
     endDate: endDate || undefined,
     cohort: selectedCohort,
+    allSessions: discovery?.allSessions,
+    moduleEventId: discovery?.moduleEventId ?? null,
+    moduleLevelsByLogin: discovery?.moduleLevelsByLogin ?? null,
+    enrollmentsByEventId: discovery?.enrollmentsByEventId ?? null,
   });
 
   // Leaderboard UI controls
@@ -197,10 +211,18 @@ function PiscineDetailPage() {
     return ["All", ...Array.from(set)];
   }, [activeSession, details]);
 
+  const statusCounts = useMemo(
+    () => countPiscineStatuses(details?.participants ?? []),
+    [details?.participants]
+  );
+
   const filteredSortedParticipants = useMemo(() => {
     if (!details?.participants) return [];
     const q = studentSearch.trim().toLowerCase();
     const list = details.participants.filter((p) => {
+      if (outcomeFilter !== "All" && p.piscineStatus.status !== outcomeFilter) {
+        return false;
+      }
       if (!q) return true;
       return (
         p.login.toLowerCase().includes(q) ||
@@ -220,7 +242,9 @@ function PiscineDetailPage() {
           case "sessionXp":
             return row.sessionXp ?? -1;
           case "level":
-            return row.level;
+            return row.level ?? -1;
+          case "moduleLevel":
+            return row.moduleLevel ?? -1;
           case "validatedExercises":
             return row.validatedExercises ?? -1;
           case "completedProjects":
@@ -244,7 +268,7 @@ function PiscineDetailPage() {
     });
 
     return sorted;
-  }, [details, studentSearch, sortBy, sortDir]);
+  }, [details, studentSearch, outcomeFilter, sortBy, sortDir]);
 
   const filteredProgramRoots = useMemo(() => {
     if (!programData?.programRoots) return [];
@@ -389,6 +413,10 @@ function PiscineDetailPage() {
                         </span>
                       </span>
                     )}
+                    <span className="inline-flex items-center gap-2 font-mono text-[11px] tabular-nums">
+                      <span aria-hidden="true">·</span>
+                      <span>Event #{activeSession.eventId}</span>
+                    </span>
                   </>
                 ) : (
                   <>
@@ -548,13 +576,23 @@ function PiscineDetailPage() {
                   onChange={(e) => handleSessionChange(Number(e.target.value))}
                   className={`w-full px-3 py-2 ${PISCINE_SELECT}`}
                 >
-                  {catalogItem.sessions.map((s) => (
-                    <option key={s.eventId} value={s.eventId}>
-                      {formatShortDate(s.startDate)}
-                      {s.endDate ? ` – ${formatShortDate(s.endDate)}` : ""}
-                      {s.cohorts.length > 0 ? ` · ${s.cohorts[0]}` : ""} ({s.participantCount} students)
-                    </option>
-                  ))}
+                  {catalogItem.sessions.map((s) => {
+                    const edCounts = discovery?.editionStatusCounts?.[s.eventId];
+                    const dateRange = `${formatShortDate(s.startDate)}${s.endDate ? ` – ${formatShortDate(s.endDate)}` : ""}`;
+                    const stateTag =
+                      s.status === "upcoming"
+                        ? " · Upcoming"
+                        : s.status === "active"
+                        ? " · In Progress"
+                        : edCounts && (edCounts.passed > 0 || edCounts.failed > 0)
+                        ? ` · ${edCounts.passed}✓ / ${edCounts.failed}✗`
+                        : "";
+                    return (
+                      <option key={s.eventId} value={s.eventId}>
+                        {s.name} · {dateRange} · #{s.eventId} ({s.participantCount}){stateTag}
+                      </option>
+                    );
+                  })}
                 </select>
               </div>
 
@@ -623,6 +661,52 @@ function PiscineDetailPage() {
                 </button>
               </div>
               </div>
+
+              {catalogItem.sessions.length > 1 && discovery?.editionStatusCounts && (
+                <div className="mt-3 pt-3 border-t border-slate-200/70 dark:border-white/[0.08] flex items-center gap-2 overflow-x-auto pb-0.5">
+                  <span className="text-[11px] font-medium text-slate-500 dark:text-slate-400 shrink-0">
+                    Editions:
+                  </span>
+                  {catalogItem.sessions.map((s) => {
+                    const c = discovery.editionStatusCounts?.[s.eventId];
+                    const isSelected = s.eventId === activeSession.eventId;
+                    const monthYear = s.startDate
+                      ? new Date(s.startDate).toLocaleDateString(undefined, { month: "short", year: "numeric" })
+                      : `#${s.eventId}`;
+                    return (
+                      <button
+                        key={s.eventId}
+                        type="button"
+                        onClick={() => handleSessionChange(s.eventId)}
+                        className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg text-[11px] border transition-colors cursor-pointer whitespace-nowrap tabular-nums shrink-0 ${
+                          isSelected
+                            ? "bg-slate-900 text-white border-slate-900 dark:bg-white/15 dark:text-white dark:border-white/30"
+                            : "bg-white/50 dark:bg-slate-900/50 text-slate-600 dark:text-slate-300 border-slate-200/80 dark:border-white/10 hover:border-slate-300 dark:hover:border-white/25"
+                        }`}
+                      >
+                        <span className="font-medium">{monthYear}</span>
+                        <span className="opacity-60 font-mono">#{s.eventId}</span>
+                        {s.status === "upcoming" ? (
+                          <span className="text-sky-600 dark:text-sky-300 font-medium">Upcoming</span>
+                        ) : s.status === "active" ? (
+                          <span className="text-amber-600 dark:text-amber-300 font-medium">In Progress</span>
+                        ) : c && (c.passed > 0 || c.failed > 0 || c.review > 0) ? (
+                          <span className="inline-flex items-center gap-1">
+                            <span className="text-emerald-600 dark:text-emerald-400">{c.passed}</span>
+                            <span className="opacity-40">/</span>
+                            <span className="text-rose-600 dark:text-rose-400">{c.failed}</span>
+                            {c.retakes > 0 && (
+                              <span className="opacity-60">({c.retakes}R)</span>
+                            )}
+                          </span>
+                        ) : (
+                          <span className="opacity-60">{s.participantCount}</span>
+                        )}
+                      </button>
+                    );
+                  })}
+                </div>
+              )}
             </PiscineGlassCard>
 
             {/* Personal Performance Summary (only shown if authenticated user participated) */}
@@ -687,12 +771,17 @@ function PiscineDetailPage() {
                 participants={filteredSortedParticipants}
                 search={studentSearch}
                 onSearchChange={setStudentSearch}
+                outcomeFilter={outcomeFilter}
+                onOutcomeFilterChange={setOutcomeFilter}
+                statusCounts={statusCounts}
                 sortBy={sortBy}
                 sortDir={sortDir}
                 onSortChange={handleSortChange}
                 viewMode={leaderboardView}
                 onViewModeChange={setLeaderboardView}
                 isFetching={detailsFetching}
+                peerLevelsRestricted={details.capabilities.peerLevelsAccessible === false}
+                showModuleLevel={details.participants.some((p) => p.moduleEventId != null)}
               />
             )}
           </motion.div>
@@ -1402,102 +1491,288 @@ function ExerciseBubbleCard({
 
 // ── Leaderboard & Talent Explorer Tab ─────────────────────────────────
 
+function PiscineOutcomeBadge({ status }: { status: PiscineStatusResolution }) {
+  const style = getPiscineStatusBadgeStyle(status.status);
+  if (!style.label) {
+    return (
+      <span
+        title={status.reason || "Not accessible with current JWT"}
+        className={`inline-flex items-center px-2 py-0.5 rounded-full text-[11px] font-medium border whitespace-nowrap shrink-0 cursor-help ${style.badgeClass}`}
+      >
+        N/A
+      </span>
+    );
+  }
+
+  return (
+    <span
+      title={status.reason}
+      className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[11px] font-semibold border whitespace-nowrap shrink-0 cursor-help ${style.badgeClass}`}
+    >
+      {status.status === "passed" ? (
+        <CheckCircle2 size={11} aria-hidden="true" />
+      ) : status.status === "failed" ? (
+        <XCircle size={11} aria-hidden="true" />
+      ) : status.status === "upcoming" ? (
+        <CalendarClock size={11} aria-hidden="true" />
+      ) : status.status === "review" ? (
+        <AlertCircle size={11} aria-hidden="true" />
+      ) : (
+        <CircleDot size={11} aria-hidden="true" />
+      )}
+      <span>{style.label}</span>
+    </span>
+  );
+}
+
 function LeaderboardSection({
   participants,
   search,
   onSearchChange,
+  outcomeFilter,
+  onOutcomeFilterChange,
+  statusCounts,
   sortBy,
   sortDir,
   onSortChange,
   viewMode,
   onViewModeChange,
   isFetching,
+  peerLevelsRestricted = false,
+  showModuleLevel = false,
 }: {
   participants: PiscineParticipantRow[];
   search: string;
   onSearchChange: (v: string) => void;
+  outcomeFilter: OutcomeFilter;
+  onOutcomeFilterChange: (v: OutcomeFilter) => void;
+  statusCounts: {
+    all: number;
+    passed: number;
+    failed: number;
+    in_progress: number;
+    upcoming: number;
+    review: number;
+    unknown: number;
+  };
   sortBy: SortField;
   sortDir: "asc" | "desc";
   onSortChange: (field: SortField) => void;
   viewMode: "table" | "cards";
   onViewModeChange: (v: "table" | "cards") => void;
   isFetching: boolean;
+  peerLevelsRestricted?: boolean;
+  showModuleLevel?: boolean;
 }) {
+  const hasKnownStatuses =
+    statusCounts.passed > 0 ||
+    statusCounts.failed > 0 ||
+    statusCounts.in_progress > 0 ||
+    statusCounts.upcoming > 0 ||
+    statusCounts.review > 0;
+  const showStatusFilters = hasKnownStatuses || (peerLevelsRestricted && statusCounts.unknown > 0);
+
   return (
     <div className="space-y-4">
-      {/* Search, Sort & View Controls */}
+      {/* Search, Status Filters, Sort & View Controls */}
       <PiscineGlassCard className="p-3.5 sm:p-4" index={3}>
-        <div className="flex flex-col md:flex-row gap-3 items-stretch md:items-center justify-between">
-          <div className="relative flex-1">
-          <Search
-            size={15}
-            aria-hidden="true"
-            className="absolute left-3.5 top-1/2 -translate-y-1/2 text-slate-400 dark:text-slate-500"
-          />
-          <input
-            type="text"
-            value={search}
-            onChange={(e) => onSearchChange(e.target.value)}
-            placeholder="Search student by login or name..."
-            aria-label="Search students"
-            className={`${PISCINE_INPUT} py-2 pl-9 pr-4`}
-          />
-        </div>
+        <div className="space-y-3">
+          <div className="flex flex-col md:flex-row gap-3 items-stretch md:items-center justify-between">
+            <div className="relative flex-1">
+              <Search
+                size={15}
+                aria-hidden="true"
+                className="absolute left-3.5 top-1/2 -translate-y-1/2 text-slate-400 dark:text-slate-500"
+              />
+              <input
+                type="text"
+                value={search}
+                onChange={(e) => onSearchChange(e.target.value)}
+                placeholder="Search student by login or name..."
+                aria-label="Search students"
+                className={`${PISCINE_INPUT} py-2 pl-9 pr-4`}
+              />
+            </div>
 
-        <div className="flex items-center gap-2 flex-wrap">
-          <select
-            aria-label="Sort leaderboard"
-            value={sortBy}
-            onChange={(e) => onSortChange(e.target.value as SortField)}
-            className={`px-3 py-2 ${PISCINE_SELECT}`}
-          >
-            <option value="rank">Default Rank</option>
-            <option value="level">Session Level</option>
-            <option value="sessionXp">Piscine XP</option>
-            <option value="validatedExercises">Validated Exercises</option>
-            <option value="completedProjects">Completed Projects</option>
-            <option value="completionPercent">Completion %</option>
-            <option value="auditRatio">Audit Ratio</option>
-            <option value="lastActivity">Last Activity</option>
-          </select>
+            <div className="flex items-center gap-2 flex-wrap">
+              <select
+                aria-label="Sort leaderboard"
+                value={sortBy}
+                onChange={(e) => onSortChange(e.target.value as SortField)}
+                className={`px-3 py-2 ${PISCINE_SELECT}`}
+              >
+                <option value="rank">Default Rank</option>
+                {showModuleLevel && <option value="moduleLevel">Module Level</option>}
+                <option value="level">{showModuleLevel ? "Piscine Level" : "Session Level"}</option>
+                <option value="sessionXp">Piscine XP</option>
+                <option value="validatedExercises">Validated Exercises</option>
+                <option value="completedProjects">Completed Projects</option>
+                <option value="completionPercent">Completion %</option>
+                <option value="auditRatio">Audit Ratio</option>
+                <option value="lastActivity">Last Activity</option>
+              </select>
 
-          <button
-            type="button"
-            onClick={() => onSortChange(sortBy)}
-            className={`${PISCINE_BTN_SECONDARY} py-2`}
-          >
-            {sortDir === "desc" ? "Desc ↓" : "Asc ↑"}
-          </button>
+              <button
+                type="button"
+                onClick={() => onSortChange(sortBy)}
+                className={`${PISCINE_BTN_SECONDARY} py-2`}
+              >
+                {sortDir === "desc" ? "Desc ↓" : "Asc ↑"}
+              </button>
 
-          <div className="inline-flex rounded-lg p-0.5 bg-slate-100 dark:bg-[#0A0F1A] border border-slate-200 dark:border-slate-800">
-            <button
-              type="button"
-              onClick={() => onViewModeChange("table")}
-              aria-label="Table view"
-              aria-pressed={viewMode === "table"}
-              className={`p-1.5 rounded-md cursor-pointer transition-colors ${
-                viewMode === "table"
-                  ? "bg-white dark:bg-[#172033] text-cyan-600 dark:text-cyan-400 shadow-xs"
-                  : "text-slate-500 hover:text-slate-800 dark:hover:text-slate-200"
-              }`}
-            >
-              <ListOrdered size={15} />
-            </button>
-            <button
-              type="button"
-              onClick={() => onViewModeChange("cards")}
-              aria-label="Card view"
-              aria-pressed={viewMode === "cards"}
-              className={`p-1.5 rounded-md cursor-pointer transition-colors ${
-                viewMode === "cards"
-                  ? "bg-white dark:bg-white/10 text-cyan-600 dark:text-cyan-400 shadow-xs"
-                  : "text-slate-500 hover:text-slate-800 dark:hover:text-slate-200"
-              }`}
-            >
-              <LayoutGrid size={15} />
-            </button>
+              <div className="inline-flex rounded-lg p-0.5 bg-slate-100 dark:bg-[#0A0F1A] border border-slate-200 dark:border-slate-800">
+                <button
+                  type="button"
+                  onClick={() => onViewModeChange("table")}
+                  aria-label="Table view"
+                  aria-pressed={viewMode === "table"}
+                  className={`p-1.5 rounded-md cursor-pointer transition-colors ${
+                    viewMode === "table"
+                      ? "bg-white dark:bg-[#172033] text-cyan-600 dark:text-cyan-400 shadow-xs"
+                      : "text-slate-500 hover:text-slate-800 dark:hover:text-slate-200"
+                  }`}
+                >
+                  <ListOrdered size={15} />
+                </button>
+                <button
+                  type="button"
+                  onClick={() => onViewModeChange("cards")}
+                  aria-label="Card view"
+                  aria-pressed={viewMode === "cards"}
+                  className={`p-1.5 rounded-md cursor-pointer transition-colors ${
+                    viewMode === "cards"
+                      ? "bg-white dark:bg-white/10 text-cyan-600 dark:text-cyan-400 shadow-xs"
+                      : "text-slate-500 hover:text-slate-800 dark:hover:text-slate-200"
+                  }`}
+                >
+                  <LayoutGrid size={15} />
+                </button>
+              </div>
+            </div>
           </div>
-        </div>
+
+          {showStatusFilters && (
+            <div className="space-y-2">
+              <div className="flex items-center gap-2 overflow-x-auto pb-0.5">
+                <button
+                  type="button"
+                  onClick={() => onOutcomeFilterChange("All")}
+                  aria-pressed={outcomeFilter === "All"}
+                  className={`inline-flex items-center gap-1.5 px-3 py-1 rounded-full text-xs font-medium border transition-colors cursor-pointer whitespace-nowrap tabular-nums ${
+                    outcomeFilter === "All"
+                      ? "bg-slate-900 text-white border-slate-900 dark:bg-white dark:text-slate-900 dark:border-white"
+                      : "bg-white/60 dark:bg-slate-900/60 text-slate-600 dark:text-slate-300 border-slate-200/80 dark:border-white/10 hover:border-slate-300 dark:hover:border-white/25"
+                  }`}
+                >
+                  <span>All</span>
+                  <span className="opacity-75">{statusCounts.all}</span>
+                </button>
+
+                <button
+                  type="button"
+                  onClick={() => onOutcomeFilterChange("passed")}
+                  aria-pressed={outcomeFilter === "passed"}
+                  className={`inline-flex items-center gap-1.5 px-3 py-1 rounded-full text-xs font-medium border transition-colors cursor-pointer whitespace-nowrap tabular-nums ${
+                    outcomeFilter === "passed"
+                      ? "bg-emerald-500/20 text-emerald-700 dark:text-emerald-200 border-emerald-500/60 ring-1 ring-emerald-500/50"
+                      : "bg-emerald-500/[0.06] text-emerald-700 dark:text-emerald-300 border-emerald-500/25 hover:border-emerald-500/55"
+                  }`}
+                >
+                  <CheckCircle2 size={12} aria-hidden="true" />
+                  <span>Succès</span>
+                  <span className="opacity-80">{statusCounts.passed}</span>
+                </button>
+
+                <button
+                  type="button"
+                  onClick={() => onOutcomeFilterChange("failed")}
+                  aria-pressed={outcomeFilter === "failed"}
+                  className={`inline-flex items-center gap-1.5 px-3 py-1 rounded-full text-xs font-medium border transition-colors cursor-pointer whitespace-nowrap tabular-nums ${
+                    outcomeFilter === "failed"
+                      ? "bg-rose-500/20 text-rose-700 dark:text-rose-200 border-rose-500/60 ring-1 ring-rose-500/50"
+                      : "bg-rose-500/[0.06] text-rose-700 dark:text-rose-300 border-rose-500/25 hover:border-rose-500/55"
+                  }`}
+                >
+                  <XCircle size={12} aria-hidden="true" />
+                  <span>Failed</span>
+                  <span className="opacity-80">{statusCounts.failed}</span>
+                </button>
+
+                {statusCounts.in_progress > 0 && (
+                  <button
+                    type="button"
+                    onClick={() => onOutcomeFilterChange("in_progress")}
+                    aria-pressed={outcomeFilter === "in_progress"}
+                    className={`inline-flex items-center gap-1.5 px-3 py-1 rounded-full text-xs font-medium border transition-colors cursor-pointer whitespace-nowrap tabular-nums ${
+                      outcomeFilter === "in_progress"
+                        ? "bg-amber-500/20 text-amber-700 dark:text-amber-200 border-amber-500/60 ring-1 ring-amber-500/50"
+                        : "bg-amber-500/[0.06] text-amber-700 dark:text-amber-300 border-amber-500/25 hover:border-amber-500/55"
+                    }`}
+                  >
+                    <CircleDot size={12} aria-hidden="true" />
+                    <span>In Progress</span>
+                    <span className="opacity-80">{statusCounts.in_progress}</span>
+                  </button>
+                )}
+
+                {statusCounts.upcoming > 0 && (
+                  <button
+                    type="button"
+                    onClick={() => onOutcomeFilterChange("upcoming")}
+                    aria-pressed={outcomeFilter === "upcoming"}
+                    className={`inline-flex items-center gap-1.5 px-3 py-1 rounded-full text-xs font-medium border transition-colors cursor-pointer whitespace-nowrap tabular-nums ${
+                      outcomeFilter === "upcoming"
+                        ? "bg-sky-500/20 text-sky-700 dark:text-sky-200 border-sky-500/60 ring-1 ring-sky-500/50"
+                        : "bg-sky-500/[0.06] text-sky-700 dark:text-sky-300 border-sky-500/25 hover:border-sky-500/55"
+                    }`}
+                  >
+                    <CalendarClock size={12} aria-hidden="true" />
+                    <span>Upcoming</span>
+                    <span className="opacity-80">{statusCounts.upcoming}</span>
+                  </button>
+                )}
+
+                {statusCounts.review > 0 && (
+                  <button
+                    type="button"
+                    onClick={() => onOutcomeFilterChange("review")}
+                    aria-pressed={outcomeFilter === "review"}
+                    className={`inline-flex items-center gap-1.5 px-3 py-1 rounded-full text-xs font-medium border transition-colors cursor-pointer whitespace-nowrap tabular-nums ${
+                      outcomeFilter === "review"
+                        ? "bg-violet-500/20 text-violet-700 dark:text-violet-200 border-violet-500/60 ring-1 ring-violet-500/50"
+                        : "bg-violet-500/[0.06] text-violet-700 dark:text-violet-300 border-violet-500/25 hover:border-violet-500/55"
+                    }`}
+                  >
+                    <AlertCircle size={12} aria-hidden="true" />
+                    <span>Review</span>
+                    <span className="opacity-80">{statusCounts.review}</span>
+                  </button>
+                )}
+
+                {statusCounts.unknown > 0 && (
+                  <button
+                    type="button"
+                    onClick={() => onOutcomeFilterChange("unknown")}
+                    aria-pressed={outcomeFilter === "unknown"}
+                    className={`inline-flex items-center gap-1.5 px-3 py-1 rounded-full text-xs font-medium border transition-colors cursor-pointer whitespace-nowrap tabular-nums ${
+                      outcomeFilter === "unknown"
+                        ? "bg-slate-600/20 text-slate-800 dark:text-slate-100 border-slate-400/60 ring-1 ring-slate-400/40"
+                        : "bg-slate-500/[0.06] text-slate-600 dark:text-slate-400 border-slate-300/60 dark:border-white/10 hover:border-slate-400/60"
+                    }`}
+                  >
+                    <span>N/A</span>
+                    <span className="opacity-80">{statusCounts.unknown}</span>
+                  </button>
+                )}
+              </div>
+
+              {peerLevelsRestricted && statusCounts.unknown > 0 && (
+                <p className="text-[11px] text-slate-500 dark:text-slate-400">
+                  Other students&apos; levels are restricted by Zone01 GraphQL under your current JWT; only verified or synced outcomes are graded.
+                </p>
+              )}
+            </div>
+          )}
         </div>
       </PiscineGlassCard>
 
@@ -1507,6 +1782,8 @@ function LeaderboardSection({
           description={
             search
               ? `No participants match "${search}" in this Piscine session.`
+              : outcomeFilter !== "All"
+              ? "No participants match the selected status filter."
               : "No participant records were found for this Piscine session."
           }
           icon={Users}
@@ -1528,12 +1805,23 @@ function LeaderboardSection({
                       <tr className="border-b border-slate-200/70 dark:border-white/[0.08] bg-white/40 dark:bg-slate-950/35 text-xs font-medium text-slate-500 dark:text-slate-400">
                   <th className="py-3 px-2.5 sm:px-4">Rank</th>
                   <th className="py-3 px-2.5 sm:px-4">Student</th>
+                  {showStatusFilters && (
+                    <th className="py-3 px-2.5 sm:px-4">Status</th>
+                  )}
                   <th className="py-3 px-3 sm:px-4 hidden lg:table-cell">Cohort</th>
+                  {showModuleLevel && (
+                    <th
+                      className="py-3 px-2.5 sm:px-4 text-right cursor-pointer hover:text-slate-900 dark:hover:text-white transition-colors whitespace-nowrap"
+                      onClick={() => onSortChange("moduleLevel")}
+                    >
+                      Module Lvl
+                    </th>
+                  )}
                   <th
-                    className="py-3 px-2.5 sm:px-4 text-right cursor-pointer hover:text-slate-900 dark:hover:text-white transition-colors"
+                    className="py-3 px-2.5 sm:px-4 text-right cursor-pointer hover:text-slate-900 dark:hover:text-white transition-colors whitespace-nowrap"
                     onClick={() => onSortChange("level")}
                   >
-                    Level
+                    {showModuleLevel ? "Piscine Lvl" : "Level"}
                   </th>
                   <th
                     className="py-3 px-2.5 sm:px-4 text-right cursor-pointer hover:text-slate-900 dark:hover:text-white transition-colors"
@@ -1626,12 +1914,24 @@ function LeaderboardSection({
                         </Link>
                       </td>
 
+                      {showStatusFilters && (
+                        <td className="py-2.5 px-2.5 sm:px-4 whitespace-nowrap">
+                          <PiscineOutcomeBadge status={row.piscineStatus} />
+                        </td>
+                      )}
+
                       <td className="py-2.5 px-3 sm:px-4 text-xs text-slate-500 dark:text-slate-400 whitespace-nowrap hidden lg:table-cell">
                         {row.cohort || "—"}
                       </td>
 
-                      <td className="py-2.5 px-2.5 sm:px-4 text-right font-semibold text-slate-900 dark:text-slate-100 whitespace-nowrap tabular-nums">
-                        {row.level}
+                      {showModuleLevel && (
+                        <td className="py-2.5 px-2.5 sm:px-4 text-right font-semibold text-slate-900 dark:text-slate-100 whitespace-nowrap tabular-nums">
+                          {row.moduleLevel !== null && row.moduleLevel !== undefined ? row.moduleLevel : "—"}
+                        </td>
+                      )}
+
+                      <td className={`py-2.5 px-2.5 sm:px-4 text-right whitespace-nowrap tabular-nums ${showModuleLevel ? "font-medium text-slate-500 dark:text-slate-400" : "font-semibold text-slate-900 dark:text-slate-100"}`}>
+                        {row.level !== null ? row.level : "—"}
                       </td>
 
                       <td className="py-2.5 px-2.5 sm:px-4 text-right font-medium whitespace-nowrap tabular-nums">
@@ -1712,32 +2012,45 @@ function LeaderboardSection({
                     : tier === "bronze"
                     ? "text-orange-600 dark:text-orange-300"
                     : "text-slate-500 dark:text-slate-400";
+                const statusStyle = getPiscineStatusBadgeStyle(row.piscineStatus.status);
+                const isKnownStatus = row.piscineStatus.status !== "unknown";
 
                 return (
                   <PiscineGlassCard
                     key={row.login}
                     interactive
                     index={idx}
-                    hoverBorderClass={
-                      row.isCurrentUser
-                        ? "border-cyan-500/45 hover:border-cyan-400/70"
+                    borderOverrideClass={
+                      isKnownStatus
+                        ? statusStyle.cardBorderClass
+                        : row.isCurrentUser
+                        ? "border border-cyan-500/45"
                         : undefined
                     }
-                    className="p-4"
+                    hoverBorderClass={
+                      isKnownStatus
+                        ? statusStyle.cardHoverClass
+                        : row.isCurrentUser
+                        ? "hover:border-cyan-400/70"
+                        : undefined
+                    }
+                    className={`p-4 ${isKnownStatus ? statusStyle.cardTintClass : ""}`}
                   >
                     <Link
                       to={`/profile/${row.login}`}
                       className="flex flex-col h-full no-underline"
                     >
-                      <div className="flex items-center justify-between text-xs mb-3">
-                        <span className={`font-semibold tabular-nums ${rankTextClass}`}>
+                      <div className="flex items-center justify-between gap-2 text-xs mb-3 min-h-[22px]">
+                        <span className={`font-semibold tabular-nums shrink-0 ${rankTextClass}`}>
                           #{row.rank}
                         </span>
-                        {row.cohort && (
+                        {isKnownStatus || peerLevelsRestricted ? (
+                          <PiscineOutcomeBadge status={row.piscineStatus} />
+                        ) : row.cohort ? (
                           <span className="text-slate-500 dark:text-slate-400 truncate max-w-[140px]">
                             {row.cohort}
                           </span>
-                        )}
+                        ) : null}
                       </div>
 
                       <div className="flex items-center gap-3 mb-4">
@@ -1761,12 +2074,29 @@ function LeaderboardSection({
                       </div>
 
                       <dl className="grid grid-cols-2 gap-y-2 gap-x-3 text-xs mt-auto pt-3 border-t border-slate-200/70 dark:border-white/[0.08]">
-                        <div>
-                          <dt className="text-slate-500 dark:text-slate-400">Level</dt>
-                          <dd className="font-semibold text-slate-900 dark:text-white tabular-nums">
-                            {row.level}
-                          </dd>
-                        </div>
+                        {showModuleLevel ? (
+                          <>
+                            <div>
+                              <dt className="text-slate-500 dark:text-slate-400">Module Level</dt>
+                              <dd className="font-semibold text-slate-900 dark:text-white tabular-nums">
+                                {row.moduleLevel !== null && row.moduleLevel !== undefined ? row.moduleLevel : "—"}
+                              </dd>
+                            </div>
+                            <div>
+                              <dt className="text-slate-500 dark:text-slate-400">Piscine Level</dt>
+                              <dd className="font-medium text-slate-600 dark:text-slate-300 tabular-nums">
+                                {row.level !== null ? row.level : "—"}
+                              </dd>
+                            </div>
+                          </>
+                        ) : (
+                          <div>
+                            <dt className="text-slate-500 dark:text-slate-400">Level</dt>
+                            <dd className="font-semibold text-slate-900 dark:text-white tabular-nums">
+                              {row.level !== null ? row.level : "—"}
+                            </dd>
+                          </div>
+                        )}
                         <div>
                           <dt className="text-slate-500 dark:text-slate-400">Audit Ratio</dt>
                           <dd className="font-semibold text-slate-900 dark:text-white tabular-nums">
@@ -1779,7 +2109,7 @@ function LeaderboardSection({
                             {row.sessionXp !== null ? formatPiscineXp(row.sessionXp) : "—"}
                           </dd>
                         </div>
-                        <div>
+                        <div className={showModuleLevel ? "col-span-2 flex items-center justify-between pt-2 border-t border-slate-200/50 dark:border-white/[0.06]" : ""}>
                           <dt className="text-slate-500 dark:text-slate-400">Last Active</dt>
                           <dd className="font-medium text-slate-600 dark:text-slate-300 tabular-nums">
                             {row.lastActivity ? formatShortDate(row.lastActivity) : "—"}

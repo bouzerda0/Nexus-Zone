@@ -137,6 +137,16 @@ export default function App() {
         }
       />
       <Route
+        path="/cohorts"
+        element={
+          <ProtectedRoute>
+            <Suspense fallback={<div className="min-h-screen flex items-center justify-center"><div className="w-10 h-10 rounded-full border-2 border-transparent animate-spin" style={{ borderTopColor: "#A29BFE" }} /></div>}>
+              <Talents />
+            </Suspense>
+          </ProtectedRoute>
+        }
+      />
+      <Route
         path="/squads"
         element={
           <ProtectedRoute>

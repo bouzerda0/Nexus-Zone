@@ -103,6 +103,7 @@ export const squadsRouter = createRouter({
           id
           status
           createdAt
+          captainLogin
           path
           object { name }
           members { userLogin }
@@ -136,29 +137,36 @@ export const squadsRouter = createRouter({
         return [];
       }
 
-      // Collect all unique userLogins across all groups
-      const allLogins = new Set<string>();
+      // Collect all unique userLogins (including captains) case-insensitively
+      const loginByKey = new Map<string, string>();
+      const registerLogin = (raw: unknown) => {
+        if (typeof raw !== "string") return;
+        const trimmed = raw.trim();
+        const key = trimmed.toLowerCase();
+        if (key && !loginByKey.has(key)) loginByKey.set(key, trimmed);
+      };
       for (const group of groups) {
+        registerLogin(group.captainLogin);
         if (Array.isArray(group.members)) {
           for (const member of group.members) {
-            if (member.userLogin) allLogins.add(member.userLogin);
+            registerLogin(member?.userLogin);
           }
         }
       }
 
       // Batch-query local users table for avatar URLs
       const avatarMap = new Map<string, string | null>();
-      if (allLogins.size > 0) {
+      if (loginByKey.size > 0) {
         try {
           const db = getDb();
-          const loginArray = Array.from(allLogins);
+          const loginArray = Array.from(loginByKey.values());
           const dbUsers = await db
             .select({ login: users.login, avatarUrl: users.avatarUrl })
             .from(users)
             .where(inArray(users.login, loginArray));
 
           for (const u of dbUsers) {
-            avatarMap.set(u.login, u.avatarUrl);
+            avatarMap.set(u.login.trim().toLowerCase(), u.avatarUrl);
           }
         } catch (dbErr) {
           console.error("[getAllSquads] Failed to fetch user avatars from DB:", dbErr);
@@ -171,10 +179,33 @@ export const squadsRouter = createRouter({
         const path = group.path || "";
         const language = detectLanguage(path, projectName);
 
-        const members = (group.members || []).map((m: any) => ({
-          userLogin: m.userLogin,
-          avatarUrl: avatarMap.get(m.userLogin) || null,
-        }));
+        const captainLogin = typeof group.captainLogin === "string" && group.captainLogin.trim()
+          ? group.captainLogin.trim()
+          : null;
+        const captainKey = captainLogin ? captainLogin.toLowerCase() : null;
+
+        const memberByKey = new Map<string, string>();
+        for (const m of group.members || []) {
+          const login = typeof m?.userLogin === "string" ? m.userLogin.trim() : "";
+          const key = login.toLowerCase();
+          if (key && !memberByKey.has(key)) memberByKey.set(key, login);
+        }
+        if (captainKey && captainLogin && !memberByKey.has(captainKey)) {
+          memberByKey.set(captainKey, captainLogin);
+        }
+
+        const orderedKeys = captainKey
+          ? [captainKey, ...Array.from(memberByKey.keys()).filter((k) => k !== captainKey)]
+          : Array.from(memberByKey.keys());
+
+        const members = orderedKeys.map((key) => {
+          const userLogin = memberByKey.get(key)!;
+          return {
+            userLogin,
+            avatarUrl: avatarMap.get(key) || null,
+            isLeader: Boolean(captainKey && key === captainKey),
+          };
+        });
 
         // Determine status label
         let statusLabel: "active" | "finished" | "working" = "active";
@@ -192,6 +223,7 @@ export const squadsRouter = createRouter({
           language,
           status: statusLabel,
           createdAt: group.createdAt,
+          captainLogin: captainKey ? memberByKey.get(captainKey) || captainLogin : null,
           members,
         };
       });
@@ -203,7 +235,8 @@ export const squadsRouter = createRouter({
         language: SquadLanguage;
         status: "active" | "finished" | "working";
         createdAt: string;
-        members: Array<{ userLogin: string; avatarUrl: string | null }>;
+        captainLogin: string | null;
+        members: Array<{ userLogin: string; avatarUrl: string | null; isLeader: boolean }>;
       }>;
     } catch (err) {
       console.error("[getAllSquads] Error fetching project squads:", err);

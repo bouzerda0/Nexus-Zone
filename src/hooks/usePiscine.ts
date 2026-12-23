@@ -150,8 +150,21 @@ export function usePiscineSessionDetails(params: {
   startDate?: string;
   endDate?: string;
   cohort?: string;
+  allSessions?: PiscineSession[];
+  moduleEventId?: number | null;
+  moduleLevelsByLogin?: Record<string, number> | null;
+  enrollmentsByEventId?: Record<number, string[]> | null;
 }) {
-  const { session, startDate, endDate, cohort } = params;
+  const {
+    session,
+    startDate,
+    endDate,
+    cohort,
+    allSessions,
+    moduleEventId,
+    moduleLevelsByLogin,
+    enrollmentsByEventId,
+  } = params;
   const token = localStorage.getItem("jwt");
 
   return useQuery({
@@ -162,11 +175,24 @@ export function usePiscineSessionDetails(params: {
       startDate || "",
       endDate || "",
       cohort || "All",
+      moduleEventId ?? null,
       token?.slice(-12) || "none",
     ],
     queryFn: ({ signal }) => {
       if (!session) throw new Error("No Piscine session selected");
-      return fetchPiscineSessionDetails({ session, startDate, endDate, cohort }, signal);
+      return fetchPiscineSessionDetails(
+        {
+          session,
+          startDate,
+          endDate,
+          cohort,
+          allSessions,
+          moduleEventId,
+          moduleLevelsByLogin,
+          enrollmentsByEventId,
+        },
+        signal
+      );
     },
     enabled: Boolean(token && session),
     staleTime: 60_000,

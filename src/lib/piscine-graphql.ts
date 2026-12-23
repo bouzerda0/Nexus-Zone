@@ -14,6 +14,18 @@ import type {
   PiscineTechKey,
   SchemaCapabilityReport,
 } from "@/types/piscine";
+import {
+  buildModuleLevelMap,
+  findLaterAttemptEventId,
+  findPiscinePassRule,
+  getEditionTimeState,
+  normalizePiscineLogin,
+  OUJDA_MODULE_EVENT_ID,
+  parseVerifiedLevel,
+  resolveModuleEventId,
+  resolvePiscineStatus,
+  type PiscineStatusCounts,
+} from "@/lib/piscine-status";
 
 const GQL_ENDPOINT = "https://learn.zone01oujda.ma/api/graphql-engine/v1/graphql";
 
@@ -107,16 +119,6 @@ async function rawGqlRequest<T>(
 }
 
 // ── Metadata & Classification Helpers ─────────────────────────────────
-
-const SUB_EVENT_TYPES = new Set([
-  "project",
-  "exercise",
-  "exam",
-  "checkpoint",
-  "raid",
-  "quest",
-  "module-exercise",
-]);
 
 export function parseAttrs(raw: unknown): Record<string, any> | null {
   if (!raw) return null;
@@ -263,15 +265,89 @@ export function isPiscineRelatedEvent(ev: any): boolean {
 }
 
 export function isRootPiscineEvent(ev: any): boolean {
-  if (!isPiscineRelatedEvent(ev)) return false;
-  const objType = (ev.object?.type || "").toLowerCase();
-  if (objType === "piscine") return true;
-  if (SUB_EVENT_TYPES.has(objType)) return false;
-  const path = (ev.path || "").toLowerCase();
-  return /\/piscine[^/]*$/i.test(path);
+  const objType = typeof ev?.object?.type === "string" ? ev.object.type.trim().toLowerCase() : "";
+  return objType === "piscine";
 }
 
-// ── Step 2/3: Dynamic Piscine Catalog Discovery ───────────────────────
+// ── Step 2/3: Shared Module Levels Cache & Dynamic Piscine Discovery ──
+
+interface SharedModuleLevelsEntry {
+  tokenKey: string;
+  moduleEventId: number;
+  levelsByLogin: Map<string, number>;
+  fetchedAt: number;
+}
+
+const MODULE_LEVELS_CACHE_TTL_MS = 5 * 60_000;
+let sharedModuleLevelsCache: SharedModuleLevelsEntry | null = null;
+let sharedModuleLevelsInFlight: Promise<SharedModuleLevelsEntry> | null = null;
+
+function getTokenCacheKey(): string {
+  try {
+    return localStorage.getItem("jwt")?.slice(-16) || "none";
+  } catch {
+    return "none";
+  }
+}
+
+export function clearSharedModuleLevelsCache(): void {
+  sharedModuleLevelsCache = null;
+  sharedModuleLevelsInFlight = null;
+}
+
+async function fetchModuleEventUsersOnce(
+  moduleEventId: number,
+  signal?: AbortSignal
+): Promise<SharedModuleLevelsEntry> {
+  const tokenKey = getTokenCacheKey();
+  const now = Date.now();
+  if (
+    sharedModuleLevelsCache &&
+    sharedModuleLevelsCache.tokenKey === tokenKey &&
+    sharedModuleLevelsCache.moduleEventId === moduleEventId &&
+    now - sharedModuleLevelsCache.fetchedAt < MODULE_LEVELS_CACHE_TTL_MS
+  ) {
+    return sharedModuleLevelsCache;
+  }
+
+  if (sharedModuleLevelsInFlight) {
+    return sharedModuleLevelsInFlight;
+  }
+
+  const req = rawGqlRequest<{ moduleUsers: any[] }>(
+    `
+    query GetModuleEventLevels($moduleEventId: Int!) {
+      moduleUsers: event_user(
+        where: { eventId: { _eq: $moduleEventId } }
+      ) {
+        userLogin
+        level
+      }
+    }
+    `,
+    { moduleEventId },
+    signal
+  )
+    .then((res) => {
+      const levelsByLogin = buildModuleLevelMap(res.data?.moduleUsers ?? []);
+      const entry: SharedModuleLevelsEntry = {
+        tokenKey,
+        moduleEventId,
+        levelsByLogin,
+        fetchedAt: Date.now(),
+      };
+      if (levelsByLogin.size > 0 || !res.errorMessage) {
+        sharedModuleLevelsCache = entry;
+      }
+      return entry;
+    })
+    .finally(() => {
+      sharedModuleLevelsInFlight = null;
+    });
+
+  sharedModuleLevelsInFlight = req;
+  return req;
+}
 
 export async function discoverPiscines(signal?: AbortSignal): Promise<PiscineDiscoveryResult> {
   const capabilities: SchemaCapabilityReport = {
@@ -286,19 +362,47 @@ export async function discoverPiscines(signal?: AbortSignal): Promise<PiscineDis
     pathArchiveAccessible: false,
   };
 
-  // 1. Fetch core events, optional event columns, cohorts, and path probes in a single parallel wave
+  // 1. Fetch AllPiscineMeta (root piscines ordered by startAt desc + /oujda/module levels), cohorts, and cursus events in parallel
   const [
-    baseEventRes,
+    allPiscineMetaRes,
+    piscineEventsRes,
     extraEventRes,
     cohortsByNameRes,
     cohortsByLabelNameRes,
-    pathRes,
-    pathArchiveRes,
+    cursusCountRes,
   ] = await Promise.all([
+    rawGqlRequest<{ piscines: any[]; moduleUsers: any[] }>(
+      `
+      query AllPiscineMeta($moduleEventId: Int!) {
+        piscines: event(
+          where: { object: { type: { _eq: "piscine" } } }
+          order_by: { startAt: desc }
+        ) {
+          id
+          path
+          startAt
+          endAt
+          object {
+            name
+            type
+          }
+        }
+        moduleUsers: event_user(where: { eventId: { _eq: $moduleEventId } }) {
+          userLogin
+          level
+        }
+      }
+      `,
+      { moduleEventId: OUJDA_MODULE_EVENT_ID },
+      signal
+    ),
     rawGqlRequest<{ event: any[] }>(
       `
-      query DiscoverEventsBase {
-        event(order_by: { createdAt: desc }, limit: 1000) {
+      query DiscoverPiscineRootEvents {
+        event(
+          where: { object: { type: { _eq: "piscine" } } }
+          order_by: { createdAt: desc }
+        ) {
           id
           path
           createdAt
@@ -316,8 +420,11 @@ export async function discoverPiscines(signal?: AbortSignal): Promise<PiscineDis
     ),
     rawGqlRequest<{ event: any[] }>(
       `
-      query ProbeEventTiming {
-        event(order_by: { createdAt: desc }, limit: 1000) {
+      query ProbePiscineEventTiming {
+        event(
+          where: { object: { type: { _eq: "piscine" } } }
+          order_by: { createdAt: desc }
+        ) {
           id
           endAt
           parentId
@@ -329,8 +436,11 @@ export async function discoverPiscines(signal?: AbortSignal): Promise<PiscineDis
     ),
     rawGqlRequest<{ event: any[] }>(
       `
-      query ProbeEventCohortsName {
-        event(order_by: { createdAt: desc }, limit: 1000) {
+      query ProbePiscineEventCohortsName {
+        event(
+          where: { object: { type: { _eq: "piscine" } } }
+          order_by: { createdAt: desc }
+        ) {
           id
           cohorts {
             name
@@ -343,8 +453,11 @@ export async function discoverPiscines(signal?: AbortSignal): Promise<PiscineDis
     ),
     rawGqlRequest<{ event: any[] }>(
       `
-      query ProbeEventCohortsLabelName {
-        event(order_by: { createdAt: desc }, limit: 1000) {
+      query ProbePiscineEventCohortsLabelName {
+        event(
+          where: { object: { type: { _eq: "piscine" } } }
+          order_by: { createdAt: desc }
+        ) {
           id
           cohorts {
             labelName
@@ -355,26 +468,24 @@ export async function discoverPiscines(signal?: AbortSignal): Promise<PiscineDis
       undefined,
       signal
     ),
-    rawGqlRequest<{ path: any[] }>(
+    rawGqlRequest<{ event: any[] }>(
       `
-      query ProbePaths {
-        path(where: { path: { _ilike: "%piscine%" } }, limit: 200) {
+      query ProbeRegularCursusEvents {
+        event(
+          where: {
+            _or: [
+              { path: { _eq: "/oujda/module" } }
+              { object: { type: { _eq: "module" } } }
+            ]
+          }
+          limit: 100
+        ) {
           id
           path
-          createdAt
-        }
-      }
-      `,
-      undefined,
-      signal
-    ),
-    rawGqlRequest<{ path_archive: any[] }>(
-      `
-      query ProbePathArchive {
-        path_archive(where: { path: { _ilike: "%piscine%" } }, limit: 200) {
-          id
-          path
-          createdAt
+          object {
+            name
+            type
+          }
         }
       }
       `,
@@ -383,12 +494,12 @@ export async function discoverPiscines(signal?: AbortSignal): Promise<PiscineDis
     ),
   ]);
 
-  if (!baseEventRes.data?.event) {
-    throw new Error(baseEventRes.errorMessage || "Unable to query Zone01 events");
+  if (!piscineEventsRes.data?.event) {
+    throw new Error(piscineEventsRes.errorMessage || "Unable to query Zone01 piscine events");
   }
 
-  let rawEvents: any[] = baseEventRes.data.event;
-  capabilities.accessibleEntities.push("event(id,path,createdAt,object)");
+  let rawEvents: any[] = piscineEventsRes.data.event.filter(isRootPiscineEvent);
+  capabilities.accessibleEntities.push("event(type=piscine)");
 
   const extraById = new Map<number, any>();
   if (extraEventRes.data?.event) {
@@ -419,33 +530,62 @@ export async function discoverPiscines(signal?: AbortSignal): Promise<PiscineDis
     }
   }
 
+  // Resolve /oujda/module dynamically (fallback 41) and cache moduleUsers once across all editions
+  const resolvedModuleEventId = resolveModuleEventId(
+    cursusCountRes.data?.event,
+    OUJDA_MODULE_EVENT_ID
+  );
+
+  let moduleEntry: SharedModuleLevelsEntry;
+  if (resolvedModuleEventId === OUJDA_MODULE_EVENT_ID && allPiscineMetaRes.data?.moduleUsers) {
+    moduleEntry = {
+      tokenKey: getTokenCacheKey(),
+      moduleEventId: resolvedModuleEventId,
+      levelsByLogin: buildModuleLevelMap(allPiscineMetaRes.data.moduleUsers),
+      fetchedAt: Date.now(),
+    };
+    sharedModuleLevelsCache = moduleEntry;
+  } else {
+    moduleEntry = await fetchModuleEventUsersOnce(resolvedModuleEventId, signal);
+  }
+  if (moduleEntry.levelsByLogin.size > 0) {
+    capabilities.accessibleEntities.push(`event_user(module:${moduleEntry.moduleEventId})`);
+  }
+
+  const metaById = new Map<number, any>();
+  if (allPiscineMetaRes.data?.piscines) {
+    capabilities.accessibleEntities.push("event(startAt)");
+    for (const row of allPiscineMetaRes.data.piscines) {
+      metaById.set(Number(row.id), row);
+    }
+  }
+
   rawEvents = rawEvents.map((ev) => {
     const id = Number(ev.id);
     const extra = extraById.get(id);
+    const meta = metaById.get(id);
     const cohortLabels = cohortsById.get(id) || [];
     return {
       ...ev,
-      endAt: extra?.endAt ?? null,
+      startAt: meta?.startAt ?? null,
+      endAt: meta?.endAt ?? extra?.endAt ?? null,
       parentId: extra?.parentId ?? null,
       cohorts: cohortLabels.map((lbl) => ({ labelName: lbl })),
     };
   });
 
-  // 2. Separate regular cursus vs piscine roots vs piscine sub-events
-  const regularCursusEvents = rawEvents.filter(isRegularCursusEvent);
-  const piscineCandidates = rawEvents.filter(isPiscineRelatedEvent);
+  // 2. Keep strictly root piscine events keyed by exact eventId (never fall back to path _ilike or sub-events)
+  const regularCursusEvents = (cursusCountRes.data?.event ?? []).filter(isRegularCursusEvent);
+  const effectiveRoots = rawEvents;
+  const subEvents: any[] = [];
 
-  const rootEvents = piscineCandidates.filter(isRootPiscineEvent);
-  const subEvents = piscineCandidates.filter((ev) => !isRootPiscineEvent(ev));
-
-  // If no explicit root event had object.type === "piscine" (edge case), group by base path segment
-  const effectiveRoots = rootEvents.length > 0 ? rootEvents : piscineCandidates;
-
-  const eventIds = effectiveRoots.map((e) => Number(e.id)).filter((id) => !Number.isNaN(id));
+  const eventIds = Array.from(
+    new Set(effectiveRoots.map((e) => Number(e.id)).filter((id) => Number.isInteger(id) && id > 0))
+  );
 
   // 3. Fetch registrations, event_user rows, and exact aggregate counts concurrently
   const aliasFields =
-    eventIds.length > 0 && eventIds.length <= 40
+    eventIds.length > 0 && eventIds.length <= 60
       ? eventIds
           .map(
             (id) =>
@@ -479,7 +619,6 @@ export async function discoverPiscines(signal?: AbortSignal): Promise<PiscineDis
           query FetchPiscineEventUsers($ids: [Int!]!) {
             event_user(
               where: { eventId: { _in: $ids } }
-              limit: 5000
             ) {
               eventId
               userLogin
@@ -508,19 +647,6 @@ export async function discoverPiscines(signal?: AbortSignal): Promise<PiscineDis
     capabilities.restrictedEntities.push({ entity: "registration", reason: regRes.errorMessage });
   }
 
-  if (pathRes.data?.path) {
-    capabilities.accessibleEntities.push("path");
-  } else if (pathRes.errorMessage) {
-    capabilities.restrictedEntities.push({ entity: "path", reason: pathRes.errorMessage });
-  }
-
-  if (pathArchiveRes.data?.path_archive) {
-    capabilities.pathArchiveAccessible = true;
-    capabilities.accessibleEntities.push("path_archive");
-  } else if (pathArchiveRes.errorMessage) {
-    capabilities.restrictedEntities.push({ entity: "path_archive", reason: pathArchiveRes.errorMessage });
-  }
-
   // Build participant counts + current user enrollment from event_user
   const currentUser = getCurrentUserFromJwt();
   const participantSetByEvent = new Map<number, Set<string>>();
@@ -530,16 +656,18 @@ export async function discoverPiscines(signal?: AbortSignal): Promise<PiscineDis
     capabilities.accessibleEntities.push("event_user");
     for (const row of myEventUserRes.data.event_user) {
       const evId = Number(row.eventId);
-      const login = (row.userLogin || "").toLowerCase();
+      const login = row.userLogin ? normalizePiscineLogin(row.userLogin) : "";
       if (!evId || !login) continue;
       if (!participantSetByEvent.has(evId)) {
         participantSetByEvent.set(evId, new Set());
       }
       participantSetByEvent.get(evId)!.add(login);
-      if (currentUser.login && login === currentUser.login.toLowerCase()) {
-        const lvl = Number(row.level) || 0;
-        const prev = currentUserLevelByEvent.get(evId) ?? -1;
-        if (lvl > prev) currentUserLevelByEvent.set(evId, lvl);
+      if (currentUser.login && login === normalizePiscineLogin(currentUser.login)) {
+        const lvl = parseVerifiedLevel(row.level);
+        if (lvl !== null) {
+          const prev = currentUserLevelByEvent.get(evId) ?? -1;
+          if (lvl > prev) currentUserLevelByEvent.set(evId, lvl);
+        }
       }
     }
   } else if (myEventUserRes.errorMessage) {
@@ -607,7 +735,7 @@ export async function discoverPiscines(signal?: AbortSignal): Promise<PiscineDis
     const rawName = ev.object?.name || ev.path?.split("/").filter(Boolean).pop() || `Piscine #${id}`;
     const tech = detectPiscineTech(rawName, ev.path || "", attrs);
     const reg = regByEventId.get(id);
-    const startDate = ev.createdAt || reg?.startAt || null;
+    const startDate = ev.startAt || ev.createdAt || reg?.startAt || null;
     const endDate = ev.endAt || reg?.endAt || null;
     const { durationDays, durationLabel } = computeDuration(startDate, endDate);
     const cohorts: string[] = Array.isArray(ev.cohorts)
@@ -622,6 +750,15 @@ export async function discoverPiscines(signal?: AbortSignal): Promise<PiscineDis
 
     const countFromSet = participantSetByEvent.get(id)?.size ?? 0;
     const participantCount = exactCountOverrides.get(id) ?? countFromSet;
+    const timeState = getEditionTimeState({ startDate, endDate });
+    const sessionStatus: PiscineSession["status"] =
+      timeState === "upcoming"
+        ? "upcoming"
+        : timeState === "in_progress"
+        ? "active"
+        : timeState === "completed"
+        ? "completed"
+        : inferSessionStatus(startDate, endDate);
 
     return {
       eventId: id,
@@ -643,20 +780,100 @@ export async function discoverPiscines(signal?: AbortSignal): Promise<PiscineDis
       registrationStart: reg?.startAt || null,
       registrationEnd: reg?.endAt || null,
       subEvents: subEventsByRootId.get(id) || [],
-      status: inferSessionStatus(startDate, endDate),
+      status: sessionStatus,
       currentUserEnrolled: currentUserLevelByEvent.has(id),
       currentUserLevel: currentUserLevelByEvent.get(id) ?? null,
     };
   });
 
-  // Sort sessions newest first
+  // Sort sessions newest first (by startDate desc, tie-breaking by eventId desc)
   sessions.sort((a, b) => {
     const ta = a.startDate ? new Date(a.startDate).getTime() : 0;
     const tb = b.startDate ? new Date(b.startDate).getTime() : 0;
-    return tb - ta;
+    if (tb !== ta) return tb - ta;
+    return b.eventId - a.eventId;
   });
 
-  // Group sessions into Catalog items by slug (e.g. Go Piscine, JS Piscine, Rust Piscine, etc.)
+  // Build serializable module levels and enrollment index for reuse across all editions
+  const moduleLevelsByLogin: Record<string, number> = {};
+  for (const [k, v] of moduleEntry.levelsByLogin.entries()) {
+    moduleLevelsByLogin[k] = v;
+  }
+  const enrollmentsByEventId: Record<number, string[]> = {};
+  for (const [evId, loginSet] of participantSetByEvent.entries()) {
+    enrollmentsByEventId[evId] = Array.from(loginSet);
+  }
+
+  // Precompute per-edition summary counts using the single shared module level map + retake check
+  const allEditionsSummary = sessions.map((s) => ({
+    eventId: s.eventId,
+    path: s.path,
+    startDate: s.startDate,
+    endDate: s.endDate,
+  }));
+  const editionStatusCounts: Record<number, PiscineStatusCounts & { retakes: number }> = {};
+
+  for (const session of sessions) {
+    const logins = participantSetByEvent.get(session.eventId) ?? new Set<string>();
+    const counts: PiscineStatusCounts & { retakes: number } = {
+      all: logins.size,
+      passed: 0,
+      failed: 0,
+      in_progress: 0,
+      upcoming: 0,
+      review: 0,
+      unknown: 0,
+      retakes: 0,
+    };
+    const rule = findPiscinePassRule({
+      eventId: session.eventId,
+      path: session.path,
+      moduleEventIdOverride: moduleEntry.moduleEventId,
+    });
+    const timeState = getEditionTimeState({
+      startDate: session.startDate,
+      endDate: session.endDate,
+    });
+
+    for (const login of logins) {
+      const moduleLevel = moduleEntry.levelsByLogin.get(login) ?? null;
+      const hasModuleEntry = moduleEntry.levelsByLogin.has(login);
+      const supersededByEventId =
+        timeState === "completed" && rule?.detectRetakesByLaterEdition
+          ? findLaterAttemptEventId({
+              login,
+              currentEventId: session.eventId,
+              currentPath: session.path,
+              currentStartDate: session.startDate,
+              allEditions: allEditionsSummary,
+              enrollmentsByEventId: participantSetByEvent,
+            })
+          : null;
+      if (supersededByEventId !== null) {
+        counts.retakes += 1;
+      }
+      const res = resolvePiscineStatus({
+        eventId: session.eventId,
+        path: session.path,
+        startDate: session.startDate,
+        endDate: session.endDate,
+        moduleLevel,
+        hasModuleLevel: moduleLevel !== null,
+        hasModuleEntry,
+        moduleEventId: moduleEntry.moduleEventId,
+        supersededByEventId,
+      });
+      if (res.status === "passed") counts.passed += 1;
+      else if (res.status === "failed") counts.failed += 1;
+      else if (res.status === "in_progress") counts.in_progress += 1;
+      else if (res.status === "upcoming") counts.upcoming += 1;
+      else if (res.status === "review") counts.review += 1;
+      else counts.unknown += 1;
+    }
+    editionStatusCounts[session.eventId] = counts;
+  }
+
+  // Group sessions into Catalog items by slug; latestSession MUST exclude future "upcoming" editions
   const catalogMap = new Map<string, PiscineCatalogItem>();
   for (const session of sessions) {
     const existing = catalogMap.get(session.slug);
@@ -684,6 +901,13 @@ export async function discoverPiscines(signal?: AbortSignal): Promise<PiscineDis
     }
   }
 
+  for (const item of catalogMap.values()) {
+    const nonUpcoming = item.sessions.find((s) => s.status !== "upcoming");
+    if (nonUpcoming) {
+      item.latestSession = nonUpcoming;
+    }
+  }
+
   const catalog = Array.from(catalogMap.values()).sort(
     (a, b) => b.totalParticipantsAllSessions - a.totalParticipantsAllSessions
   );
@@ -693,6 +917,10 @@ export async function discoverPiscines(signal?: AbortSignal): Promise<PiscineDis
     allSessions: sessions,
     regularCursusCount: regularCursusEvents.length,
     capabilities,
+    moduleEventId: moduleEntry.moduleEventId,
+    moduleLevelsByLogin,
+    enrollmentsByEventId,
+    editionStatusCounts,
   };
 }
 
@@ -723,6 +951,10 @@ export interface SessionFetchFilters {
   startDate?: string; // YYYY-MM-DD
   endDate?: string;   // YYYY-MM-DD
   cohort?: string;    // "All" or cohort label
+  allSessions?: ReadonlyArray<PiscineSession>;
+  moduleEventId?: number | null;
+  moduleLevelsByLogin?: Readonly<Record<string, number>> | null;
+  enrollmentsByEventId?: Readonly<Record<number, ReadonlyArray<string>>> | null;
 }
 
 export async function fetchPiscineSessionDetails(
@@ -730,7 +962,10 @@ export async function fetchPiscineSessionDetails(
   signal?: AbortSignal
 ): Promise<PiscineSessionDetails> {
   const { session, startDate, endDate, cohort } = filters;
-  const eventId = session.eventId;
+  const eventId = Number(session?.eventId);
+  if (!Number.isInteger(eventId) || eventId <= 0) {
+    throw new Error("Invalid piscine eventId.");
+  }
   const currentUser = getCurrentUserFromJwt();
 
   const capabilities: SchemaCapabilityReport = {
@@ -743,6 +978,10 @@ export async function fetchPiscineSessionDetails(
     availabilityAccessible: false,
     registrationAccessible: Boolean(session.registrationStart || session.registrationEnd),
     pathArchiveAccessible: false,
+    peerLevelsAccessible: false,
+    cachedOutcomesCount: 0,
+    crossUserViews: [],
+    selfOnlyViews: [],
   };
 
   // Date window bounds (ISO timestamptz)
@@ -762,9 +1001,31 @@ export async function fetchPiscineSessionDetails(
     txWhere.createdAt = txCreatedAtFilter;
   }
 
+  const preferredModuleEventId =
+    filters.moduleEventId && Number.isInteger(filters.moduleEventId) && filters.moduleEventId > 0
+      ? filters.moduleEventId
+      : OUJDA_MODULE_EVENT_ID;
+  const statusRule = findPiscinePassRule({
+    eventId,
+    path: session.path,
+    moduleEventIdOverride: preferredModuleEventId,
+  });
+  const moduleEventId =
+    statusRule && statusRule.mode !== "eventLevel"
+      ? statusRule.sourceEventId ?? preferredModuleEventId
+      : null;
+
+  const providedModuleLevels =
+    filters.moduleLevelsByLogin && Object.keys(filters.moduleLevelsByLogin).length > 0
+      ? new Map<string, number>(
+          Object.entries(filters.moduleLevelsByLogin).map(([k, v]) => [normalizePiscineLogin(k), v])
+        )
+      : null;
+
   // Run core parallel queries cleanly separated so optional schema differences never break core data
   const [
     participantsRes,
+    moduleEntryRes,
     txRes,
     progressRes,
     resultRes,
@@ -772,20 +1033,20 @@ export async function fetchPiscineSessionDetails(
     availabilityRes,
     objectTypeRes,
   ] = await Promise.all([
-    // A. Session Participants (public cohort roster)
+    // A. Session Participants (exact piscine eventId; cross-user readable on Hasura)
     rawGqlRequest<{ event_user: any[] }>(
       `
       query GetSessionParticipants($eventId: Int!) {
         event_user(
           where: { eventId: { _eq: $eventId } }
           order_by: { level: desc }
-          limit: 1000
         ) {
           userLogin
           userName
           level
           userAuditRatio
           createdAt
+          eventId
           publicUser {
             avatarUrl
             firstName
@@ -797,6 +1058,13 @@ export async function fetchPiscineSessionDetails(
       { eventId },
       signal
     ),
+
+    // A2. Reuse shared cached /oujda/module levels map (fetch once if not yet cached)
+    moduleEventId
+      ? providedModuleLevels
+        ? Promise.resolve({ moduleEventId, levelsByLogin: providedModuleLevels })
+        : fetchModuleEventUsersOnce(moduleEventId, signal)
+      : Promise.resolve(null),
 
     // B. Session XP Transactions (strictly scoped to eventId + optional date range)
     rawGqlRequest<{ transaction: any[] }>(
@@ -1449,35 +1717,153 @@ export async function fetchPiscineSessionDetails(
       r.user?.login?.toLowerCase() ||
       (currentUser.id && r.userId === currentUser.id && currentUser.login ? currentUser.login.toLowerCase() : null);
     if (!login) continue;
-    const g = Number(r.grade) || 0;
-    registerStudentProgress(login, r, g, g >= 1);
+    const g = r.grade !== null && r.grade !== undefined ? Number(r.grade) : null;
+    registerStudentProgress(login, r, g ?? 0, (g ?? 0) >= 1);
   }
 
-  // Deduplicate session participants from event_user
-  const rawParticipants = participantsRes.data?.event_user ?? [];
-  const participantMap = new Map<string, any>();
+  // Fallback to exact confirmed PiscineWithModuleLevels / PiscineStudents query if enriched publicUser fields ever fail
+  let rawParticipants: any[] = participantsRes.data?.event_user ?? [];
+  let moduleLevelByLogin: Map<string, number> = moduleEntryRes?.levelsByLogin
+    ? new Map(moduleEntryRes.levelsByLogin)
+    : new Map();
+
+  if (!participantsRes.data?.event_user && participantsRes.errorMessage) {
+    if (moduleEventId && moduleLevelByLogin.size === 0) {
+      const leanRes = await rawGqlRequest<{ piscineUsers: any[]; moduleUsers: any[] }>(
+        `
+        query PiscineWithModuleLevels($piscineEventId: Int!, $moduleEventId: Int!) {
+          piscineUsers: event_user(
+            where: { eventId: { _eq: $piscineEventId } }
+            order_by: { level: desc }
+          ) {
+            userLogin
+            level
+            eventId
+          }
+          moduleUsers: event_user(
+            where: { eventId: { _eq: $moduleEventId } }
+          ) {
+            userLogin
+            level
+          }
+        }
+        `,
+        { piscineEventId: eventId, moduleEventId },
+        signal
+      );
+      if (leanRes.data?.piscineUsers) {
+        rawParticipants = leanRes.data.piscineUsers;
+        capabilities.accessibleEntities.push("event_user(lean)");
+      }
+      if (leanRes.data?.moduleUsers) {
+        moduleLevelByLogin = buildModuleLevelMap(leanRes.data.moduleUsers);
+        if (moduleLevelByLogin.size > 0) {
+          sharedModuleLevelsCache = {
+            tokenKey: getTokenCacheKey(),
+            moduleEventId,
+            levelsByLogin: moduleLevelByLogin,
+            fetchedAt: Date.now(),
+          };
+        }
+      }
+    } else {
+      const leanRes = await rawGqlRequest<{ event_user: any[] }>(
+        `
+        query PiscineStudents($eventId: Int!) {
+          event_user(
+            where: { eventId: { _eq: $eventId } }
+            order_by: { level: desc }
+          ) {
+            userLogin
+            level
+            eventId
+          }
+        }
+        `,
+        { eventId },
+        signal
+      );
+      if (leanRes.data?.event_user) {
+        rawParticipants = leanRes.data.event_user;
+        capabilities.accessibleEntities.push("event_user(lean)");
+      }
+    }
+  }
+
+  if (moduleEventId && moduleLevelByLogin.size > 0) {
+    capabilities.accessibleEntities.push(`event_user(module:${moduleEventId})`);
+  }
+
+  // Deduplicate session participants strictly for this exact eventId (never coerce null/missing levels to 0)
+  const participantMap = new Map<
+    string,
+    {
+      login: string;
+      userName: string;
+      firstName: string;
+      lastName: string;
+      avatarUrl: string | null;
+      level: number | null;
+      auditRatio: number;
+      joinedAt: string | null;
+    }
+  >();
 
   for (const eu of rawParticipants) {
     if (!eu.userLogin) continue;
+    if (eu.eventId !== undefined && eu.eventId !== null && Number(eu.eventId) !== eventId) {
+      continue;
+    }
     const key = eu.userLogin.toLowerCase();
     const existing = participantMap.get(key);
-    const lvl = Number(eu.level) || 0;
+    const parsedLvl = parseVerifiedLevel(eu.level);
     const ratio = Number(eu.userAuditRatio) || 0;
-    if (!existing || lvl > existing.level) {
+    const shouldReplace =
+      !existing ||
+      (parsedLvl !== null && (existing.level === null || parsedLvl > existing.level));
+    if (shouldReplace) {
       participantMap.set(key, {
         login: eu.userLogin,
-        userName: eu.userName || "",
-        firstName: eu.publicUser?.firstName || "",
-        lastName: eu.publicUser?.lastName || "",
-        avatarUrl: normalizeAvatarUrl(eu.publicUser?.avatarUrl, eu.userLogin),
-        level: lvl,
-        auditRatio: ratio,
-        joinedAt: eu.createdAt || null,
+        userName: eu.userName || existing?.userName || "",
+        firstName: eu.publicUser?.firstName || existing?.firstName || "",
+        lastName: eu.publicUser?.lastName || existing?.lastName || "",
+        avatarUrl: normalizeAvatarUrl(eu.publicUser?.avatarUrl, eu.userLogin) || existing?.avatarUrl || null,
+        level: parsedLvl ?? existing?.level ?? null,
+        auditRatio: ratio || existing?.auditRatio || 0,
+        joinedAt: eu.createdAt || existing?.joinedAt || null,
       });
     }
   }
 
-  // Format participant rows with strict session-scoped metrics
+  // event_user is confirmed cross-user readable on Zone01 Oujda Hasura with exact eventId filtering
+  const meKeyLower = currentUser.login ? currentUser.login.toLowerCase() : null;
+  const peerRows = Array.from(participantMap.values()).filter(
+    (p) => !meKeyLower || p.login.toLowerCase() !== meKeyLower
+  );
+  const peersWithNonNullLevel = peerRows.filter((p) => p.level !== null);
+  const eventUserPeerLevelsAccessible =
+    peerRows.length === 0 ? true : peersWithNonNullLevel.length > 0;
+
+  const crossUserViews: string[] = [];
+  const selfOnlyViews: string[] = [];
+  if (eventUserPeerLevelsAccessible) {
+    crossUserViews.push("event_user(level)");
+  } else if (peerRows.length > 0) {
+    selfOnlyViews.push("event_user(level)");
+  }
+  if (capabilities.peerTransactionsAccessible) crossUserViews.push("transaction");
+  else if (uniqueTxs.length > 0) selfOnlyViews.push("transaction");
+  if (capabilities.peerProgressAccessible) crossUserViews.push("progress");
+  else if (rawProgress.length > 0) selfOnlyViews.push("progress");
+  if (capabilities.peerResultsAccessible) crossUserViews.push("result");
+  else if (rawResults.length > 0) selfOnlyViews.push("result");
+
+  capabilities.peerLevelsAccessible = eventUserPeerLevelsAccessible;
+  capabilities.crossUserViews = crossUserViews;
+  capabilities.selfOnlyViews = selfOnlyViews;
+  capabilities.cachedOutcomesCount = 0;
+
+  // Format participant rows with strict session-scoped metrics and safe null-aware status resolution
   let participants: PiscineParticipantRow[] = Array.from(participantMap.values()).map((p) => {
     const key = p.login.toLowerCase();
     const isMe = Boolean(currentUser.login && key === currentUser.login.toLowerCase());
@@ -1532,6 +1918,46 @@ export async function fetchPiscineSessionDetails(
         ? new Date(p.joinedAt).toLocaleDateString(undefined, { month: "short", year: "numeric" })
         : null;
 
+    const rawLiveLevel = p.level;
+    const hasLiveLevel = rawLiveLevel !== null;
+    const normalizedLogin = normalizePiscineLogin(p.login);
+    const hasModuleEntry = moduleEventId ? moduleLevelByLogin.has(normalizedLogin) : false;
+    const moduleLevel = moduleEventId ? moduleLevelByLogin.get(normalizedLogin) ?? null : null;
+    const hasModuleLevel = moduleLevel !== null;
+
+    const sessionTimeState = getEditionTimeState({
+      startDate: session.startDate,
+      endDate: session.endDate,
+    });
+    const supersededByEventId =
+      sessionTimeState === "completed" &&
+      statusRule?.detectRetakesByLaterEdition &&
+      filters.allSessions &&
+      filters.enrollmentsByEventId
+        ? findLaterAttemptEventId({
+            login: normalizedLogin,
+            currentEventId: eventId,
+            currentPath: session.path,
+            currentStartDate: session.startDate,
+            allEditions: filters.allSessions,
+            enrollmentsByEventId: filters.enrollmentsByEventId,
+          })
+        : null;
+
+    const piscineStatus = resolvePiscineStatus({
+      eventId,
+      path: session.path,
+      startDate: session.startDate,
+      endDate: session.endDate,
+      level: rawLiveLevel,
+      hasLevel: hasLiveLevel,
+      moduleLevel,
+      hasModuleLevel,
+      hasModuleEntry,
+      moduleEventId: moduleEventId ?? undefined,
+      supersededByEventId,
+    });
+
     return {
       login: p.login,
       userId: isMe ? currentUser.id : null,
@@ -1540,7 +1966,11 @@ export async function fetchPiscineSessionDetails(
       lastName: p.lastName,
       fullName,
       avatarUrl: p.avatarUrl,
-      level: p.level,
+      level: rawLiveLevel,
+      hasLevel: hasLiveLevel,
+      moduleLevel,
+      moduleEventId,
+      retakeEventId: supersededByEventId,
       auditRatio: p.auditRatio,
       joinedAt: p.joinedAt,
       cohort: joinedCohort,
@@ -1554,6 +1984,7 @@ export async function fetchPiscineSessionDetails(
       isCurrentUser: isMe,
       xpDataRestricted: !canSeeXp,
       progressDataRestricted: !canSeeProgress,
+      piscineStatus,
     };
   });
 
@@ -1564,15 +1995,13 @@ export async function fetchPiscineSessionDetails(
     }
   }
 
-  // Consistent ranking with tie-breaking:
-  // If peer session XP is accessible -> rank by sessionXp desc -> level desc -> validated desc -> auditRatio desc -> login asc
-  // Otherwise -> rank by session level desc -> auditRatio desc -> login asc
+  // Consistent ranking with tie-breaking (unknown levels sort below verified levels)
   participants.sort((a, b) => {
     if (capabilities.peerTransactionsAccessible) {
       const xpDiff = (b.sessionXp ?? -1) - (a.sessionXp ?? -1);
       if (xpDiff !== 0) return xpDiff;
     }
-    const lvlDiff = b.level - a.level;
+    const lvlDiff = (b.level ?? -1) - (a.level ?? -1);
     if (lvlDiff !== 0) return lvlDiff;
     if (capabilities.peerProgressAccessible) {
       const valDiff = (b.totalValidatedItems ?? -1) - (a.totalValidatedItems ?? -1);

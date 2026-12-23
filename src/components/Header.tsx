@@ -16,7 +16,7 @@ export default function Header() {
   const [isMobileMenuOpen, setIsMobileMenuOpen] = useState(false);
 
   const username = user?.login || "User";
-  const avatarUrl = user?.avatarUrl || "";
+  const avatarUrl = user?.avatarUrl?.trim() || undefined;
 
   const initials = username
     ? username.toUpperCase().slice(0, 2)
@@ -148,14 +148,16 @@ export default function Header() {
             className="flex items-center gap-1.5 md:gap-2 px-1 md:px-2 py-1 md:py-1.5 rounded-lg transition-all hover:bg-foreground/5 cursor-pointer no-underline"
           >
             <Avatar className="w-6 h-6 md:w-8 md:h-8 border">
-              <AvatarImage
-                src={avatarUrl}
-                alt={username}
-                className="object-cover"
-                onError={(e: any) => {
-                  e.target.src = `https://ui-avatars.com/api/?name=${username}&background=random`;
-                }}
-              />
+              {avatarUrl ? (
+                <AvatarImage
+                  src={avatarUrl}
+                  alt={username}
+                  className="object-cover"
+                  onError={(e: any) => {
+                    e.target.src = `https://ui-avatars.com/api/?name=${encodeURIComponent(username)}&background=random`;
+                  }}
+                />
+              ) : null}
               <AvatarFallback
                 className="text-[10px] md:text-xs font-semibold text-white"
                 style={{ background: "linear-gradient(135deg, #6C5CE7, #A29BFE)" }}

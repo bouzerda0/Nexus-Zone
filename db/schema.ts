@@ -12,6 +12,8 @@ import {
   decimal,
   boolean,
   jsonb,
+  real,
+  primaryKey,
 } from "drizzle-orm/pg-core";
 
 // ─── Enums ───────────────────────────────────────────────────────────
@@ -593,4 +595,24 @@ export const projectSubjectsCache = pgTable("project_subjects_cache", {
 
 export type ProjectSubjectCacheRecord = typeof projectSubjectsCache.$inferSelect;
 export type InsertProjectSubjectCacheRecord = typeof projectSubjectsCache.$inferInsert;
+
+// ─── Module 12: Piscine Verified Outcomes Cache (No JWTs Stored) ──────
+
+export const piscineOutcomes = pgTable(
+  "piscine_outcomes",
+  {
+    userLogin: text("user_login").notNull(),
+    piscineKey: text("piscine_key").notNull(),
+    eventId: integer("event_id"),
+    level: real("level"),
+    status: text("status").notNull(),
+    source: text("source").notNull(),
+    updatedAt: timestamp("updated_at", { withTimezone: true }).defaultNow().notNull(),
+  },
+  (table) => [primaryKey({ columns: [table.userLogin, table.piscineKey] })]
+);
+
+export type PiscineOutcomeRecord = typeof piscineOutcomes.$inferSelect;
+export type InsertPiscineOutcomeRecord = typeof piscineOutcomes.$inferInsert;
+
 

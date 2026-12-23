@@ -22,6 +22,7 @@ import { registerNotificationsHttpRoutes } from "./routers/notifications.js";
 import { registerHubHttpRoutes } from "./routers/hub.js";
 import { registerCardProfileHttpRoutes } from "./routers/cardProfile.js";
 import { registerProjectsHttpRoutes } from "./routers/projects.js";
+import { registerPiscineOutcomesHttpRoutes } from "./routers/piscineOutcomes.js";
 
 const entryScriptName =
   typeof process.argv[1] === "string" ? path.basename(process.argv[1]) : "";
@@ -227,6 +228,7 @@ registerNotificationsHttpRoutes(app);
 registerHubHttpRoutes(app);
 registerCardProfileHttpRoutes(app);
 registerProjectsHttpRoutes(app);
+registerPiscineOutcomesHttpRoutes(app);
 
 app.use("/api/trpc/*", async (c) => {
   return fetchRequestHandler({

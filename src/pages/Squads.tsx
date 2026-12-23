@@ -10,6 +10,12 @@ import {
 import { toast } from "sonner";
 import { Avatar, AvatarFallback, AvatarImage } from "@/components/ui/avatar";
 import SquadCard, { type SquadPost } from "@/components/SquadCard";
+import {
+  buildProfileLookup,
+  findMissingProfileLogins,
+  normalizeLogin,
+  resolveSquadLeaderAndMembers,
+} from "@/lib/squads";
 
 const SQUADS_CACHE_TTL_MS = 30_000;
 const squadsCache = new Map<string, { data: SquadPost[]; expiresAt: number }>();
@@ -73,41 +79,50 @@ export default function Squads() {
       try {
         if (!token) throw new Error("Authentication required");
 
-        const fetchGQL = (query: string) => fetch("https://learn.zone01oujda.ma/api/graphql-engine/v1/graphql", {
-          method: "POST",
-          headers: {
-            "Content-Type": "application/json",
-            Authorization: `Bearer ${token}`,
-          },
-          body: JSON.stringify({ query }),
-        }).then(res => {
-          if (!res.ok) throw new Error(`HTTP error! status: ${res.status}`);
-          return res.json();
-        });
+        const fetchGQL = (query: string, variables?: Record<string, unknown>) =>
+          fetch("https://learn.zone01oujda.ma/api/graphql-engine/v1/graphql", {
+            method: "POST",
+            headers: {
+              "Content-Type": "application/json",
+              Authorization: `Bearer ${token}`,
+            },
+            body: JSON.stringify(variables ? { query, variables } : { query }),
+          }).then(res => {
+            if (!res.ok) throw new Error(`HTTP error! status: ${res.status}`);
+            return res.json();
+          });
 
-        const fetchMine = currentUser ? fetchGQL(`
-          query GetMine {
-            group(where: { object: { type: { _eq: "project" } }, members: { userLogin: { _eq: "${currentUser}" } } }) {
-              id createdAt status object { id name attrs } members { userLogin }
+        const normalizedCurrentUser = normalizeLogin(currentUser);
+
+        const fetchMine = currentUser ? fetchGQL(
+          `
+          query GetMine($login: String!) {
+            group(where: { object: { type: { _eq: "project" } }, members: { userLogin: { _eq: $login } } }) {
+              id createdAt status captainLogin object { id name attrs } members { userLogin }
             }
           }
-        `) : Promise.resolve({ data: { group: [] } });
+          `,
+          { login: currentUser }
+        ) : Promise.resolve({ data: { group: [] } });
 
-        const fetchProgress = currentUser ? fetchGQL(`
-          query GetMyProgress {
-            progress(where: { object: { type: { _eq: "project" } }, userLogin: { _eq: "${currentUser}" } }) {
+        const fetchProgress = currentUser ? fetchGQL(
+          `
+          query GetMyProgress($login: String!) {
+            progress(where: { object: { type: { _eq: "project" } }, userLogin: { _eq: $login } }) {
               isDone
               grade
               object { name }
             }
           }
-        `) : Promise.resolve({ data: { progress: [] } });
+          `,
+          { login: currentUser }
+        ) : Promise.resolve({ data: { progress: [] } });
 
         const [recentRes, myRes, avatarRes, progressRes] = await Promise.all([
           fetchGQL(`
             query GetRecent {
               group(where: { object: { type: { _eq: "project" } } }, limit: 100, order_by: { createdAt: desc }) {
-                id createdAt status object { id name attrs } members { userLogin }
+                id createdAt status captainLogin object { id name attrs } members { userLogin }
               }
             }
           `),
@@ -116,7 +131,7 @@ export default function Squads() {
             query GetAvatars {
               event_user {
                 userLogin
-                publicUser { avatarUrl }
+                publicUser { avatarUrl firstName lastName }
               }
             }
           `),
@@ -127,13 +142,19 @@ export default function Squads() {
         if (myRes.errors) throw new Error(myRes.errors[0]?.message || "GraphQL Error in My Projects");
         if (avatarRes.errors) throw new Error(avatarRes.errors[0]?.message || "GraphQL Error in Avatars");
 
-        const avatarMap: Record<string, string> = {};
-        const eventUsers = avatarRes.data?.event_user || [];
-        eventUsers.forEach((eu: any) => {
-          if (eu.userLogin && eu.publicUser?.avatarUrl) {
-            avatarMap[eu.userLogin] = eu.publicUser.avatarUrl;
-          }
-        });
+        const profileEntries: Array<{
+          login?: string | null;
+          avatarUrl?: string | null;
+          firstName?: string | null;
+          lastName?: string | null;
+        }> = (avatarRes.data?.event_user || []).map((eu: any) => ({
+          login: eu.userLogin,
+          avatarUrl: eu.publicUser?.avatarUrl,
+          firstName: eu.publicUser?.firstName,
+          lastName: eu.publicUser?.lastName,
+        }));
+
+        const profileMap = buildProfileLookup(profileEntries);
 
         const userProgressMap: Record<string, number> = {};
         progressRes?.data?.progress?.forEach((p: any) => {
@@ -144,8 +165,6 @@ export default function Squads() {
             }
           }
         });
-
-
 
         const combinedGroups = [...(recentRes.data?.group || []), ...(myRes.data?.group || [])];
         let uniqueGroups = Array.from(
@@ -165,10 +184,13 @@ export default function Squads() {
           return dateB - dateA; // Highest timestamp (newest) comes first
         });
 
-        // NEW: Deduplicate user's projects so only the latest attempt is shown
-        const seenMyProjects = new Set();
+        // Deduplicate user's projects so only the latest attempt is shown
+        const seenMyProjects = new Set<string>();
         uniqueGroups = uniqueGroups.filter((groupObj: any) => {
-          const isMyGroup = groupObj.members?.some((m: any) => m.userLogin === currentUser);
+          const isMyGroup =
+            Boolean(normalizedCurrentUser) &&
+            (groupObj.members?.some((m: any) => normalizeLogin(m.userLogin) === normalizedCurrentUser) ||
+              normalizeLogin(groupObj.captainLogin) === normalizedCurrentUser);
 
           if (isMyGroup) {
             const projName = groupObj.object?.name;
@@ -182,10 +204,47 @@ export default function Squads() {
 
           return true; // Keep all non-user groups for the "All Squads" feed normally
         });
-        const mappedProjects = uniqueGroups.map((groupObj: any) => {
-          const firstMember = groupObj.members?.[0];
 
-          const isMyGroup = groupObj.members?.some((m: any) => m.userLogin === currentUser);
+        // Batch-fetch missing leader/member profiles from user_public_view
+        const missingLogins = findMissingProfileLogins(uniqueGroups, profileMap);
+        if (missingLogins.length > 0) {
+          try {
+            const pvRes = await fetchGQL(
+              `
+              query GetMissingLeaderProfiles($logins: [String!]!) {
+                user_public_view(where: { login: { _in: $logins } }) {
+                  login
+                  firstName
+                  lastName
+                  avatarUrl
+                }
+              }
+              `,
+              { logins: missingLogins }
+            );
+            if (!pvRes.errors && Array.isArray(pvRes.data?.user_public_view)) {
+              const merged = buildProfileLookup([
+                ...profileEntries,
+                ...pvRes.data.user_public_view,
+              ]);
+              for (const [k, v] of merged.entries()) {
+                profileMap.set(k, v);
+              }
+            }
+          } catch {
+            // Non-blocking: fall back to initials if user_public_view is unavailable
+          }
+        }
+
+        const mappedProjects: SquadPost[] = uniqueGroups.map((groupObj: any) => {
+          const { captainLogin, captainAvatarUrl, members } = resolveSquadLeaderAndMembers(
+            groupObj,
+            profileMap
+          );
+
+          const isMyGroup =
+            Boolean(normalizedCurrentUser) &&
+            members.some((m) => normalizeLogin(m.login) === normalizedCurrentUser);
           let finalStatus: SquadPost["status"] = "In Progress";
           
           if (isMyGroup) {
@@ -193,9 +252,6 @@ export default function Squads() {
             const myGrade = userProgressMap[projName];
           
             if (myGrade !== undefined) {
-              // In 01Edu, passing requires a grade >= 1 (100%).
-              // We use 0.99 to be safe against float precision issues.
-              // Grades like 0.08, 0.5, or 0 mean the user failed the audits.
               if (myGrade >= 0.99) {
                 finalStatus = "Succeeded";
               } else {
@@ -207,21 +263,19 @@ export default function Squads() {
           return {
             id: groupObj.id,
             authorId: 0,
-            authorLogin: firstMember?.userLogin || "Zone 01 System",
-            authorAvatarUrl: firstMember?.userLogin ? (avatarMap[firstMember.userLogin] || null) : null,
+            authorLogin: captainLogin || "",
+            authorAvatarUrl: captainAvatarUrl,
+            captainLogin,
             projectId: String(groupObj.object?.id || groupObj.id),
             projectName: groupObj.object?.name || "Unknown Project",
             description: "Official Zone 01 Curriculum Project. Form a squad and complete this project together!",
-            currentMembers: Math.max(1, groupObj.members?.length || 1),
+            currentMembers: Math.max(1, members.length || 1),
             maxMembers: groupObj.object?.attrs?.groupMax || 1,
             status: finalStatus,
             language: groupObj.object?.attrs?.language || "General",
             createdAt: groupObj.createdAt || new Date().toISOString(),
             currentUserRequestStatus: null,
-            members: groupObj.members?.map((m: any) => ({
-              login: m.userLogin || "?",
-              avatarUrl: m.userLogin ? (avatarMap[m.userLogin] || null) : null
-            })) || []
+            members,
           };
         });
 
