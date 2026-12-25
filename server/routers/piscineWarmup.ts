@@ -1,15 +1,18 @@
 import type { Context } from "hono";
 import type { Hono } from "hono";
 import type { HttpBindings } from "@hono/node-server";
-import { getRemoteRunnerUrl } from "../lib/piscine-runner/remote-worker.js";
-
-const WARMUP_TIMEOUT_MS = 3_500;
+import { invalidateRuntimeProbeCache } from "../lib/piscine-runner/engine.js";
+import {
+  classifyRemoteWorkerError,
+  classifyRemoteWorkerHttpStatus,
+  getRemoteRunnerProbeTarget,
+  getRemoteWarmupTimeoutMs,
+} from "../lib/piscine-runner/remote-worker.js";
 
 /**
- * Pings the remote execution service so Render Free starts booting while the
- * student is still reading the exercise. The response is intentionally short:
- * a cold Render instance keeps waking even if this request is aborted, and the
- * frontend never blocks on it.
+ * Pings the remote execution service so a sleeping instance starts booting
+ * while the student reads the exercise. Sends configured auth headers for
+ * workers that protect /health and never leaks credentials in responses.
  */
 export async function handlePiscineWarmup(
   c: Context<{ Bindings: HttpBindings }>
@@ -17,34 +20,58 @@ export async function handlePiscineWarmup(
   c.header("Cache-Control", "no-store, no-cache, must-revalidate, max-age=0");
   c.header("Pragma", "no-cache");
 
-  const runnerUrl = getRemoteRunnerUrl();
-  if (!runnerUrl) {
+  const target = getRemoteRunnerProbeTarget();
+  if (!target.url) {
     return c.json(
-      { ok: false, warming: false, reason: "Remote runner is not configured." },
+      {
+        ok: false,
+        warming: false,
+        reachable: false,
+        errorCategory: "config",
+        reason: target.error,
+      },
       503
     );
   }
 
   const started = Date.now();
   let reachable = false;
+  let warming = false;
+  let errorCategory: string | null = null;
+  let reason: string | null = null;
+
   try {
-    const res = await fetch(`${runnerUrl}/health`, {
+    const res = await fetch(`${target.url}/health`, {
       method: "GET",
-      signal: AbortSignal.timeout(WARMUP_TIMEOUT_MS),
+      headers: target.headers,
+      signal: AbortSignal.timeout(getRemoteWarmupTimeoutMs()),
     });
-    reachable = res.ok;
-  } catch {
-    // A cold-start timeout/abort still kicked the instance awake.
+    if (res.ok) {
+      reachable = true;
+      invalidateRuntimeProbeCache();
+    } else {
+      const classified = classifyRemoteWorkerHttpStatus(res.status);
+      errorCategory = classified.category;
+      reason = classified.message;
+      warming = classified.retryable;
+    }
+  } catch (err: unknown) {
+    const classified = classifyRemoteWorkerError(err);
+    errorCategory = classified.category;
+    reason = classified.message;
+    warming = classified.retryable;
   }
 
+  const statusCode = reachable ? 200 : errorCategory === "auth" ? 502 : 202;
   return c.json(
     {
-      ok: true,
-      warming: !reachable,
+      ok: errorCategory !== "auth",
+      warming,
       reachable,
       durationMs: Date.now() - started,
+      ...(errorCategory ? { errorCategory, reason } : {}),
     },
-    reachable ? 200 : 202
+    statusCode
   );
 }
 

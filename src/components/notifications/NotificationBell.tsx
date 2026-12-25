@@ -45,7 +45,8 @@ interface SyncAuditsResponse extends NotificationsListResponse {
   syncError?: string;
 }
 
-const POLL_INTERVAL_MS = 20_000;
+const POLL_INTERVAL_MS = 60_000;
+const FOCUS_REFRESH_COOLDOWN_MS = 5_000;
 
 function getNotificationAuthHeaders(): Record<string, string> {
   const headers: Record<string, string> = {};
@@ -113,6 +114,7 @@ export default function NotificationBell() {
   const activeAbortRef = useRef<AbortController | null>(null);
   const seenIdsRef = useRef<Set<number>>(new Set());
   const hasInitializedRef = useRef(false);
+  const lastFetchAtRef = useRef(0);
   const copyResetTimerRef = useRef<number | null>(null);
 
   const notifyNewAuditItems = useCallback((items: NotificationItem[]) => {
@@ -158,6 +160,7 @@ export default function NotificationBell() {
       activeAbortRef.current?.abort();
       const controller = new AbortController();
       activeAbortRef.current = controller;
+      lastFetchAtRef.current = Date.now();
 
       if (!options?.silent && !hasInitializedRef.current) {
         setIsLoading(true);
@@ -219,12 +222,24 @@ export default function NotificationBell() {
       }
     };
 
+    const refreshIfStale = () => {
+      if (Date.now() - lastFetchAtRef.current >= FOCUS_REFRESH_COOLDOWN_MS) {
+        void fetchNotifications({ silent: true });
+      }
+    };
+
     const handleVisibilityChange = () => {
       if (document.visibilityState === "visible") {
-        void fetchNotifications({ silent: true });
+        refreshIfStale();
         startInterval();
       } else {
         stopInterval();
+      }
+    };
+
+    const handleFocus = () => {
+      if (document.visibilityState === "visible") {
+        refreshIfStale();
       }
     };
 
@@ -234,9 +249,11 @@ export default function NotificationBell() {
     }
 
     document.addEventListener("visibilitychange", handleVisibilityChange);
+    window.addEventListener("focus", handleFocus);
     return () => {
       stopInterval();
       document.removeEventListener("visibilitychange", handleVisibilityChange);
+      window.removeEventListener("focus", handleFocus);
       activeAbortRef.current?.abort();
     };
   }, [fetchNotifications]);

@@ -3,7 +3,7 @@ import { getDb } from "../queries/connection.js";
 import { users } from "../../db/schema.js";
 import { asc } from "drizzle-orm";
 import { z } from "zod";
-import { classifyTalentCohort, UNKNOWN_COHORT } from "../../src/lib/cohorts.js";
+import { classifyTalentCohort, normalizeCohortFilter, UNKNOWN_COHORT } from "../../src/lib/cohorts.js";
 
 export const TalentsRouter = createRouter({
   getAllPublicProfiles: authedQuery
@@ -43,8 +43,9 @@ export const TalentsRouter = createRouter({
         };
       });
 
-      if (input?.cohort) {
-        return mappedUsers.filter(u => u.cohort === input.cohort);
+      const normalizedFilter = normalizeCohortFilter(input?.cohort);
+      if (normalizedFilter !== "All") {
+        return mappedUsers.filter((u) => u.cohort === normalizedFilter);
       }
 
       return mappedUsers;

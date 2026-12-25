@@ -115,6 +115,20 @@ const memoryNotifications: Array<NotificationDto> = [];
 const inFlightSyncByLogin = new Map<string, Promise<SyncPendingAuditsResult>>();
 const backfilledUsersForProcess = new Set<string>();
 
+let auditSchemaReadyPromise: Promise<void> | null = null;
+const pendingAuditsVariantByDomain = new Map<string, number>();
+const auditDetailsVariantByDomain = new Map<string, number>();
+
+function ensureAuditSchemaOnce(): Promise<void> {
+  if (!auditSchemaReadyPromise) {
+    auditSchemaReadyPromise = ensureStartupSchema().catch((err) => {
+      auditSchemaReadyPromise = null;
+      throw err;
+    });
+  }
+  return auditSchemaReadyPromise;
+}
+
 export function shouldAutoBackfillAuditMetadata(
   login: string,
   items: NotificationDto[]
@@ -142,6 +156,9 @@ export function resetNotificationMemoryStateForTesting(): void {
   memoryNotifications.length = 0;
   inFlightSyncByLogin.clear();
   backfilledUsersForProcess.clear();
+  auditSchemaReadyPromise = null;
+  pendingAuditsVariantByDomain.clear();
+  auditDetailsVariantByDomain.clear();
 }
 
 export function hasRealDatabase(): boolean {
@@ -871,80 +888,64 @@ export async function fetchPendingAuditsFromIntra(params: {
   };
 
   try {
-    let { status, json } = await runQuery(PENDING_AUDITS_QUERY_WITH_CLOSURE);
-    if (status === 401 || status === 403) {
-      return {
-        ok: false,
-        stale: true,
-        error: "Intra session token expired or rejected.",
-      };
-    }
+    const variants: Array<{
+      query: string;
+      shouldFallback: (errs: Array<{ message?: string }>) => boolean;
+    }> = [
+      {
+        query: PENDING_AUDITS_QUERY_WITH_CLOSURE,
+        shouldFallback: (errs) =>
+          errs.some((e) =>
+            String(e?.message || "")
+              .toLowerCase()
+              .includes("closuretype")
+          ),
+      },
+      {
+        query: PENDING_AUDITS_QUERY_NO_CLOSURE,
+        shouldFallback: (errs) =>
+          errs.some((e) => {
+            const msg = String(e?.message || "").toLowerCase();
+            return msg.includes("accepted") || msg.includes("not found in type");
+          }),
+      },
+      {
+        query: PENDING_AUDITS_QUERY_NO_ACCEPTED,
+        shouldFallback: (errs) =>
+          errs.some((e) => {
+            const msg = String(e?.message || "").toLowerCase();
+            return msg.includes("private") || msg.includes("code");
+          }),
+      },
+      {
+        query: PENDING_AUDITS_QUERY_BASIC,
+        shouldFallback: () => false,
+      },
+    ];
 
-    let rawErrors = Array.isArray(json?.errors)
-      ? (json.errors as Array<{ message?: string }>)
-      : [];
+    const startIdx = Math.min(
+      pendingAuditsVariantByDomain.get(baseDomain) ?? 0,
+      variants.length - 1
+    );
+    let json: Record<string, unknown> | null = null;
+    let resolvedVariantIdx = startIdx;
 
-    if (
-      rawErrors.length > 0 &&
-      rawErrors.some((e) =>
-        String(e?.message || "")
-          .toLowerCase()
-          .includes("closuretype")
-      )
-    ) {
-      const fallback = await runQuery(PENDING_AUDITS_QUERY_NO_CLOSURE);
-      status = fallback.status;
-      json = fallback.json;
-      if (status === 401 || status === 403) {
+    for (let i = startIdx; i < variants.length; i += 1) {
+      const res = await runQuery(variants[i].query);
+      if (res.status === 401 || res.status === 403) {
         return {
           ok: false,
           stale: true,
           error: "Intra session token expired or rejected.",
         };
       }
-      rawErrors = Array.isArray(json?.errors)
+      json = res.json;
+      resolvedVariantIdx = i;
+      const rawErrors = Array.isArray(json?.errors)
         ? (json.errors as Array<{ message?: string }>)
         : [];
-    }
-
-    if (
-      rawErrors.length > 0 &&
-      rawErrors.some((e) => {
-        const msg = String(e?.message || "").toLowerCase();
-        return msg.includes("accepted") || msg.includes("not found in type");
-      })
-    ) {
-      const fallbackNoAccepted = await runQuery(PENDING_AUDITS_QUERY_NO_ACCEPTED);
-      status = fallbackNoAccepted.status;
-      json = fallbackNoAccepted.json;
-      if (status === 401 || status === 403) {
-        return {
-          ok: false,
-          stale: true,
-          error: "Intra session token expired or rejected.",
-        };
-      }
-      rawErrors = Array.isArray(json?.errors)
-        ? (json.errors as Array<{ message?: string }>)
-        : [];
-    }
-
-    if (
-      rawErrors.length > 0 &&
-      rawErrors.some((e) => {
-        const msg = String(e?.message || "").toLowerCase();
-        return msg.includes("private") || msg.includes("code");
-      })
-    ) {
-      const fallbackBasic = await runQuery(PENDING_AUDITS_QUERY_BASIC);
-      status = fallbackBasic.status;
-      json = fallbackBasic.json;
-      if (status === 401 || status === 403) {
-        return {
-          ok: false,
-          stale: true,
-          error: "Intra session token expired or rejected.",
-        };
+      if (rawErrors.length === 0 || !variants[i].shouldFallback(rawErrors)) {
+        break;
       }
     }
 
@@ -961,6 +962,8 @@ export async function fetchPendingAuditsFromIntra(params: {
         error: joinedMsg,
       };
     }
+
+    pendingAuditsVariantByDomain.set(baseDomain, resolvedVariantIdx);
 
     const dataObj = (json?.data ?? {}) as {
       user?: Array<{ audits?: IntraAuditNode[] }>;
@@ -1050,80 +1053,64 @@ export async function fetchAuditByIdFromIntra(params: {
   };
 
   try {
-    let { status, json } = await runQuery(AUDIT_DETAILS_QUERY_FULL);
-    if (status === 401 || status === 403) {
-      return {
-        ok: false,
-        stale: true,
-        error: "Intra session token expired or rejected.",
-      };
-    }
+    const variants: Array<{
+      query: string;
+      shouldFallback: (errs: Array<{ message?: string }>) => boolean;
+    }> = [
+      {
+        query: AUDIT_DETAILS_QUERY_FULL,
+        shouldFallback: (errs) =>
+          errs.some((e) =>
+            String(e?.message || "")
+              .toLowerCase()
+              .includes("closuretype")
+          ),
+      },
+      {
+        query: AUDIT_DETAILS_QUERY_NO_CLOSURE,
+        shouldFallback: (errs) =>
+          errs.some((e) => {
+            const msg = String(e?.message || "").toLowerCase();
+            return msg.includes("accepted") || msg.includes("not found in type");
+          }),
+      },
+      {
+        query: AUDIT_DETAILS_QUERY_NO_ACCEPTED,
+        shouldFallback: (errs) =>
+          errs.some((e) => {
+            const msg = String(e?.message || "").toLowerCase();
+            return msg.includes("private") || msg.includes("code");
+          }),
+      },
+      {
+        query: AUDIT_DETAILS_QUERY_BASIC,
+        shouldFallback: () => false,
+      },
+    ];
 
-    let rawErrors = Array.isArray(json?.errors)
-      ? (json.errors as Array<{ message?: string }>)
-      : [];
+    const startIdx = Math.min(
+      auditDetailsVariantByDomain.get(baseDomain) ?? 0,
+      variants.length - 1
+    );
+    let json: Record<string, unknown> | null = null;
+    let resolvedVariantIdx = startIdx;
 
-    if (
-      rawErrors.length > 0 &&
-      rawErrors.some((e) =>
-        String(e?.message || "")
-          .toLowerCase()
-          .includes("closuretype")
-      )
-    ) {
-      const fallback = await runQuery(AUDIT_DETAILS_QUERY_NO_CLOSURE);
-      status = fallback.status;
-      json = fallback.json;
-      if (status === 401 || status === 403) {
+    for (let i = startIdx; i < variants.length; i += 1) {
+      const res = await runQuery(variants[i].query);
+      if (res.status === 401 || res.status === 403) {
         return {
           ok: false,
           stale: true,
           error: "Intra session token expired or rejected.",
         };
       }
-      rawErrors = Array.isArray(json?.errors)
+      json = res.json;
+      resolvedVariantIdx = i;
+      const rawErrors = Array.isArray(json?.errors)
         ? (json.errors as Array<{ message?: string }>)
         : [];
-    }
-
-    if (
-      rawErrors.length > 0 &&
-      rawErrors.some((e) => {
-        const msg = String(e?.message || "").toLowerCase();
-        return msg.includes("accepted") || msg.includes("not found in type");
-      })
-    ) {
-      const fallbackNoAccepted = await runQuery(AUDIT_DETAILS_QUERY_NO_ACCEPTED);
-      status = fallbackNoAccepted.status;
-      json = fallbackNoAccepted.json;
-      if (status === 401 || status === 403) {
-        return {
-          ok: false,
-          stale: true,
-          error: "Intra session token expired or rejected.",
-        };
-      }
-      rawErrors = Array.isArray(json?.errors)
-        ? (json.errors as Array<{ message?: string }>)
-        : [];
-    }
-
-    if (
-      rawErrors.length > 0 &&
-      rawErrors.some((e) => {
-        const msg = String(e?.message || "").toLowerCase();
-        return msg.includes("private") || msg.includes("code");
-      })
-    ) {
-      const fallbackBasic = await runQuery(AUDIT_DETAILS_QUERY_BASIC);
-      status = fallbackBasic.status;
-      json = fallbackBasic.json;
-      if (status === 401 || status === 403) {
-        return {
-          ok: false,
-          stale: true,
-          error: "Intra session token expired or rejected.",
-        };
+      if (rawErrors.length === 0 || !variants[i].shouldFallback(rawErrors)) {
+        break;
       }
     }
 
@@ -1140,6 +1127,8 @@ export async function fetchAuditByIdFromIntra(params: {
         error: joinedMsg,
       };
     }
+
+    auditDetailsVariantByDomain.set(baseDomain, resolvedVariantIdx);
 
     const dataObj = (json?.data ?? {}) as {
       audit?: IntraAuditNode[];
@@ -1227,7 +1216,7 @@ async function resolveOrCreateUser(params: {
     return memUser;
   }
 
-  await ensureStartupSchema();
+  await ensureAuditSchemaOnce();
   const db = getDb();
 
   if (inferredIntraId && inferredIntraId > 0) {
@@ -2036,7 +2025,7 @@ export async function insertAnnouncementNotificationsIdempotent(items: Array<{
   }
 
   try {
-    await ensureStartupSchema();
+    await ensureAuditSchemaOnce();
     const db = getDb();
     const userRows = await db
       .select({ id: users.id, login: users.login })

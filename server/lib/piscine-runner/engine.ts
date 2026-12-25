@@ -1,3 +1,4 @@
+import crypto from "node:crypto";
 import {
   buildSecurityProfile,
   getSupportedLanguageList,
@@ -86,11 +87,21 @@ interface ResolvedRuntimeInfo {
 }
 
 const RUNTIME_PROBE_CACHE_TTL_MS = 20_000;
+const RUNTIME_PROBE_FAILURE_TTL_MS = 4_000;
 const runtimeProbeCache = new Map<
   string,
   { value: ResolvedRuntimeInfo; expiresAt: number }
 >();
 const pendingRuntimeProbes = new Map<string, Promise<ResolvedRuntimeInfo>>();
+
+export function invalidateRuntimeProbeCache(): void {
+  runtimeProbeCache.clear();
+}
+
+function hashSecretFingerprint(raw: string): string {
+  if (!raw) return "none";
+  return crypto.createHash("sha256").update(raw).digest("hex").slice(0, 12);
+}
 
 export function normalizeSandboxMode(raw?: string | null): SandboxMode {
   const normalized = (raw ?? "auto").trim().toLowerCase();
@@ -346,7 +357,10 @@ async function resolveAvailableRuntime(
 
   const configuredMode = (process.env.RUNNER_MODE ?? "auto").trim().toLowerCase();
   const sandboxMode = normalizeSandboxMode(process.env.SANDBOX_MODE);
-  const cacheKey = `${configuredMode}::${sandboxMode}::${language ?? "any"}::${process.env.JAVA_HOME || ""}::${process.env.DOCKER_HOST || ""}::${process.env.CODE_RUNNER_URL || ""}::${process.env.JAVA_RUNNER_URL || ""}::${process.env.CODE_RUNNER_SECRET || ""}::${process.env.JAVA_RUNNER_SECRET || ""}`;
+  const secretFingerprint = hashSecretFingerprint(
+    `${process.env.CODE_RUNNER_SECRET || ""}::${process.env.REMOTE_RUNNER_SECRET || ""}::${process.env.JAVA_RUNNER_SECRET || ""}`
+  );
+  const cacheKey = `${configuredMode}::${sandboxMode}::${language ?? "any"}::${process.env.JAVA_HOME || ""}::${process.env.DOCKER_HOST || ""}::${process.env.CODE_RUNNER_URL || ""}::${process.env.REMOTE_RUNNER_URL || ""}::${process.env.JAVA_RUNNER_URL || ""}::${secretFingerprint}`;
   const now = Date.now();
   const cached = runtimeProbeCache.get(cacheKey);
   if (cached && cached.expiresAt > now) {
@@ -358,9 +372,13 @@ async function resolveAvailableRuntime(
 
   const task = resolveAvailableRuntimeUncached(deps, language)
     .then((res) => {
+      const ttl =
+        res.runtimeMode === "unavailable"
+          ? RUNTIME_PROBE_FAILURE_TTL_MS
+          : RUNTIME_PROBE_CACHE_TTL_MS;
       runtimeProbeCache.set(cacheKey, {
         value: res,
-        expiresAt: Date.now() + RUNTIME_PROBE_CACHE_TTL_MS,
+        expiresAt: Date.now() + ttl,
       });
       return res;
     })

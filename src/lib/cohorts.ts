@@ -486,3 +486,129 @@ export function getSortedCohortNames(talents: NormalizedTalent[]): string[] {
   }
   return Array.from(names).sort(compareCohortNames);
 }
+
+/**
+ * Normalizes a cohort filter value from URL params or UI controls so
+ * variants like "all", "All Cohorts", "cohort-7", or "7" match consistently.
+ */
+export function normalizeCohortFilter(raw: string | null | undefined): string {
+  if (typeof raw !== "string") return "All";
+  const cleaned = raw.trim();
+  if (!cleaned) return "All";
+  if (/^all(\s+cohorts)?$/i.test(cleaned)) return "All";
+  return normalizeCohortLabel(cleaned) ?? cleaned;
+}
+
+/**
+ * Pre-buckets sorted talents by cohort with stable displayRank values so
+ * switching cohort pills in /talents is O(1) without cloning/re-ranking.
+ */
+export function buildTalentsByCohortMap(
+  talents: NormalizedTalent[]
+): Map<string, NormalizedTalent[]> {
+  const byCohort = new Map<string, NormalizedTalent[]>();
+  const allRanked: NormalizedTalent[] = new Array(talents.length);
+
+  for (let i = 0; i < talents.length; i++) {
+    const t = talents[i];
+    allRanked[i] = { ...t, displayRank: i + 1 };
+
+    const cohortKey = t.cohort || UNKNOWN_COHORT;
+    let bucket = byCohort.get(cohortKey);
+    if (!bucket) {
+      bucket = [];
+      byCohort.set(cohortKey, bucket);
+    }
+    bucket.push({ ...t, displayRank: bucket.length + 1 });
+  }
+
+  byCohort.set("All", allRanked);
+  return byCohort;
+}
+
+export interface TalentsCacheEntry {
+  tokenKey: string;
+  data: NormalizedTalent[];
+  expiresAt: number;
+}
+
+export interface TalentsLoadResult {
+  data: NormalizedTalent[];
+  degraded: boolean;
+}
+
+export function fingerprintAuthToken(token: string): string {
+  let hash = 0x811c9dc5;
+  for (let i = 0; i < token.length; i++) {
+    hash ^= token.charCodeAt(i);
+    hash = Math.imul(hash, 0x01000193);
+  }
+  return (hash >>> 0).toString(16).padStart(8, "0");
+}
+
+/**
+ * TTL cache wrapper that NEVER caches rejected promises or degraded
+ * partial cohort responses, and deduplicates concurrent in-flight loads
+ * for the same token key.
+ */
+export function createTalentsLoader(ttlMs = 60_000) {
+  let cache: TalentsCacheEntry | null = null;
+  let inFlight: { tokenKey: string; promise: Promise<TalentsLoadResult> } | null = null;
+
+  return {
+    getCached(token: string, nowMs = Date.now()): NormalizedTalent[] | null {
+      const tokenKey = fingerprintAuthToken(token);
+      if (cache && cache.tokenKey === tokenKey && cache.expiresAt > nowMs) {
+        return cache.data;
+      }
+      return null;
+    },
+    async load(
+      token: string,
+      fetcher: () => Promise<TalentsLoadResult>,
+      options?: { forceRefresh?: boolean; nowMs?: number }
+    ): Promise<TalentsLoadResult> {
+      const nowMs = options?.nowMs ?? Date.now();
+      const tokenKey = fingerprintAuthToken(token);
+
+      if (!options?.forceRefresh && cache && cache.tokenKey === tokenKey && cache.expiresAt > nowMs) {
+        return { data: cache.data, degraded: false };
+      }
+
+      if (!options?.forceRefresh && inFlight && inFlight.tokenKey === tokenKey) {
+        return inFlight.promise;
+      }
+
+      let entry: { tokenKey: string; promise: Promise<TalentsLoadResult> } | null = null;
+      const promise = (async () => {
+        try {
+          const result = await fetcher();
+          // Only cache complete, non-degraded responses.
+          if (!result.degraded) {
+            cache = {
+              tokenKey,
+              data: result.data,
+              expiresAt: (options?.nowMs ?? Date.now()) + ttlMs,
+            };
+          } else {
+            cache = null;
+          }
+          return result;
+        } finally {
+          if (entry && inFlight === entry) {
+            inFlight = null;
+          }
+        }
+      })();
+
+      entry = { tokenKey, promise };
+      inFlight = entry;
+      return promise;
+    },
+    clear() {
+      cache = null;
+      inFlight = null;
+    },
+  };
+}
+

@@ -7,6 +7,7 @@ import { env } from "../lib/env.js";
 import { verifyNexusBearerAuth, verifyZone01IntraJwt } from "../lib/auth-helpers.js";
 import {
   findPiscinePassRule,
+  findPostCheckpointGateException,
   isRootPiscineVerdictRecord,
   parseVerifiedLevel,
   resolvePiscineStatus,
@@ -63,7 +64,7 @@ function normalizeLogin(raw: string): string {
 }
 
 function normalizeOutcomeStatus(raw: string): PiscineOutcomeStatus {
-  if (raw === "passed" || raw === "failed" || raw === "in_progress") return raw;
+  if (raw === "passed" || raw === "failed" || raw === "in_progress" || raw === "review") return raw;
   return "unknown";
 }
 
@@ -178,10 +179,85 @@ export interface OwnPiscineSnapshot {
   eventId: number;
   level: number | null;
   moduleLevel?: number | null;
+  gateLevel?: number | null;
+  hasGateEntry?: boolean;
   graphqlVerdict: PiscineGraphqlVerdict | null;
   path: string | null;
   objectId: number | null;
   endDate: string | null;
+}
+
+async function fetchOwnGateEventLevel(params: {
+  intraBase: string;
+  intraJwt: string;
+  gateEventId: number;
+  userLogin: string;
+  fetchFn: typeof fetch;
+}): Promise<{ hasGateEntry?: boolean; gateLevel?: number | null }> {
+  const gateQuery = `
+    query OwnGateEventLevel($gateEventId: Int!, $login: String!) {
+      event_user(
+        where: { eventId: { _eq: $gateEventId }, userLogin: { _eq: $login } }
+        order_by: { level: desc }
+        limit: 5
+      ) {
+        level
+        userLogin
+      }
+    }
+  `;
+
+  try {
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), 7000);
+    const res = await params
+      .fetchFn(`${params.intraBase}/api/graphql-engine/v1/graphql`, {
+        method: "POST",
+        signal: controller.signal,
+        headers: {
+          "content-type": "application/json",
+          authorization: `Bearer ${params.intraJwt}`,
+        },
+        body: JSON.stringify({
+          query: gateQuery,
+          variables: { gateEventId: params.gateEventId, login: params.userLogin },
+        }),
+      })
+      .finally(() => clearTimeout(timer));
+
+    if (!res.ok) return {};
+    const json = (await res.json()) as {
+      data?: {
+        event_user?: Array<{ level?: number | string | null; userLogin?: string }>;
+      };
+      errors?: unknown[];
+    };
+    if (Array.isArray(json.errors) && json.errors.length > 0 && !json.data?.event_user) {
+      return {};
+    }
+    if (!Array.isArray(json.data?.event_user)) {
+      return {};
+    }
+
+    const targetLogin = params.userLogin.trim().toLowerCase();
+    const matching = json.data.event_user.filter(
+      (row) => !row.userLogin || row.userLogin.trim().toLowerCase() === targetLogin
+    );
+    if (matching.length === 0) {
+      return { hasGateEntry: false, gateLevel: null };
+    }
+
+    let bestGateLevel: number | null = null;
+    for (const row of matching) {
+      const lvl = parseVerifiedLevel(row.level);
+      if (lvl !== null && (bestGateLevel === null || lvl > bestGateLevel)) {
+        bestGateLevel = lvl;
+      }
+    }
+    return { hasGateEntry: true, gateLevel: bestGateLevel };
+  } catch {
+    return {};
+  }
 }
 
 export async function fetchOwnPiscineSnapshotFromIntra(params: {
@@ -408,8 +484,19 @@ export async function fetchOwnPiscineSnapshotFromIntra(params: {
     for (const p of progressRows) considerVerdict(p);
     for (const r of resultRows) considerVerdict(r);
 
+    const gateConfig = findPostCheckpointGateException(params.eventId);
+    const gateResult = gateConfig
+      ? await fetchOwnGateEventLevel({
+          intraBase,
+          intraJwt: params.intraJwt,
+          gateEventId: gateConfig.gateEventId,
+          userLogin: params.userLogin,
+          fetchFn,
+        })
+      : {};
+
     const verdict = verdictRef.current;
-    if (bestLevel === null && bestModuleLevel === null && !verdict) {
+    if (bestLevel === null && bestModuleLevel === null && !verdict && !gateResult.hasGateEntry) {
       return null;
     }
 
@@ -417,6 +504,9 @@ export async function fetchOwnPiscineSnapshotFromIntra(params: {
       eventId: params.eventId,
       level: bestLevel,
       moduleLevel: bestModuleLevel,
+      ...(gateResult.hasGateEntry !== undefined
+        ? { hasGateEntry: gateResult.hasGateEntry, gateLevel: gateResult.gateLevel ?? null }
+        : {}),
       graphqlVerdict: verdict
         ? { grade: verdict.grade, isDone: verdict.isDone }
         : null,
@@ -550,6 +640,8 @@ export async function handleSyncOwnPiscineOutcome(
     moduleLevel: snapshot.moduleLevel ?? null,
     hasModuleLevel,
     hasModuleEntry: hasModuleLevel ? true : undefined,
+    gateLevel: snapshot.gateLevel,
+    hasGateEntry: snapshot.hasGateEntry,
     endDate: snapshot.endDate ?? (typeof body.endDate === "string" ? body.endDate : null),
   });
 

@@ -8,6 +8,7 @@ import {
   detectWidestGap,
   findLaterAttemptEventId,
   findPiscinePassRule,
+  findPostCheckpointGateException,
   getPiscineFamilyKey,
   getPiscineStatusBadgeStyle,
   hasSignificantModuleOverlap,
@@ -18,6 +19,7 @@ import {
   normalizePiscinePath,
   OUJDA_MODULE_EVENT_ID,
   parseVerifiedLevel,
+  PISCINE_POST_CHECKPOINT_GATE_EXCEPTIONS,
   PISCINE_RULES,
   resolveModuleEventId,
   resolvePiscineStatus,
@@ -418,4 +420,123 @@ test("null-safety, verdict record helper, and badge styles/counts stay intact", 
     ]),
     { all: 6, passed: 1, failed: 1, in_progress: 1, upcoming: 1, review: 1, unknown: 1 }
   );
+});
+
+test("Aug 2026 Piscine Java (eventId 402) applies post-checkpoint gate exception from event 598 only", () => {
+  const JAVA_402_START = "2026-08-23T00:00:00.000Z";
+  const JAVA_402_END = "2026-09-18T00:00:00.000Z";
+
+  assert.deepEqual(Object.keys(PISCINE_POST_CHECKPOINT_GATE_EXCEPTIONS), ["402"]);
+  const cfg = findPostCheckpointGateException(402);
+  assert.ok(cfg);
+  assert.equal(cfg.gateEventId, 598);
+  assert.equal(cfg.minGateLevel, 6);
+  assert.equal(cfg.missingGateBehavior, "keep_base_status");
+  assert.equal(findPostCheckpointGateException(518), null);
+  assert.equal(findPostCheckpointGateException(667), null);
+  assert.equal(findPostCheckpointGateException(null), null);
+
+  // level 8 and 6 pass (even if base module level is below 42 or unavailable)
+  const lvl8 = resolvePiscineStatus({
+    eventId: 402,
+    path: JAVA_PATH,
+    startDate: JAVA_402_START,
+    endDate: JAVA_402_END,
+    moduleLevel: 38,
+    hasModuleLevel: true,
+    hasGateEntry: true,
+    gateLevel: 8,
+    nowMs: NOW_MS,
+  });
+  assert.equal(lvl8.status, "passed");
+  assert.equal(lvl8.reason, "Post-checkpoint gate passed: event 598 level 8 ≥ 6");
+
+  const lvl6 = resolvePiscineStatus({
+    eventId: 402,
+    path: JAVA_PATH,
+    startDate: JAVA_402_START,
+    endDate: JAVA_402_END,
+    moduleLevel: null,
+    hasModuleLevel: false,
+    hasGateEntry: true,
+    gateLevel: 6,
+    nowMs: NOW_MS,
+  });
+  assert.equal(lvl6.status, "passed");
+  assert.equal(lvl6.reason, "Post-checkpoint gate passed: event 598 level 6 ≥ 6");
+
+  // level 4, 3, 0 fail (even if base module level >= 42 or locked snapshot passed)
+  for (const failingGateLevel of [4, 3, 0]) {
+    const res = resolvePiscineStatus({
+      eventId: 402,
+      path: JAVA_PATH,
+      startDate: JAVA_402_START,
+      endDate: JAVA_402_END,
+      moduleLevel: 45,
+      hasModuleLevel: true,
+      finalSnapshot: { userLogin: "zbourazz", moduleLevel: 45, piscineLevel: 20 },
+      isSnapshotLocked: true,
+      hasGateEntry: true,
+      gateLevel: failingGateLevel,
+      nowMs: NOW_MS,
+    });
+    assert.equal(res.status, "failed");
+    assert.equal(res.reason, `Post-checkpoint gate failed: event 598 level ${failingGateLevel} < 6`);
+  }
+
+  // fhosaily (missing from 598) keeps base status under keep_base_status
+  const missingKeepBase = resolvePiscineStatus({
+    eventId: 402,
+    path: JAVA_PATH,
+    startDate: JAVA_402_START,
+    endDate: JAVA_402_END,
+    moduleLevel: 43,
+    hasModuleLevel: true,
+    hasGateEntry: false,
+    gateLevel: null,
+    nowMs: NOW_MS,
+  });
+  assert.equal(missingKeepBase.status, "passed");
+  assert.equal(missingKeepBase.method, "baseline");
+
+  // Gate query unavailable keeps base status (never falsely fails)
+  const gateUnavailable = resolvePiscineStatus({
+    eventId: 402,
+    path: JAVA_PATH,
+    startDate: JAVA_402_START,
+    endDate: JAVA_402_END,
+    moduleLevel: 43,
+    hasModuleLevel: true,
+    nowMs: NOW_MS,
+  });
+  assert.equal(gateUnavailable.status, "passed");
+
+  // Retake override still takes precedence over gate score
+  const retaker = resolvePiscineStatus({
+    eventId: 402,
+    path: JAVA_PATH,
+    startDate: JAVA_402_START,
+    endDate: JAVA_402_END,
+    supersededByEventId: 700,
+    hasGateEntry: true,
+    gateLevel: 8,
+    nowMs: NOW_MS,
+  });
+  assert.equal(retaker.status, "failed");
+  assert.equal(retaker.method, "retake");
+
+  // Other Java editions (e.g. April 518) are completely unaffected by gateLevel
+  const otherJava = resolvePiscineStatus({
+    eventId: 518,
+    path: JAVA_PATH,
+    startDate: "2026-04-01T00:00:00.000Z",
+    endDate: "2026-04-28T00:00:00.000Z",
+    moduleLevel: 44,
+    hasModuleLevel: true,
+    hasGateEntry: true,
+    gateLevel: 0,
+    nowMs: NOW_MS,
+  });
+  assert.equal(otherJava.status, "passed");
+  assert.equal(otherJava.method, "baseline");
 });

@@ -2023,3 +2023,304 @@ test("java-runner microservice executes Java with RUNNER_SECRET auth and matches
   }
 });
 
+test("normalizeRemoteRunnerUrl strips trailing slashes, preserves path prefix, and rejects invalid URLs", async () => {
+  const { normalizeRemoteRunnerUrl } = await import("./remote-worker.js");
+
+  assert.deepEqual(normalizeRemoteRunnerUrl("https://runner.example.com///"), {
+    url: "https://runner.example.com",
+    error: null,
+  });
+  assert.deepEqual(normalizeRemoteRunnerUrl("  https://runner.example.com/api/v1/  "), {
+    url: "https://runner.example.com/api/v1",
+    error: null,
+  });
+  assert.deepEqual(normalizeRemoteRunnerUrl("http://127.0.0.1:8090/"), {
+    url: "http://127.0.0.1:8090",
+    error: null,
+  });
+
+  for (const bad of ["", "   ", null, undefined]) {
+    const res = normalizeRemoteRunnerUrl(bad);
+    assert.equal(res.url, null);
+    assert.match(res.error || "", /not configured/i);
+  }
+
+  assert.equal(normalizeRemoteRunnerUrl("ftp://runner.example.com").url, null);
+  assert.match(
+    normalizeRemoteRunnerUrl("ftp://runner.example.com").error || "",
+    /http:\/\/ or https:\/\//
+  );
+
+  assert.equal(normalizeRemoteRunnerUrl("https://user:pass@runner.example.com").url, null);
+  assert.match(
+    normalizeRemoteRunnerUrl("https://user:pass@runner.example.com").error || "",
+    /credentials/i
+  );
+
+  assert.equal(normalizeRemoteRunnerUrl("https://runner.example.com/bad path").url, null);
+  assert.match(
+    normalizeRemoteRunnerUrl("https://runner.example.com/bad path").error || "",
+    /whitespace/i
+  );
+
+  assert.equal(normalizeRemoteRunnerUrl("not-a-valid-url").url, null);
+  assert.match(normalizeRemoteRunnerUrl("not-a-valid-url").error || "", /malformed/i);
+});
+
+test("remote runner env resolution recognizes REMOTE_RUNNER_URL/SECRET and reports malformed explicit URL as config error", async () => {
+  const {
+    getRemoteRunnerProbeTarget,
+    isRemoteWorkerConfigured,
+    probeRemoteWorker,
+  } = await import("./remote-worker.js");
+
+  const saved = {
+    CODE_RUNNER_URL: process.env.CODE_RUNNER_URL,
+    REMOTE_RUNNER_URL: process.env.REMOTE_RUNNER_URL,
+    JAVA_RUNNER_URL: process.env.JAVA_RUNNER_URL,
+    CODE_RUNNER_SECRET: process.env.CODE_RUNNER_SECRET,
+    REMOTE_RUNNER_SECRET: process.env.REMOTE_RUNNER_SECRET,
+    JAVA_RUNNER_SECRET: process.env.JAVA_RUNNER_SECRET,
+  };
+
+  try {
+    delete process.env.CODE_RUNNER_URL;
+    delete process.env.JAVA_RUNNER_URL;
+    delete process.env.CODE_RUNNER_SECRET;
+    delete process.env.JAVA_RUNNER_SECRET;
+
+    process.env.REMOTE_RUNNER_URL = "https://fly-worker.example.com/runner/";
+    process.env.REMOTE_RUNNER_SECRET = "super-secret-value";
+
+    const target = getRemoteRunnerProbeTarget();
+    assert.equal(target.error, null);
+    assert.equal(target.url, "https://fly-worker.example.com/runner");
+    assert.equal(target.headers.Authorization, "Bearer super-secret-value");
+    assert.equal(isRemoteWorkerConfigured("java"), true);
+
+    // Explicit malformed CODE_RUNNER_URL must fail with a config error instead of falling back to Render
+    process.env.CODE_RUNNER_URL = "://bad-url";
+    const badTarget = getRemoteRunnerProbeTarget();
+    assert.equal(badTarget.url, null);
+    assert.match(badTarget.error || "", /malformed/i);
+
+    let fetchCalled = false;
+    const badProbe = await probeRemoteWorker("java", {
+      fetchImpl: (async () => {
+        fetchCalled = true;
+        return new Response("ok", { status: 200 });
+      }) as typeof fetch,
+    });
+    assert.equal(fetchCalled, false);
+    assert.equal(badProbe.available, false);
+    assert.equal(badProbe.errorCategory, "config");
+    assert.equal(badProbe.retryable, false);
+  } finally {
+    for (const [k, v] of Object.entries(saved)) {
+      if (v === undefined) delete process.env[k];
+      else process.env[k] = v;
+    }
+  }
+});
+
+test("classifyRemoteWorkerError and classifyRemoteWorkerHttpStatus categorize failures and redact secrets", async () => {
+  const { classifyRemoteWorkerError, classifyRemoteWorkerHttpStatus } = await import(
+    "./remote-worker.js"
+  );
+
+  const secret = "tok_live_secret_987654";
+
+  const timeoutErr = new DOMException("The operation was aborted due to timeout", "TimeoutError");
+  const cTimeout = classifyRemoteWorkerError(timeoutErr, secret);
+  assert.equal(cTimeout.category, "timeout");
+  assert.equal(cTimeout.retryable, true);
+  assert.match(cTimeout.message, /timed out/i);
+
+  const leakErr = new Error(`connect failed using Authorization: Bearer ${secret} and ${secret}`);
+  const cLeak = classifyRemoteWorkerError(leakErr, secret);
+  assert.equal(cLeak.category, "unreachable");
+  assert.equal(cLeak.retryable, false);
+  assert.equal(cLeak.message.includes(secret), false);
+  assert.match(cLeak.message, /\[REDACTED\]/);
+
+  const cReset = classifyRemoteWorkerError(new Error("read ECONNRESET"), secret);
+  assert.equal(cReset.category, "unreachable");
+  assert.equal(cReset.retryable, true);
+
+  const c401 = classifyRemoteWorkerHttpStatus(401, `bad Bearer ${secret}`, secret);
+  assert.equal(c401.category, "auth");
+  assert.equal(c401.retryable, false);
+  assert.equal(c401.message.includes(secret), false);
+
+  const c403 = classifyRemoteWorkerHttpStatus(403, "Forbidden", secret);
+  assert.equal(c403.category, "auth");
+  assert.equal(c403.retryable, false);
+
+  for (const status of [502, 503]) {
+    const c = classifyRemoteWorkerHttpStatus(status, "waking", secret);
+    assert.equal(c.category, "server");
+    assert.equal(c.retryable, true);
+  }
+
+  const c504 = classifyRemoteWorkerHttpStatus(504, "gateway timeout", secret);
+  assert.equal(c504.category, "timeout");
+  assert.equal(c504.retryable, true);
+});
+
+test("probeRemoteWorker forwards Bearer auth header and classifies timeout/auth cleanly", async () => {
+  const { probeRemoteWorker } = await import("./remote-worker.js");
+
+  const saved = {
+    CODE_RUNNER_URL: process.env.CODE_RUNNER_URL,
+    REMOTE_RUNNER_URL: process.env.REMOTE_RUNNER_URL,
+    JAVA_RUNNER_URL: process.env.JAVA_RUNNER_URL,
+    CODE_RUNNER_SECRET: process.env.CODE_RUNNER_SECRET,
+    REMOTE_RUNNER_SECRET: process.env.REMOTE_RUNNER_SECRET,
+    JAVA_RUNNER_SECRET: process.env.JAVA_RUNNER_SECRET,
+  };
+
+  try {
+    delete process.env.CODE_RUNNER_URL;
+    delete process.env.JAVA_RUNNER_URL;
+    delete process.env.CODE_RUNNER_SECRET;
+    delete process.env.JAVA_RUNNER_SECRET;
+    process.env.REMOTE_RUNNER_URL = "https://worker.example.com/";
+    process.env.REMOTE_RUNNER_SECRET = "probe-secret-abc";
+
+    let capturedUrl = "";
+    let capturedAuth = "";
+    const okRes = await probeRemoteWorker("java", {
+      healthTimeoutMs: 5_000,
+      fetchImpl: (async (input: string | URL | Request, init?: RequestInit) => {
+        capturedUrl = String(input);
+        const h = new Headers(init?.headers);
+        capturedAuth = h.get("Authorization") || "";
+        return new Response(JSON.stringify({ ok: true }), { status: 200 });
+      }) as typeof fetch,
+    });
+    assert.equal(okRes.available, true);
+    assert.equal(capturedUrl, "https://worker.example.com/health");
+    assert.equal(capturedAuth, "Bearer probe-secret-abc");
+
+    const timeoutRes = await probeRemoteWorker("java", {
+      healthTimeoutMs: 2_000,
+      fetchImpl: (async () => {
+        throw new DOMException("The operation was aborted due to timeout", "TimeoutError");
+      }) as typeof fetch,
+    });
+    assert.equal(timeoutRes.available, false);
+    assert.equal(timeoutRes.errorCategory, "timeout");
+    assert.equal(timeoutRes.retryable, true);
+
+    const authRes = await probeRemoteWorker("java", {
+      fetchImpl: (async () => new Response("Unauthorized", { status: 401 })) as typeof fetch,
+    });
+    assert.equal(authRes.available, false);
+    assert.equal(authRes.errorCategory, "auth");
+    assert.equal(authRes.retryable, false);
+  } finally {
+    for (const [k, v] of Object.entries(saved)) {
+      if (v === undefined) delete process.env[k];
+      else process.env[k] = v;
+    }
+  }
+});
+
+test("runViaRemoteWorker performs at most 1 safe retry on transient timeout/502 and never retries 401/403", async () => {
+  const { runViaRemoteWorker } = await import("./remote-worker.js");
+
+  const saved = {
+    CODE_RUNNER_URL: process.env.CODE_RUNNER_URL,
+    REMOTE_RUNNER_URL: process.env.REMOTE_RUNNER_URL,
+    JAVA_RUNNER_URL: process.env.JAVA_RUNNER_URL,
+    CODE_RUNNER_SECRET: process.env.CODE_RUNNER_SECRET,
+    REMOTE_RUNNER_SECRET: process.env.REMOTE_RUNNER_SECRET,
+    JAVA_RUNNER_SECRET: process.env.JAVA_RUNNER_SECRET,
+  };
+
+  const baseParams = {
+    language: "java" as const,
+    exerciseSlug: "GoodbyeMars",
+    targetFile: "GoodbyeMars.java",
+    mode: "run" as const,
+    sourceCode: 'public class GoodbyeMars { public static void main(String[] a) { System.out.println("bye"); } }',
+  };
+
+  try {
+    delete process.env.CODE_RUNNER_URL;
+    delete process.env.JAVA_RUNNER_URL;
+    delete process.env.CODE_RUNNER_SECRET;
+    delete process.env.JAVA_RUNNER_SECRET;
+    process.env.REMOTE_RUNNER_URL = "https://worker.example.com";
+    process.env.REMOTE_RUNNER_SECRET = "exec-secret-xyz";
+
+    // 1. Timeout on attempt 1 -> succeeds on attempt 2
+    let timeoutAttempts = 0;
+    const timeoutRecover = await runViaRemoteWorker(baseParams, {
+      retryDelayMs: 0,
+      fetchImpl: (async () => {
+        timeoutAttempts++;
+        if (timeoutAttempts === 1) {
+          throw new DOMException("The operation was aborted due to timeout", "TimeoutError");
+        }
+        return new Response(
+          JSON.stringify({ exitCode: 0, stdout: "bye\n", stderr: "", durationMs: 42 }),
+          { status: 200, headers: { "Content-Type": "application/json" } }
+        );
+      }) as typeof fetch,
+    });
+    assert.equal(timeoutAttempts, 2);
+    assert.equal(timeoutRecover.status, "Passed");
+    assert.match(timeoutRecover.stdout, /bye/);
+
+    // 2. Persistent timeout -> stops after 2 attempts
+    let persistentAttempts = 0;
+    const persistentTimeout = await runViaRemoteWorker(baseParams, {
+      retryDelayMs: 0,
+      fetchImpl: (async () => {
+        persistentAttempts++;
+        throw new DOMException("The operation was aborted due to timeout", "TimeoutError");
+      }) as typeof fetch,
+    });
+    assert.equal(persistentAttempts, 2);
+    assert.equal(persistentTimeout.status, "Internal Error");
+    assert.match(persistentTimeout.internalMessage || "", /timed out/i);
+
+    // 3. HTTP 502 on attempt 1 -> recovers on attempt 2
+    let badGatewayAttempts = 0;
+    const badGatewayRecover = await runViaRemoteWorker(baseParams, {
+      retryDelayMs: 0,
+      fetchImpl: (async () => {
+        badGatewayAttempts++;
+        if (badGatewayAttempts === 1) {
+          return new Response("Bad Gateway", { status: 502 });
+        }
+        return new Response(
+          JSON.stringify({ exitCode: 0, stdout: "recovered\n", stderr: "", durationMs: 55 }),
+          { status: 200, headers: { "Content-Type": "application/json" } }
+        );
+      }) as typeof fetch,
+    });
+    assert.equal(badGatewayAttempts, 2);
+    assert.equal(badGatewayRecover.status, "Passed");
+    assert.match(badGatewayRecover.stdout, /recovered/);
+
+    // 4. HTTP 401 -> 1 attempt only, never retries or hides auth failure
+    let authAttempts = 0;
+    const authFail = await runViaRemoteWorker(baseParams, {
+      retryDelayMs: 0,
+      fetchImpl: (async () => {
+        authAttempts++;
+        return new Response("Unauthorized", { status: 401 });
+      }) as typeof fetch,
+    });
+    assert.equal(authAttempts, 1);
+    assert.equal(authFail.status, "Internal Error");
+    assert.match(authFail.internalMessage || "", /authentication failed \(HTTP 401\)/i);
+  } finally {
+    for (const [k, v] of Object.entries(saved)) {
+      if (v === undefined) delete process.env[k];
+      else process.env[k] = v;
+    }
+  }
+});

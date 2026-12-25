@@ -311,7 +311,7 @@ export default function AnnouncementsFeed() {
   const hasLoadedOnceRef = useRef(false);
 
   const fetchAnnouncements = useCallback(async (options?: { silent?: boolean }) => {
-    activeAbortRef.current?.abort();
+    activeAbortRef.current?.abort("superseded");
     const controller = new AbortController();
     activeAbortRef.current = controller;
 
@@ -344,7 +344,10 @@ export default function AnnouncementsFeed() {
       setSyncWarning(data.syncWarning ?? null);
       hasLoadedOnceRef.current = true;
     } catch (err) {
-      if (err instanceof DOMException && err.name === "AbortError") {
+      if (
+        controller.signal.aborted ||
+        (typeof err === "object" && err !== null && (err as { name?: string }).name === "AbortError")
+      ) {
         return;
       }
       if (!hasLoadedOnceRef.current) {
@@ -354,7 +357,9 @@ export default function AnnouncementsFeed() {
       if (activeAbortRef.current === controller) {
         activeAbortRef.current = null;
       }
-      setIsLoading(false);
+      if (!controller.signal.aborted) {
+        setIsLoading(false);
+      }
     }
   }, []);
 
@@ -395,7 +400,8 @@ export default function AnnouncementsFeed() {
     return () => {
       stopInterval();
       document.removeEventListener("visibilitychange", handleVisibilityChange);
-      activeAbortRef.current?.abort();
+      activeAbortRef.current?.abort("unmount");
+      activeAbortRef.current = null;
     };
   }, [fetchAnnouncements]);
 

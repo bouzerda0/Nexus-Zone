@@ -239,3 +239,116 @@ test("excludes banned talents from normalized list and cohort summaries case-ins
   ]);
 });
 
+test("normalizeCohortFilter and buildTalentsByCohortMap handle rapid cohort switches consistently", async () => {
+  const { normalizeCohortFilter, buildTalentsByCohortMap } = await import("./cohorts");
+
+  assert.equal(normalizeCohortFilter(null), "All");
+  assert.equal(normalizeCohortFilter("  all cohorts  "), "All");
+  assert.equal(normalizeCohortFilter("cohort-7"), "Cohort 7");
+  assert.equal(normalizeCohortFilter("6"), "Cohort 6");
+  assert.equal(normalizeCohortFilter("Cohort 1"), "Cohort 1");
+
+  const talents = normalizeAndClassifyTalents([
+    { userLogin: "c1_top", level: 20, createdAt: "2024-04-01T00:00:00Z" },
+    { userLogin: "c6_top", level: 12, createdAt: "2025-11-01T00:00:00Z" },
+    { userLogin: "c6_second", level: 9, createdAt: "2025-11-02T00:00:00Z" },
+    { userLogin: "c7_only", level: 5, createdAt: "2026-04-01T00:00:00Z" },
+  ]);
+
+  const byCohort = buildTalentsByCohortMap(talents);
+  assert.deepEqual(
+    byCohort.get("All")?.map((t) => [t.login, t.displayRank]),
+    [
+      ["c1_top", 1],
+      ["c6_top", 2],
+      ["c6_second", 3],
+      ["c7_only", 4],
+    ]
+  );
+  assert.deepEqual(
+    byCohort.get(normalizeCohortFilter("cohort-6"))?.map((t) => [t.login, t.displayRank]),
+    [
+      ["c6_top", 1],
+      ["c6_second", 2],
+    ]
+  );
+  assert.deepEqual(
+    byCohort.get(normalizeCohortFilter("7"))?.map((t) => [t.login, t.displayRank]),
+    [["c7_only", 1]]
+  );
+  assert.deepEqual(
+    byCohort.get(normalizeCohortFilter("Cohort 1"))?.map((t) => [t.login, t.displayRank]),
+    [["c1_top", 1]]
+  );
+  // Switching back to Cohort 6 returns the exact same pre-ranked bucket.
+  assert.equal(byCohort.get("Cohort 6")?.length, 2);
+});
+
+test("createTalentsLoader never caches failed or degraded responses and caches valid responses per token", async () => {
+  const { createTalentsLoader } = await import("./cohorts");
+  const loader = createTalentsLoader(60_000);
+  const sampleTalents = normalizeAndClassifyTalents([
+    { userLogin: "alice", level: 10, createdAt: "2025-11-01T00:00:00Z" },
+  ]);
+
+  // 1. Rejected fetch must propagate error and leave cache empty
+  let callCount = 0;
+  await assert.rejects(
+    () =>
+      loader.load("tok-1", async () => {
+        callCount++;
+        throw new Error("Hasura timeout");
+      }),
+    /Hasura timeout/
+  );
+  assert.equal(loader.getCached("tok-1"), null);
+
+  // 2. Degraded partial response must return data but NEVER be cached
+  const degradedRes = await loader.load("tok-1", async () => {
+    callCount++;
+    return { data: sampleTalents, degraded: true };
+  });
+  assert.equal(degradedRes.degraded, true);
+  assert.equal(degradedRes.data.length, 1);
+  assert.equal(loader.getCached("tok-1"), null);
+
+  // 3. Complete response IS cached and reused within TTL without refetching
+  const freshRes = await loader.load(
+    "tok-1",
+    async () => {
+      callCount++;
+      return { data: sampleTalents, degraded: false };
+    },
+    { nowMs: 1_000 }
+  );
+  assert.equal(freshRes.degraded, false);
+  assert.equal(loader.getCached("tok-1", 2_000)?.length, 1);
+
+  const cachedRes = await loader.load(
+    "tok-1",
+    async () => {
+      callCount++;
+      return { data: [], degraded: false };
+    },
+    { nowMs: 30_000 }
+  );
+  assert.equal(cachedRes.data.length, 1);
+  assert.equal(callCount, 3);
+
+  // 4. Different token does not reuse tok-1 cache
+  assert.equal(loader.getCached("tok-2", 2_000), null);
+
+  // 5. After TTL expires, loader refetches fresh data
+  const expiredRes = await loader.load(
+    "tok-1",
+    async () => {
+      callCount++;
+      return { data: sampleTalents, degraded: false };
+    },
+    { nowMs: 62_000 }
+  );
+  assert.equal(expiredRes.data.length, 1);
+  assert.equal(callCount, 4);
+});
+
+

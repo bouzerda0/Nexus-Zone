@@ -21,6 +21,7 @@ import {
   detectWidestGap,
   findLaterAttemptEventId,
   findPiscinePassRule,
+  findPostCheckpointGateException,
   getEditionTimeState,
   hasSignificantModuleOverlap,
   isBaselineShifted,
@@ -127,6 +128,48 @@ async function rawGqlRequest<T>(
     errorMessage: null,
     isValidationOrPermissionError: false,
   };
+}
+
+async function fetchGateEventLevels(
+  gateEventId: number,
+  signal?: AbortSignal
+): Promise<Map<string, number | null> | null> {
+  try {
+    const res = await rawGqlRequest<{
+      event_user?: Array<{ userLogin?: string | null; level?: number | string | null }>;
+    }>(
+      `
+      query PostCheckpointGateLevels($gateEventId: Int!) {
+        event_user(where: { eventId: { _eq: $gateEventId } }) {
+          userLogin
+          level
+        }
+      }
+      `,
+      { gateEventId },
+      signal
+    );
+    if (!Array.isArray(res.data?.event_user)) return null;
+
+    const map = new Map<string, number | null>();
+    for (const row of res.data.event_user) {
+      if (typeof row?.userLogin !== "string" || !row.userLogin.trim()) continue;
+      const login = normalizePiscineLogin(row.userLogin);
+      const lvl = parseVerifiedLevel(row.level);
+      if (!map.has(login)) {
+        map.set(login, lvl);
+      } else {
+        const prev = map.get(login) ?? null;
+        if (lvl !== null && (prev === null || lvl > prev)) {
+          map.set(login, lvl);
+        }
+      }
+    }
+    return map;
+  } catch (err) {
+    if (err instanceof PiscineAuthError) throw err;
+    return null;
+  }
 }
 
 // ── Metadata & Classification Helpers ─────────────────────────────────
@@ -922,7 +965,30 @@ export async function discoverPiscines(signal?: AbortSignal): Promise<PiscineDis
   }));
   const editionStatusCounts: Record<number, PiscineStatusCounts & { retakes: number }> = {};
 
+  // Fetch post-checkpoint gate levels only for editions configured in PISCINE_POST_CHECKPOINT_GATE_EXCEPTIONS
+  const neededGateEventIds = Array.from(
+    new Set(
+      sessions
+        .map((s) => findPostCheckpointGateException(s.eventId)?.gateEventId ?? null)
+        .filter((id): id is number => id !== null)
+    )
+  );
+  const gateLevelsByEvent = new Map<number, Map<string, number | null>>();
+  if (neededGateEventIds.length > 0) {
+    const gateEntries = await Promise.all(
+      neededGateEventIds.map(async (gateEventId) => [
+        gateEventId,
+        await fetchGateEventLevels(gateEventId, signal),
+      ] as const)
+    );
+    for (const [gateEventId, map] of gateEntries) {
+      if (map) gateLevelsByEvent.set(gateEventId, map);
+    }
+  }
+
   for (const session of sessions) {
+    const gateConfig = findPostCheckpointGateException(session.eventId);
+    const gateMap = gateConfig ? gateLevelsByEvent.get(gateConfig.gateEventId) ?? null : null;
     const logins = participantSetByEvent.get(session.eventId) ?? new Set<string>();
     const counts: PiscineStatusCounts & { retakes: number } = {
       all: logins.size,
@@ -996,6 +1062,12 @@ export async function discoverPiscines(signal?: AbortSignal): Promise<PiscineDis
         hasSignificantOverlap: isOverlapping,
         autoGap,
         useAutoGapOnShiftedBaseline,
+        ...(gateMap
+          ? {
+              hasGateEntry: gateMap.has(login),
+              gateLevel: gateMap.get(login) ?? null,
+            }
+          : {}),
       });
       if (res.status === "passed") counts.passed += 1;
       else if (res.status === "failed") counts.failed += 1;
@@ -2081,6 +2153,11 @@ export async function fetchPiscineSessionDetails(
     (statusRule?.detectRetakesByLaterEdition ??
       (isModulePiscinePath(session.path) || isGoSelectionPath(session.path)));
 
+  const gateConfig = findPostCheckpointGateException(eventId);
+  const gateLevelsMap = gateConfig
+    ? await fetchGateEventLevels(gateConfig.gateEventId, signal)
+    : null;
+
   // Format participant rows with strict session-scoped metrics and safe null-aware status resolution
   let hasAnyModuleDelta = false;
   const methodCounts = new Map<PiscineResolutionMethod, number>();
@@ -2190,6 +2267,12 @@ export async function fetchPiscineSessionDetails(
       deltaGap,
       autoGap,
       useAutoGapOnShiftedBaseline,
+      ...(gateLevelsMap
+        ? {
+            hasGateEntry: gateLevelsMap.has(normalizedLogin),
+            gateLevel: gateLevelsMap.get(normalizedLogin) ?? null,
+          }
+        : {}),
     });
 
     if (piscineStatus.method && piscineStatus.method !== "retake") {

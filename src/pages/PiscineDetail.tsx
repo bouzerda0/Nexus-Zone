@@ -1437,7 +1437,7 @@ function ExerciseBubbleCard({
   return (
     <Link
       to={targetHref}
-      className={`group/bubble relative flex flex-col justify-between gap-2 p-2.5 rounded-xl border backdrop-blur-md transition-all duration-200 hover:-translate-y-0.5 hover:shadow-[0_6px_18px_rgba(15,23,42,0.08)] dark:hover:shadow-[0_8px_22px_rgba(0,0,0,0.32)] no-underline ${statusBubbleStyle}`}
+      className={`group/bubble relative flex flex-col justify-between gap-2 p-2.5 rounded-xl border transition-all duration-200 hover:-translate-y-0.5 hover:shadow-[0_6px_18px_rgba(15,23,42,0.08)] dark:hover:shadow-[0_8px_22px_rgba(0,0,0,0.32)] no-underline ${statusBubbleStyle}`}
     >
       <div className="flex items-center justify-between gap-2">
         <div className="flex items-center gap-2 min-w-0">

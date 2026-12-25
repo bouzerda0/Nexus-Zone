@@ -877,7 +877,7 @@ export default function Zone01Profile() {
           initial={{ opacity: 0, y: 28 }}
           animate={{ opacity: 1, y: 0 }}
           transition={{ duration: 0.5, delay: 0.05, ease: [0.22, 1, 0.36, 1] }}
-          className="col-span-1 md:col-span-12 lg:col-span-5 lg:row-span-2 flex flex-col relative overflow-hidden rounded-3xl p-6 bg-white/40 dark:bg-slate-900/40 backdrop-blur-xl border border-white/60 dark:border-slate-700/50 shadow-[0_8px_32px_rgba(0,0,0,0.05)] dark:shadow-xl"
+          className="col-span-1 md:col-span-12 lg:col-span-5 lg:row-span-2 flex flex-col relative overflow-hidden rounded-3xl p-6 bg-white/65 dark:bg-slate-900/65 border border-white/70 dark:border-slate-700/60 shadow-[0_8px_32px_rgba(0,0,0,0.05)] dark:shadow-xl"
         >
           {isOwnCard && (
             <div className="relative z-20 flex justify-end mb-2">
@@ -1093,7 +1093,7 @@ export default function Zone01Profile() {
           initial={{ opacity: 0, y: 28 }}
           animate={{ opacity: 1, y: 0 }}
           transition={{ duration: 0.5, delay: 0.1, ease: [0.22, 1, 0.36, 1] }}
-          className="col-span-1 md:col-span-6 lg:col-span-4 flex flex-col relative overflow-hidden rounded-3xl p-6 bg-white/40 dark:bg-slate-900/40 backdrop-blur-xl border border-white/60 dark:border-slate-700/50 shadow-[0_8px_32px_rgba(0,0,0,0.05)] dark:shadow-xl"
+          className="col-span-1 md:col-span-6 lg:col-span-4 flex flex-col relative overflow-hidden rounded-3xl p-6 bg-white/65 dark:bg-slate-900/65 border border-white/70 dark:border-slate-700/60 shadow-[0_8px_32px_rgba(0,0,0,0.05)] dark:shadow-xl"
         >
           <div className="flex flex-col h-full justify-between gap-4">
             <div className="flex items-center justify-between">
@@ -1137,7 +1137,7 @@ export default function Zone01Profile() {
           initial={{ opacity: 0, y: 28 }}
           animate={{ opacity: 1, y: 0 }}
           transition={{ duration: 0.5, delay: 0.15, ease: [0.22, 1, 0.36, 1] }}
-          className="col-span-1 md:col-span-6 lg:col-span-3 flex items-center justify-center p-4 relative overflow-hidden rounded-3xl bg-white/40 dark:bg-slate-900/40 backdrop-blur-xl border border-white/60 dark:border-slate-700/50 shadow-[0_8px_32px_rgba(0,0,0,0.05)] dark:shadow-xl"
+          className="col-span-1 md:col-span-6 lg:col-span-3 flex items-center justify-center p-4 relative overflow-hidden rounded-3xl bg-white/65 dark:bg-slate-900/65 border border-white/70 dark:border-slate-700/60 shadow-[0_8px_32px_rgba(0,0,0,0.05)] dark:shadow-xl"
         >
           <div className="relative flex items-center justify-center w-48 h-48 group">
             {/* Dotted Outer Circle */}
@@ -1224,7 +1224,7 @@ export default function Zone01Profile() {
           initial={{ opacity: 0, y: 28 }}
           animate={{ opacity: 1, y: 0 }}
           transition={{ duration: 0.5, delay: 0.2, ease: [0.22, 1, 0.36, 1] }}
-          className="col-span-1 md:col-span-12 lg:col-span-7 flex flex-col relative overflow-hidden p-6 justify-center items-center rounded-3xl bg-white/40 dark:bg-slate-900/40 backdrop-blur-xl border border-white/60 dark:border-slate-700/50 shadow-[0_8px_32px_rgba(0,0,0,0.05)] dark:shadow-xl"
+          className="col-span-1 md:col-span-12 lg:col-span-7 flex flex-col relative overflow-hidden p-6 justify-center items-center rounded-3xl bg-white/65 dark:bg-slate-900/65 border border-white/70 dark:border-slate-700/60 shadow-[0_8px_32px_rgba(0,0,0,0.05)] dark:shadow-xl"
         >
           <Suspense fallback={<div className="h-[350px] flex items-center justify-center"><Loader2 className="animate-spin text-purple-500" size={24} /></div>}>
             <SkillRadar skillsData={mapIntraSkills(profileData.skillsData || [])} />
@@ -1239,7 +1239,7 @@ export default function Zone01Profile() {
           transition={{ duration: 0.45, delay: 0.25 }}
           className="mt-10 w-full space-y-6"
         >
-          <div className="rounded-3xl p-6 bg-white/40 dark:bg-slate-900/40 backdrop-blur-xl border border-white/60 dark:border-slate-700/50">
+          <div className="rounded-3xl p-6 bg-white/65 dark:bg-slate-900/65 border border-white/70 dark:border-slate-700/60">
             <div className="flex items-center justify-between mb-4">
               <div>
                 <h2 className="text-xl font-bold text-slate-800 dark:text-slate-100 flex items-center gap-2">
@@ -1312,18 +1312,18 @@ export default function Zone01Profile() {
               </div>
             </div>
             <div className="grid grid-cols-1 md:grid-cols-3 gap-6">
-              <div className="rounded-2xl p-6 bg-white/40 dark:bg-slate-900/40 backdrop-blur-xl border border-white/60 dark:border-slate-700/50">
+              <div className="rounded-2xl p-6 bg-white/65 dark:bg-slate-900/65 border border-white/70 dark:border-slate-700/60">
                 <p className="text-xs font-medium mb-2" style={{ color: "hsl(var(--foreground) / 0.4)" }}>Audit Ratio</p>
                 <p className="text-3xl font-bold text-foreground">{profileData.auditRatio}</p>
                 <p className="text-xs text-slate-500 mt-1">
                   Done: {formatXp(profileData.totalUp)} • Received: {formatXp(profileData.totalDown)}
                 </p>
               </div>
-              <div className="rounded-2xl p-6 bg-white/40 dark:bg-slate-900/40 backdrop-blur-xl border border-white/60 dark:border-slate-700/50">
+              <div className="rounded-2xl p-6 bg-white/65 dark:bg-slate-900/65 border border-white/70 dark:border-slate-700/60">
                 <p className="text-xs font-medium mb-2" style={{ color: "hsl(var(--foreground) / 0.4)" }}>Successful Audits</p>
                 <p className="text-3xl font-bold text-emerald-500">{profileData.successAudits}</p>
               </div>
-              <div className="rounded-2xl p-6 bg-white/40 dark:bg-slate-900/40 backdrop-blur-xl border border-white/60 dark:border-slate-700/50">
+              <div className="rounded-2xl p-6 bg-white/65 dark:bg-slate-900/65 border border-white/70 dark:border-slate-700/60">
                 <p className="text-xs font-medium mb-2" style={{ color: "hsl(var(--foreground) / 0.4)" }}>Failed Audits</p>
                 <p className="text-3xl font-bold text-red-400">{profileData.failedAudits}</p>
               </div>
@@ -1358,7 +1358,7 @@ export default function Zone01Profile() {
             </div>
 
             <div className="grid grid-cols-1 lg:grid-cols-2 gap-6 items-stretch">
-              <div className="rounded-2xl p-6 bg-white/75 dark:bg-slate-900/60 backdrop-blur-xl border border-slate-200/85 dark:border-slate-800 flex flex-col">
+              <div className="rounded-2xl p-6 bg-white/80 dark:bg-slate-900/75 border border-slate-200/85 dark:border-slate-800 flex flex-col">
                 <div className="flex items-center justify-between mb-3">
                   <h3 className="text-sm font-semibold tracking-tight text-slate-900 dark:text-white">
                     XP Earned Over Time
@@ -1370,7 +1370,7 @@ export default function Zone01Profile() {
                 <XpTimelineSvgGraph transactions={profileData.xpTimeline || []} />
               </div>
 
-              <div className="rounded-2xl p-6 bg-white/75 dark:bg-slate-900/60 backdrop-blur-xl border border-slate-200/85 dark:border-slate-800 flex flex-col">
+              <div className="rounded-2xl p-6 bg-white/80 dark:bg-slate-900/75 border border-slate-200/85 dark:border-slate-800 flex flex-col">
                 <div className="flex items-center justify-between mb-3">
                   <h3 className="text-sm font-semibold tracking-tight text-slate-900 dark:text-white">
                     XP Earned by Project

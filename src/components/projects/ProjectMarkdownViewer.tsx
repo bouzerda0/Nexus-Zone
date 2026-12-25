@@ -3,7 +3,7 @@ import ReactMarkdown from "react-markdown";
 import remarkGfm from "remark-gfm";
 import rehypeRaw from "rehype-raw";
 import rehypeSanitize, { defaultSchema } from "rehype-sanitize";
-import rehypeHighlight from "rehype-highlight";
+import { rehypeHighlightSubset } from "@/lib/rehype-highlight-subset";
 import { ExternalLink, FileImage } from "lucide-react";
 import { CopyButton } from "@/components/CopyButton";
 import {
@@ -428,7 +428,7 @@ export function ProjectMarkdownViewer({
           rehypePlugins={[
             rehypeRaw,
             [rehypeSanitize, SANITIZE_SCHEMA],
-            [rehypeHighlight, { detect: true, ignoreMissing: true }],
+            rehypeHighlightSubset,
           ]}
           components={components as Record<string, unknown>}
         >

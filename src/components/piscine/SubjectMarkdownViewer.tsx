@@ -3,7 +3,7 @@ import ReactMarkdown from "react-markdown";
 import remarkGfm from "remark-gfm";
 import rehypeRaw from "rehype-raw";
 import rehypeSanitize, { defaultSchema } from "rehype-sanitize";
-import rehypeHighlight from "rehype-highlight";
+import { rehypeHighlightSubset } from "@/lib/rehype-highlight-subset";
 import { Check, Copy, ExternalLink, FileImage } from "lucide-react";
 import {
   GITHUB_CONFIG,
@@ -208,7 +208,7 @@ export function SubjectMarkdownViewer({
         rehypePlugins={[
           rehypeRaw,
           [rehypeSanitize, SANITIZE_SCHEMA],
-          [rehypeHighlight, { detect: true, ignoreMissing: true }],
+          rehypeHighlightSubset,
         ]}
         urlTransform={(url) => sanitizeSafeUrl(url) ?? ""}
         components={{

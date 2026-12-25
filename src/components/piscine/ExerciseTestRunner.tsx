@@ -265,26 +265,48 @@ function StatusDisplay({
   }
 }
 
-let piscineWarmupRequested = false;
+const PISCINE_WARMUP_COOLDOWN_MS = 60_000;
+const PISCINE_WARMUP_CLIENT_TIMEOUT_MS = 10_000;
+let lastPiscineWarmupAt = 0;
 
 /**
- * Fire-and-forget: wake the remote runner while the student is still reading
- * the exercise. Nothing in the UI waits on this request.
+ * Fire-and-forget: wake the remote runner while the student reads the exercise.
+ * Throttled per cooldown window so reopening exercises after idle periods wakes
+ * a sleeping worker without spamming requests.
  */
-function requestPiscineWarmupOnce(): void {
-  if (piscineWarmupRequested || typeof window === "undefined") return;
-  piscineWarmupRequested = true;
+async function requestPiscineWarmup(): Promise<{
+  reachable: boolean;
+  warming: boolean;
+} | null> {
+  if (typeof window === "undefined") return null;
+  const now = Date.now();
+  if (now - lastPiscineWarmupAt < PISCINE_WARMUP_COOLDOWN_MS) return null;
+  lastPiscineWarmupAt = now;
+
   const controller = new AbortController();
-  const timer = window.setTimeout(() => controller.abort(), 4_000);
-  void fetch("/api/piscine/warmup", {
-    method: "POST",
-    signal: controller.signal,
-    keepalive: true,
-  })
-    .catch(() => {
-      // The remote runner may still be waking up; Run/Submit will retry.
-    })
-    .finally(() => window.clearTimeout(timer));
+  const timer = window.setTimeout(
+    () => controller.abort(),
+    PISCINE_WARMUP_CLIENT_TIMEOUT_MS
+  );
+  try {
+    const res = await fetch("/api/piscine/warmup", {
+      method: "POST",
+      signal: controller.signal,
+      keepalive: true,
+    });
+    const data = (await res.json().catch(() => null)) as {
+      reachable?: boolean;
+      warming?: boolean;
+    } | null;
+    return {
+      reachable: Boolean(data?.reachable),
+      warming: Boolean(data?.warming),
+    };
+  } catch {
+    return null;
+  } finally {
+    window.clearTimeout(timer);
+  }
 }
 
 export function ExerciseTestRunner({
@@ -295,10 +317,6 @@ export function ExerciseTestRunner({
   objectId,
   className = "",
 }: ExerciseTestRunnerProps) {
-  useEffect(() => {
-    requestPiscineWarmupOnce();
-  }, []);
-
   const editorId = useId();
   const boxMeasureRef = useRef<HTMLDivElement>(null);
   const splitBodyRef = useRef<HTMLDivElement>(null);
@@ -373,6 +391,25 @@ export function ExerciseTestRunner({
 
   const descriptor = descriptorQuery.data;
   const trpcUtils = trpc.useUtils();
+  const refetchDescriptorRef = useRef(descriptorQuery.refetch);
+  refetchDescriptorRef.current = descriptorQuery.refetch;
+
+  useEffect(() => {
+    let active = true;
+    void requestPiscineWarmup().then((res) => {
+      if (!active || !res) return;
+      if (res.reachable) {
+        void refetchDescriptorRef.current();
+      } else if (res.warming) {
+        window.setTimeout(() => {
+          if (active) void refetchDescriptorRef.current();
+        }, 4_500);
+      }
+    });
+    return () => {
+      active = false;
+    };
+  }, [exerciseName, trackKey]);
 
   const workspaceQuery = trpc.piscineRunner.getWorkspace.useQuery(
     {
@@ -713,6 +750,12 @@ export function ExerciseTestRunner({
 
     if (next.status !== "Queued" && next.status !== "Running") {
       void trpcUtils.piscineRunner.getExecutionHistory.invalidate();
+      if (
+        next.status !== "Internal Error" &&
+        (!descriptor?.dockerAvailable || descriptor.runtimeMode === "unavailable")
+      ) {
+        void refetchDescriptorRef.current();
+      }
     }
 
     // Show Exercise Verified celebration card when Submit passes all official tests
@@ -730,7 +773,15 @@ export function ExerciseTestRunner({
         total,
       });
     }
-  }, [jobStatusQuery.data, activeJobId, lastTriggerMode, elapsedSeconds, trpcUtils]);
+  }, [
+    jobStatusQuery.data,
+    activeJobId,
+    lastTriggerMode,
+    elapsedSeconds,
+    trpcUtils,
+    descriptor?.dockerAvailable,
+    descriptor?.runtimeMode,
+  ]);
 
   useEffect(() => {
     if (drawerCollapsed || !terminalScrollRef.current) return;
@@ -1036,6 +1087,7 @@ export function ExerciseTestRunner({
     triggerLockRef.current = true;
     pollCountRef.current = 0;
     setSubmitError(null);
+    setLatestResult((prev) => (prev?.status === "Internal Error" ? null : prev));
     setLastTriggerMode(mode);
     setDrawerCollapsed(false);
     setActiveOutputTab(mode === "run" ? "output" : "tests");
@@ -1310,13 +1362,29 @@ export function ExerciseTestRunner({
       </div>
 
       {/* Host Runtime Notice if neither Docker nor OCI Sandbox nor Remote Worker is available */}
-      {(!descriptor.dockerAvailable || descriptor.runtimeMode === "unavailable") && (
-        <div className="px-4 py-2 border-b border-amber-500/20 bg-amber-500/[0.06] text-xs text-amber-800 dark:text-amber-300 flex items-start gap-2 shrink-0">
-          <AlertTriangle size={14} className="shrink-0 mt-0.5" aria-hidden="true" />
-          <span>
-            {descriptor.dockerStatusMessage ||
-              "Isolated test runtime is unavailable on this host."}
-          </span>
+      {(!descriptor.dockerAvailable || descriptor.runtimeMode === "unavailable") &&
+        !(latestResult && latestResult.status !== "Internal Error" && latestResult.status !== "Queued" && latestResult.status !== "Running") && (
+        <div className="px-4 py-2 border-b border-amber-500/20 bg-amber-500/[0.06] text-xs text-amber-800 dark:text-amber-300 flex items-start justify-between gap-2 shrink-0">
+          <div className="flex items-start gap-2 min-w-0">
+            <AlertTriangle size={14} className="shrink-0 mt-0.5" aria-hidden="true" />
+            <span>
+              {descriptor.dockerStatusMessage ||
+                "Isolated test runtime is unavailable on this host."}
+            </span>
+          </div>
+          <button
+            type="button"
+            onClick={() => {
+              lastPiscineWarmupAt = 0;
+              void requestPiscineWarmup().finally(() => {
+                void descriptorQuery.refetch();
+              });
+            }}
+            disabled={descriptorQuery.isFetching}
+            className="shrink-0 underline underline-offset-2 font-medium hover:opacity-80 disabled:opacity-50 cursor-pointer"
+          >
+            {descriptorQuery.isFetching ? "Checking..." : "Retry"}
+          </button>
         </div>
       )}
 

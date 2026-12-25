@@ -100,7 +100,6 @@ export default defineConfig(({ command }) => ({
         manualChunks: {
           'vendor-react': ['react', 'react-dom', 'react-router'],
           'vendor-motion': ['framer-motion'],
-          'vendor-recharts': ['recharts'],
           'vendor-dates': ['date-fns'],
           'vendor-trpc': ['@trpc/client', '@trpc/react-query', '@tanstack/react-query', 'superjson'],
         },

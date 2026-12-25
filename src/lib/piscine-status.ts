@@ -209,6 +209,46 @@ export interface EditionSummaryInput {
   endDate?: string | null;
 }
 
+export type MissingGateBehavior = "keep_base_status" | "fail" | "pending";
+
+export interface PostCheckpointGateException {
+  gateEventId: number;
+  minGateLevel: number;
+  missingGateBehavior: MissingGateBehavior;
+  note?: string;
+}
+
+/**
+ * Scoped post-checkpoint gate exceptions keyed by piscine eventId.
+ *
+ * 402 (/oujda/module/piscine-java, 2026-08-23 -> 2026-09-18):
+ *   - progress/result are RLS-restricted and exam check (599) has level 0 for all 24 students.
+ *   - Parent event 598 (/oujda/java, 2026-09-17 -> 2026-10-15) exposes event_user.level (8/6/4/3/0).
+ *   - Java retakers morida (598 level 3) and zbourazz (598 level 4) are banned/inactive, confirming level <= 4 fails.
+ *   - Adjust minGateLevel (6 vs 8) or missingGateBehavior ("keep_base_status" | "fail" | "pending") here.
+ */
+export const PISCINE_POST_CHECKPOINT_GATE_EXCEPTIONS: Readonly<
+  Record<number, PostCheckpointGateException>
+> = {
+  402: {
+    gateEventId: 598,
+    minGateLevel: 6, // SET TO 6 OR 8 AS NEEDED
+    missingGateBehavior: "keep_base_status", // "keep_base_status" | "fail" | "pending"
+    note: "Post-checkpoint parent event /oujda/java (598) exposes public event_user.level scores.",
+  },
+};
+
+export function findPostCheckpointGateException(
+  eventId?: number | null
+): PostCheckpointGateException | null {
+  if (typeof eventId !== "number" || !Number.isInteger(eventId) || eventId <= 0) {
+    return null;
+  }
+  return Object.prototype.hasOwnProperty.call(PISCINE_POST_CHECKPOINT_GATE_EXCEPTIONS, eventId)
+    ? PISCINE_POST_CHECKPOINT_GATE_EXCEPTIONS[eventId]
+    : null;
+}
+
 export interface ResolvePiscineStatusInput {
   eventId?: number | null;
   path?: string | null;
@@ -228,6 +268,8 @@ export interface ResolvePiscineStatusInput {
   deltaGap?: GapBoundary | null;
   autoGap?: GapBoundary | null;
   useAutoGapOnShiftedBaseline?: boolean;
+  gateLevel?: number | null;
+  hasGateEntry?: boolean;
   nowMs?: number;
   config?: {
     byPath?: Readonly<Record<string, PiscinePassRule | null>>;
@@ -628,51 +670,55 @@ export function isRootPiscineVerdictRecord(
   return false;
 }
 
-export function resolvePiscineStatus(input: ResolvePiscineStatusInput): PiscineStatusResolution {
-  // 1. Time state guard
-  const timeState = getEditionTimeState({
-    startDate: input.startDate,
-    endDate: input.endDate,
-    nowMs: input.nowMs,
-  });
+function applyPostCheckpointGateException(
+  input: ResolvePiscineStatusInput,
+  baseResolution: PiscineStatusResolution
+): PiscineStatusResolution {
+  const gateConfig = findPostCheckpointGateException(input.eventId);
+  if (!gateConfig) return baseResolution;
 
-  if (timeState === "upcoming") {
+  if (input.hasGateEntry === undefined && input.gateLevel === undefined) {
+    return baseResolution;
+  }
+
+  const parsedGateLevel = parseVerifiedLevel(input.gateLevel);
+  if ((input.hasGateEntry === true || input.hasGateEntry === undefined) && parsedGateLevel !== null) {
+    const passed = parsedGateLevel >= gateConfig.minGateLevel;
     return {
-      status: "upcoming",
-      source: "event",
-      method: "time_guard",
-      reason: input.startDate
-        ? `Upcoming edition (starts ${formatIsoDay(input.startDate)})`
-        : "Upcoming edition",
+      status: passed ? "passed" : "failed",
+      source: "level",
+      method: baseResolution.method ?? "baseline",
+      reason: passed
+        ? `Post-checkpoint gate passed: event ${gateConfig.gateEventId} level ${parsedGateLevel} ≥ ${gateConfig.minGateLevel}`
+        : `Post-checkpoint gate failed: event ${gateConfig.gateEventId} level ${parsedGateLevel} < ${gateConfig.minGateLevel}`,
+      delta: baseResolution.delta,
     };
   }
 
-  if (timeState === "in_progress") {
-    return {
-      status: "in_progress",
-      source: "event",
-      method: "time_guard",
-      reason: input.endDate
-        ? `Edition in progress (ends ${formatIsoDay(input.endDate)})`
-        : "Edition in progress",
-    };
-  }
-
-  // 2. Cross-edition retake override
-  if (
-    typeof input.supersededByEventId === "number" &&
-    Number.isInteger(input.supersededByEventId) &&
-    input.supersededByEventId > 0 &&
-    input.supersededByEventId !== input.eventId
-  ) {
+  if (gateConfig.missingGateBehavior === "fail") {
     return {
       status: "failed",
       source: "event",
-      method: "retake",
-      reason: `Retook in later edition (event ${input.supersededByEventId})`,
+      method: baseResolution.method ?? "baseline",
+      reason: `Missing from post-checkpoint gate event ${gateConfig.gateEventId}`,
+      delta: baseResolution.delta,
     };
   }
 
+  if (gateConfig.missingGateBehavior === "pending") {
+    return {
+      status: "review",
+      source: "event",
+      method: baseResolution.method ?? "baseline",
+      reason: `Pending post-checkpoint gate event ${gateConfig.gateEventId}`,
+      delta: baseResolution.delta,
+    };
+  }
+
+  return baseResolution;
+}
+
+function resolveBasePiscineStatus(input: ResolvePiscineStatusInput): PiscineStatusResolution {
   const isLocked = Boolean(input.isSnapshotLocked && input.finalSnapshot);
   const normPath = normalizePiscinePath(input.path);
   const effectiveModuleEventId = input.moduleEventId ?? OUJDA_MODULE_EVENT_ID;
@@ -844,6 +890,55 @@ export function resolvePiscineStatus(input: ResolvePiscineStatusInput): PiscineS
     ? `${levelLabel} level ${verifiedLevel} ${cmp} ${rule.minPassLevel} (event ${effectiveEventId})`
     : `${levelLabel} level ${verifiedLevel} ${cmp} ${rule.minPassLevel}`;
   return { status: "failed", source, method, reason, delta };
+}
+
+export function resolvePiscineStatus(input: ResolvePiscineStatusInput): PiscineStatusResolution {
+  // 1. Time state guard
+  const timeState = getEditionTimeState({
+    startDate: input.startDate,
+    endDate: input.endDate,
+    nowMs: input.nowMs,
+  });
+
+  if (timeState === "upcoming") {
+    return {
+      status: "upcoming",
+      source: "event",
+      method: "time_guard",
+      reason: input.startDate
+        ? `Upcoming edition (starts ${formatIsoDay(input.startDate)})`
+        : "Upcoming edition",
+    };
+  }
+
+  if (timeState === "in_progress") {
+    return {
+      status: "in_progress",
+      source: "event",
+      method: "time_guard",
+      reason: input.endDate
+        ? `Edition in progress (ends ${formatIsoDay(input.endDate)})`
+        : "Edition in progress",
+    };
+  }
+
+  // 2. Cross-edition retake override
+  if (
+    typeof input.supersededByEventId === "number" &&
+    Number.isInteger(input.supersededByEventId) &&
+    input.supersededByEventId > 0 &&
+    input.supersededByEventId !== input.eventId
+  ) {
+    return {
+      status: "failed",
+      source: "event",
+      method: "retake",
+      reason: `Retook in later edition (event ${input.supersededByEventId})`,
+    };
+  }
+
+  const baseResolution = resolveBasePiscineStatus(input);
+  return applyPostCheckpointGateException(input, baseResolution);
 }
 
 export interface PiscineStatusBadgeStyle {

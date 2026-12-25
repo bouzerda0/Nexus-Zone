@@ -7,11 +7,14 @@ import { EmptyState } from "@/components/EmptyState";
 import { ErrorBoundary } from "@/components/ErrorBoundary";
 import {
   GO_SELECTION_PATHS,
+  buildTalentsByCohortMap,
   computeCohortSummaries,
+  createTalentsLoader,
   extractBannedTalentLogins,
   extractGraphqlCohortLabel,
   getSortedCohortNames,
   normalizeAndClassifyTalents,
+  normalizeCohortFilter,
   normalizeTalentLogin,
   resolveGoCohortByLogin,
   type GoSelectionEvent,
@@ -110,21 +113,27 @@ export default function Talents() {
 }
 
 const TALENTS_CACHE_TTL_MS = 60_000;
-let talentsMemoryCache: { token: string; data: NormalizedTalent[]; expiresAt: number } | null = null;
+const GQL_REQUEST_TIMEOUT_MS = 12_000;
+const talentsLoader = createTalentsLoader(TALENTS_CACHE_TTL_MS);
 
 function TalentsPage() {
   const [talents, setTalents] = useState<NormalizedTalent[]>(() => {
     const token = localStorage.getItem("jwt");
-    if (token && talentsMemoryCache && talentsMemoryCache.token === token && talentsMemoryCache.expiresAt > Date.now()) {
-      return talentsMemoryCache.data;
-    }
-    return [];
+    if (!token) return [];
+    return talentsLoader.getCached(token) ?? [];
   });
-  const [loading, setLoading] = useState(() => talents.length === 0);
+  const [loading, setLoading] = useState(() => {
+    const token = localStorage.getItem("jwt");
+    if (!token) return true;
+    return talentsLoader.getCached(token) === null;
+  });
   const [error, setError] = useState<string | null>(null);
+  const [reloadNonce, setReloadNonce] = useState(0);
   const [searchParams] = useSearchParams();
   const [searchQuery, setSearchQuery] = useState(() => searchParams.get("q") || "");
-  const [selectedCohort, setSelectedCohort] = useState(() => searchParams.get("cohort") || "All");
+  const [selectedCohort, setSelectedCohort] = useState(() =>
+    normalizeCohortFilter(searchParams.get("cohort"))
+  );
 
   useEffect(() => {
     const qParam = searchParams.get("q");
@@ -133,32 +142,53 @@ function TalentsPage() {
     }
     const cohortParam = searchParams.get("cohort");
     if (cohortParam !== null && cohortParam.trim()) {
-      setSelectedCohort(cohortParam.trim());
+      setSelectedCohort(normalizeCohortFilter(cohortParam));
     }
   }, [searchParams]);
 
   useEffect(() => {
     let cancelled = false;
     const token = localStorage.getItem("jwt");
-    if (token && talentsMemoryCache && talentsMemoryCache.token === token && talentsMemoryCache.expiresAt > Date.now()) {
-      setTalents(talentsMemoryCache.data);
-      setLoading(false);
-      return () => {
-        cancelled = true;
-      };
+    const forceRefresh = reloadNonce > 0;
+
+    if (!forceRefresh && token) {
+      const cached = talentsLoader.getCached(token);
+      if (cached) {
+        setTalents(cached);
+        setError(null);
+        setLoading(false);
+        return () => {
+          cancelled = true;
+        };
+      }
     }
 
     const fetchGql = async (query: string, variables?: Record<string, unknown>) => {
-      const res = await fetch(GRAPHQL_ENDPOINT, {
-        method: "POST",
-        headers: {
-          "Content-Type": "application/json",
-          Authorization: `Bearer ${token}`,
-        },
-        body: JSON.stringify(variables ? { query, variables } : { query }),
-      });
-      if (!res.ok) throw new Error(`HTTP error! status: ${res.status}`);
-      return res.json();
+      const controller = new AbortController();
+      const timeoutId = window.setTimeout(
+        () => controller.abort("timeout"),
+        GQL_REQUEST_TIMEOUT_MS
+      );
+      try {
+        const res = await fetch(GRAPHQL_ENDPOINT, {
+          method: "POST",
+          headers: {
+            "Content-Type": "application/json",
+            Authorization: `Bearer ${token}`,
+          },
+          body: JSON.stringify(variables ? { query, variables } : { query }),
+          signal: controller.signal,
+        });
+        if (!res.ok) throw new Error(`HTTP error! status: ${res.status}`);
+        return res.json();
+      } catch (err) {
+        if (controller.signal.aborted) {
+          throw new Error("Request timed out while loading talents");
+        }
+        throw err;
+      } finally {
+        window.clearTimeout(timeoutId);
+      }
     };
 
     const fetchTalents = async () => {
@@ -167,80 +197,127 @@ function TalentsPage() {
       try {
         if (!token) throw new Error("Authentication required");
 
-        const [talentsJson, cohortLabelsJson, goEventsJson, bannedTalentsJson] = await Promise.all([
-          fetchGql(TALENTS_QUERY),
-          fetchGql(TALENT_COHORT_LABELS_QUERY).catch(() => null),
-          fetchGql(GO_SELECTION_EVENTS_QUERY, { paths: [...GO_SELECTION_PATHS] }).catch(() => null),
-          fetchGql(BANNED_TALENTS_QUERY).catch(() => null),
-        ]);
+        const result = await talentsLoader.load(
+          token,
+          async () => {
+            let degraded = false;
 
-        if (talentsJson.errors) {
-          throw new Error(talentsJson.errors[0]?.message || "GraphQL Error");
-        }
+            const talentsPromise = fetchGql(TALENTS_QUERY);
+            const cohortLabelsPromise = fetchGql(TALENT_COHORT_LABELS_QUERY).catch(() => {
+              degraded = true;
+              return null;
+            });
+            const bannedTalentsPromise = fetchGql(BANNED_TALENTS_QUERY).catch(() => {
+              degraded = true;
+              return null;
+            });
 
-        const externalCohortLabels = new Map<string, string>();
-        if (cohortLabelsJson && !cohortLabelsJson.errors && Array.isArray(cohortLabelsJson.data?.event_user)) {
-          for (const row of cohortLabelsJson.data.event_user) {
-            const key = normalizeTalentLogin(row?.userLogin);
-            if (!key || externalCohortLabels.has(key)) continue;
-            const label = extractGraphqlCohortLabel(row);
-            if (label) {
-              externalCohortLabels.set(key, label);
+            // Chain Go participants directly onto Go events so it overlaps with
+            // TALENTS_QUERY / labels / banned instead of waiting for Promise.all.
+            const goCohortPromise = (async () => {
+              const goEventsJson = await fetchGql(GO_SELECTION_EVENTS_QUERY, {
+                paths: [...GO_SELECTION_PATHS],
+              }).catch(() => {
+                degraded = true;
+                return null;
+              });
+
+              if (!goEventsJson || goEventsJson.errors || !Array.isArray(goEventsJson.data?.event)) {
+                degraded = true;
+                return new Map<string, string>();
+              }
+
+              const goEvents: GoSelectionEvent[] = goEventsJson.data.event;
+              const goEventIds = goEvents
+                .map((ev) => ev?.id)
+                .filter((id): id is number => typeof id === "number" && Number.isFinite(id));
+
+              if (goEventIds.length === 0) {
+                return new Map<string, string>();
+              }
+
+              const goParticipantsJson = await fetchGql(GO_SELECTION_PARTICIPANTS_QUERY, {
+                eventIds: goEventIds,
+              }).catch(() => {
+                degraded = true;
+                return null;
+              });
+
+              if (
+                !goParticipantsJson ||
+                goParticipantsJson.errors ||
+                !Array.isArray(goParticipantsJson.data?.event_user)
+              ) {
+                degraded = true;
+                return new Map<string, string>();
+              }
+
+              const goParticipants: GoSelectionParticipant[] = goParticipantsJson.data.event_user;
+              return goParticipants.length > 0
+                ? resolveGoCohortByLogin(goEvents, goParticipants)
+                : new Map<string, string>();
+            })();
+
+            const [talentsJson, cohortLabelsJson, goCohortLabels, bannedTalentsJson] =
+              await Promise.all([
+                talentsPromise,
+                cohortLabelsPromise,
+                goCohortPromise,
+                bannedTalentsPromise,
+              ]);
+
+            if (talentsJson.errors) {
+              throw new Error(talentsJson.errors[0]?.message || "GraphQL Error");
             }
-          }
-        }
 
-        // Dynamic Go selection piscine split (Cohort 6 vs Cohort 7 vs Cohort 8+).
-        let goCohortLabels = new Map<string, string>();
-        const goEvents: GoSelectionEvent[] =
-          goEventsJson && !goEventsJson.errors && Array.isArray(goEventsJson.data?.event)
-            ? goEventsJson.data.event
-            : [];
-        const goEventIds = goEvents
-          .map((ev) => ev?.id)
-          .filter((id): id is number => typeof id === "number" && Number.isFinite(id));
+            const externalCohortLabels = new Map<string, string>();
+            if (cohortLabelsJson && !cohortLabelsJson.errors && Array.isArray(cohortLabelsJson.data?.event_user)) {
+              for (const row of cohortLabelsJson.data.event_user) {
+                const key = normalizeTalentLogin(row?.userLogin);
+                if (!key || externalCohortLabels.has(key)) continue;
+                const label = extractGraphqlCohortLabel(row);
+                if (label) {
+                  externalCohortLabels.set(key, label);
+                }
+              }
+            } else if (cohortLabelsJson?.errors) {
+              degraded = true;
+            }
 
-        if (goEventIds.length > 0) {
-          const goParticipantsJson = await fetchGql(GO_SELECTION_PARTICIPANTS_QUERY, {
-            eventIds: goEventIds,
-          }).catch(() => null);
-          const goParticipants: GoSelectionParticipant[] =
-            goParticipantsJson &&
-            !goParticipantsJson.errors &&
-            Array.isArray(goParticipantsJson.data?.event_user)
-              ? goParticipantsJson.data.event_user
+            if (bannedTalentsJson?.errors) {
+              degraded = true;
+            }
+
+            const rawUsers = Array.isArray(talentsJson.data?.event_user)
+              ? talentsJson.data.event_user
               : [];
-          if (goParticipants.length > 0) {
-            goCohortLabels = resolveGoCohortByLogin(goEvents, goParticipants);
-          }
-        }
 
-        const rawUsers = Array.isArray(talentsJson.data?.event_user)
-          ? talentsJson.data.event_user
-          : [];
+            const bannedLogins =
+              bannedTalentsJson &&
+              !bannedTalentsJson.errors &&
+              Array.isArray(bannedTalentsJson.data?.user_public_view)
+                ? extractBannedTalentLogins(bannedTalentsJson.data.user_public_view)
+                : undefined;
 
-        const bannedLogins =
-          bannedTalentsJson &&
-          !bannedTalentsJson.errors &&
-          Array.isArray(bannedTalentsJson.data?.user_public_view)
-            ? extractBannedTalentLogins(bannedTalentsJson.data.user_public_view)
-            : undefined;
+            const parsedTalents = normalizeAndClassifyTalents(
+              rawUsers,
+              externalCohortLabels,
+              goCohortLabels,
+              bannedLogins
+            );
 
-        const parsedTalents = normalizeAndClassifyTalents(
-          rawUsers,
-          externalCohortLabels,
-          goCohortLabels,
-          bannedLogins
+            return { data: parsedTalents, degraded };
+          },
+          { forceRefresh }
         );
 
-        talentsMemoryCache = { token, data: parsedTalents, expiresAt: Date.now() + TALENTS_CACHE_TTL_MS };
         if (!cancelled) {
-          setTalents(parsedTalents);
+          setTalents(result.data);
         }
       } catch (err: any) {
         if (cancelled) return;
         console.error("Fetch Talents Error:", err);
-        setError(err.message || "An unexpected error occurred while fetching talents");
+        setError(err?.message || "An unexpected error occurred while fetching talents");
       } finally {
         if (!cancelled) {
           setLoading(false);
@@ -252,7 +329,7 @@ function TalentsPage() {
     return () => {
       cancelled = true;
     };
-  }, []);
+  }, [reloadNonce]);
 
   const cohortNames = useMemo(() => getSortedCohortNames(talents), [talents]);
 
@@ -266,30 +343,22 @@ function TalentsPage() {
     return map;
   }, [cohortSummaries]);
 
+  const talentsByCohort = useMemo(() => buildTalentsByCohortMap(talents), [talents]);
+
   const filteredTalents = useMemo(() => {
-    let result = talents;
+    const bucket = talentsByCohort.get(selectedCohort) ?? [];
+    const trimmed = searchQuery.trim();
+    if (!trimmed) return bucket;
 
-    if (selectedCohort !== "All") {
-      result = result.filter(t => t.cohort === selectedCohort);
-    }
-
-    result = result.map((t, index) => ({
-      ...t,
-      displayRank: index + 1
-    }));
-
-    if (searchQuery.trim()) {
-      const searchLower = searchQuery.toLowerCase();
-      result = result.filter(t => 
+    const searchLower = trimmed.toLowerCase();
+    return bucket.filter(
+      (t) =>
         t.login.toLowerCase().includes(searchLower) ||
         t.userName.toLowerCase().includes(searchLower) ||
         t.firstName.toLowerCase().includes(searchLower) ||
         t.lastName.toLowerCase().includes(searchLower)
-      );
-    }
-
-    return result;
-  }, [talents, searchQuery, selectedCohort]);
+    );
+  }, [talentsByCohort, searchQuery, selectedCohort]);
 
   const activeStats = useMemo(() => {
     if (selectedCohort !== "All") {
@@ -365,7 +434,7 @@ function TalentsPage() {
                   className={`px-5 py-2.5 rounded-full text-sm font-semibold transition-all duration-300 whitespace-nowrap ${
                     selectedCohort === cohort
                       ? "bg-[#3b82f6] text-white shadow-[0_0_15px_rgba(59,130,246,0.4)] border border-[#3b82f6]"
-                      : "bg-white/60 dark:bg-slate-800/60 backdrop-blur-xl border border-slate-300 dark:border-slate-700 text-slate-700 dark:text-slate-300 hover:bg-white dark:hover:bg-slate-700 hover:border-[#3b82f6]/50"
+                      : "bg-white/75 dark:bg-slate-800/75 border border-slate-300 dark:border-slate-700 text-slate-700 dark:text-slate-300 hover:bg-white dark:hover:bg-slate-700 hover:border-[#3b82f6]/50"
                   }`}
                 >
                   {cohort === "All" ? `All Cohorts (${count})` : `${cohort} (${count})`}
@@ -386,7 +455,7 @@ function TalentsPage() {
             value={searchQuery}
             onChange={(e) => setSearchQuery(e.target.value)}
             placeholder="Search by username, first name or last name..."
-            className="w-full bg-white/50 dark:bg-slate-900/50 backdrop-blur-xl border border-slate-300 dark:border-slate-700 rounded-full py-3.5 pl-12 pr-6 text-sm text-foreground outline-none transition-all duration-300 focus:border-purple-500/60 dark:focus:border-purple-500/60 focus:shadow-[0_0_20px_rgba(162,155,254,0.15)] placeholder:text-slate-400 dark:placeholder:text-slate-500"
+            className="w-full bg-white/70 dark:bg-slate-900/70 border border-slate-300 dark:border-slate-700 rounded-full py-3.5 pl-12 pr-6 text-sm text-foreground outline-none transition-all duration-300 focus:border-purple-500/60 dark:focus:border-purple-500/60 focus:shadow-[0_0_20px_rgba(162,155,254,0.15)] placeholder:text-slate-400 dark:placeholder:text-slate-500"
           />
           {searchQuery && (
             <span className="absolute right-5 top-1/2 -translate-y-1/2 text-xs px-2 py-0.5 rounded-full bg-purple-500/10 text-purple-500 font-medium">
@@ -397,7 +466,15 @@ function TalentsPage() {
       </div>
 
       {error ? (
-        <EmptyState title="Error Loading Talents" description={error} icon={Users} />
+        <EmptyState title="Error Loading Talents" description={error} icon={Users}>
+          <button
+            type="button"
+            onClick={() => setReloadNonce((n) => n + 1)}
+            className="px-5 py-2 rounded-full text-sm font-semibold bg-[#3b82f6] text-white border border-[#3b82f6] hover:bg-[#2563eb] transition-colors"
+          >
+            Retry
+          </button>
+        </EmptyState>
       ) : loading ? (
         <div className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-3 lg:grid-cols-4 gap-4">
           {[...Array(8)].map((_, i) => (
@@ -405,16 +482,11 @@ function TalentsPage() {
           ))}
         </div>
       ) : filteredTalents.length > 0 ? (
-        <motion.div
-          className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-3 lg:grid-cols-4 gap-4"
-          initial="hidden"
-          animate="visible"
-          variants={{ hidden: {}, visible: { transition: { staggerChildren: 0.04 } } }}
-        >
+        <div className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-3 lg:grid-cols-4 gap-4">
           {filteredTalents.map((talent) => (
-            <TalentCard key={talent.login} talent={talent} />
+            <TalentCard key={`${selectedCohort}:${talent.login}`} talent={talent} />
           ))}
-        </motion.div>
+        </div>
       ) : (
         <EmptyState
           title="No talents found"
@@ -454,14 +526,16 @@ function TalentCard({ talent }: { talent: NormalizedTalent }) {
 
   return (
     <motion.div
-      variants={{ hidden: { opacity: 0, y: 20 }, visible: { opacity: 1, y: 0 } }}
+      initial={{ opacity: 0, y: 12 }}
+      animate={{ opacity: 1, y: 0 }}
+      transition={{ duration: 0.16, ease: "easeOut" }}
     >
       <Link
         to={`/profile/${talent.login}`}
         className="block no-underline"
       >
         <div
-          className={`group relative flex flex-col items-center text-center p-4 bg-white/20 dark:bg-slate-800/20 backdrop-blur-xl border border-white/40 dark:border-slate-700/50 rounded-3xl hover:-translate-y-2 hover:shadow-2xl hover:bg-white/30 dark:hover:bg-slate-800/40 transition-all duration-300 h-full max-w-[260px] mx-auto w-full ${extraCardStyle}`}
+          className={`group relative flex flex-col items-center text-center p-4 bg-white/55 dark:bg-slate-800/50 border border-white/60 dark:border-slate-700/60 rounded-3xl hover:-translate-y-2 hover:shadow-2xl hover:bg-white/70 dark:hover:bg-slate-800/65 transition-all duration-300 h-full max-w-[260px] mx-auto w-full ${extraCardStyle}`}
         >
           {/* Rank Badge */}
           {talent.displayRank && (
