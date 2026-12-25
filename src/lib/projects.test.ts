@@ -16,6 +16,11 @@ import {
   sortProjectsByRelevance,
   toGithubWebUrl,
   validateProjectsUrlTemplate,
+  ZONE01_CONTENT_ORIGIN,
+  buildSafeZone01ContentUrl,
+  extractMarkdownHeadingSections,
+  formatAuditDelay,
+  resolveZone01RelativeUrl,
   type ProjectSummaryItem,
 } from "./projects";
 
@@ -207,4 +212,72 @@ test("normalizeProjectSlug and formatting helpers behave predictably", () => {
   assert.equal(formatProjectXp(2_500_000), "2.50 MB");
   assert.equal(formatProjectGrade(1), "1.0");
   assert.equal(formatProjectGrade(null), "—");
+  assert.equal(formatAuditDelay(7200), "2h");
+  assert.equal(formatAuditDelay(5400), "1h 30m");
+  assert.equal(formatAuditDelay(900), "15m");
+  assert.equal(formatAuditDelay(null), "—");
 });
+
+test("buildSafeZone01ContentUrl enforces /api/content/ prefix and blocks traversal or external origins", () => {
+  assert.equal(
+    buildSafeZone01ContentUrl(
+      "/api/content/root/01-edu_module/content/real-time-forum-typing-in-progress/README.md"
+    ),
+    `${ZONE01_CONTENT_ORIGIN}/api/content/root/01-edu_module/content/real-time-forum-typing-in-progress/README.md`
+  );
+  assert.equal(buildSafeZone01ContentUrl("https://raw.githubusercontent.com/01-edu/public/README.md"), null);
+  assert.equal(buildSafeZone01ContentUrl("/api/content/../../etc/passwd"), null);
+  assert.equal(buildSafeZone01ContentUrl("/api/auth/signin"), null);
+  assert.equal(buildSafeZone01ContentUrl("/api/content\\evil"), null);
+});
+
+test("resolveZone01RelativeUrl resolves relative assets against Zone01 and keeps https links untouched", () => {
+  const base =
+    "https://learn.zone01oujda.ma/api/content/root/01-edu_module/content/real-time-forum-typing-in-progress/README.md";
+  assert.equal(
+    resolveZone01RelativeUrl("./diagram.png", base),
+    "https://learn.zone01oujda.ma/api/content/root/01-edu_module/content/real-time-forum-typing-in-progress/diagram.png"
+  );
+  assert.equal(
+    resolveZone01RelativeUrl("../shared/logo.svg", base),
+    "https://learn.zone01oujda.ma/api/content/root/01-edu_module/content/shared/logo.svg"
+  );
+  assert.equal(
+    resolveZone01RelativeUrl("https://developer.mozilla.org/en-US/", base),
+    "https://developer.mozilla.org/en-US/"
+  );
+  assert.equal(resolveZone01RelativeUrl("#instructions", base), "#instructions");
+  assert.equal(resolveZone01RelativeUrl("javascript:alert(1)", base), null);
+});
+
+test("extractMarkdownHeadingSections slices h2 and h3 sections cleanly while ignoring fenced headings", () => {
+  const md = [
+    "# Title",
+    "",
+    "## Overview",
+    "Intro text.",
+    "",
+    "```bash",
+    "## not a heading",
+    "```",
+    "",
+    "### Requirements",
+    "- Item A",
+    "- Item B",
+    "",
+    "## Bonus",
+    "Extra credit.",
+  ].join("\n");
+
+  const sections = extractMarkdownHeadingSections(md);
+  assert.equal(sections.length, 3);
+  assert.equal(sections[0].headingText, "Overview");
+  assert.match(sections[0].rawMarkdown, /Intro text\./);
+  assert.match(sections[0].rawMarkdown, /### Requirements/);
+  assert.doesNotMatch(sections[0].rawMarkdown, /## Bonus/);
+  assert.equal(sections[1].headingText, "Requirements");
+  assert.match(sections[1].rawMarkdown, /- Item B/);
+  assert.equal(sections[2].headingText, "Bonus");
+  assert.equal(sections[2].rawMarkdown, "## Bonus\nExtra credit.");
+});
+

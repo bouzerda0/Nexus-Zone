@@ -12,6 +12,8 @@ import { Avatar, AvatarFallback, AvatarImage } from "@/components/ui/avatar";
 import SquadCard, { type SquadPost } from "@/components/SquadCard";
 import {
   buildProfileLookup,
+  collectGroupLogins,
+  expandLoginCaseVariants,
   findMissingProfileLogins,
   normalizeLogin,
   resolveSquadLeaderAndMembers,
@@ -118,7 +120,7 @@ export default function Squads() {
           { login: currentUser }
         ) : Promise.resolve({ data: { progress: [] } });
 
-        const [recentRes, myRes, avatarRes, progressRes] = await Promise.all([
+        const [recentRes, myRes, progressRes] = await Promise.all([
           fetchGQL(`
             query GetRecent {
               group(where: { object: { type: { _eq: "project" } } }, limit: 100, order_by: { createdAt: desc }) {
@@ -127,34 +129,11 @@ export default function Squads() {
             }
           `),
           fetchMine,
-          fetchGQL(`
-            query GetAvatars {
-              event_user {
-                userLogin
-                publicUser { avatarUrl firstName lastName }
-              }
-            }
-          `),
-          fetchProgress
+          fetchProgress,
         ]);
 
         if (recentRes.errors) throw new Error(recentRes.errors[0]?.message || "GraphQL Error in Recent Projects");
         if (myRes.errors) throw new Error(myRes.errors[0]?.message || "GraphQL Error in My Projects");
-        if (avatarRes.errors) throw new Error(avatarRes.errors[0]?.message || "GraphQL Error in Avatars");
-
-        const profileEntries: Array<{
-          login?: string | null;
-          avatarUrl?: string | null;
-          firstName?: string | null;
-          lastName?: string | null;
-        }> = (avatarRes.data?.event_user || []).map((eu: any) => ({
-          login: eu.userLogin,
-          avatarUrl: eu.publicUser?.avatarUrl,
-          firstName: eu.publicUser?.firstName,
-          lastName: eu.publicUser?.lastName,
-        }));
-
-        const profileMap = buildProfileLookup(profileEntries);
 
         const userProgressMap: Record<string, number> = {};
         progressRes?.data?.progress?.forEach((p: any) => {
@@ -170,7 +149,7 @@ export default function Squads() {
         let uniqueGroups = Array.from(
           new Map(combinedGroups.map((item: any) => [item.id, item])).values()
         ) as any[];
-        
+
         // 1. Filter out "piscine" and "quest-08-project" projects
         uniqueGroups = uniqueGroups.filter((item: any) => {
           const name = item.object?.name?.toLowerCase() || "";
@@ -205,13 +184,23 @@ export default function Squads() {
           return true; // Keep all non-user groups for the "All Squads" feed normally
         });
 
-        // Batch-fetch missing leader/member profiles from user_public_view
-        const missingLogins = findMissingProfileLogins(uniqueGroups, profileMap);
-        if (missingLogins.length > 0) {
+        // Collect all leader/member logins and batch-fetch profiles with case variants
+        const profileEntries: Array<{
+          login?: string | null;
+          avatarUrl?: string | null;
+          firstName?: string | null;
+          lastName?: string | null;
+        }> = [];
+
+        const allGroupLogins = expandLoginCaseVariants(collectGroupLogins(uniqueGroups));
+        const BATCH_SIZE = 200;
+
+        for (let i = 0; i < allGroupLogins.length; i += BATCH_SIZE) {
+          const batch = allGroupLogins.slice(i, i + BATCH_SIZE);
           try {
             const pvRes = await fetchGQL(
               `
-              query GetMissingLeaderProfiles($logins: [String!]!) {
+              query GetLeaderProfiles($logins: [String!]!) {
                 user_public_view(where: { login: { _in: $logins } }) {
                   login
                   firstName
@@ -220,19 +209,52 @@ export default function Squads() {
                 }
               }
               `,
-              { logins: missingLogins }
+              { logins: batch }
             );
             if (!pvRes.errors && Array.isArray(pvRes.data?.user_public_view)) {
-              const merged = buildProfileLookup([
-                ...profileEntries,
-                ...pvRes.data.user_public_view,
-              ]);
-              for (const [k, v] of merged.entries()) {
-                profileMap.set(k, v);
-              }
+              profileEntries.push(...pvRes.data.user_public_view);
             }
           } catch {
-            // Non-blocking: fall back to initials if user_public_view is unavailable
+            // Non-blocking: fall back to scoped event_user query below
+          }
+        }
+
+        const profileMap = buildProfileLookup(profileEntries);
+
+        // Fallback scoped event_user query for any leaders/members still missing profiles or avatars
+        const missingLogins = expandLoginCaseVariants(
+          findMissingProfileLogins(uniqueGroups, profileMap)
+        );
+        if (missingLogins.length > 0) {
+          for (let i = 0; i < missingLogins.length; i += BATCH_SIZE) {
+            const batch = missingLogins.slice(i, i + BATCH_SIZE);
+            try {
+              const euRes = await fetchGQL(
+                `
+                query GetMissingEventUserProfiles($logins: [String!]!) {
+                  event_user(where: { userLogin: { _in: $logins } }, limit: 1000) {
+                    userLogin
+                    publicUser { avatarUrl firstName lastName }
+                  }
+                }
+                `,
+                { logins: batch }
+              );
+              if (!euRes.errors && Array.isArray(euRes.data?.event_user)) {
+                const fallbackRows = euRes.data.event_user.map((eu: any) => ({
+                  login: eu.userLogin,
+                  avatarUrl: eu.publicUser?.avatarUrl,
+                  firstName: eu.publicUser?.firstName,
+                  lastName: eu.publicUser?.lastName,
+                }));
+                const merged = buildProfileLookup([...profileEntries, ...fallbackRows]);
+                for (const [k, v] of merged.entries()) {
+                  profileMap.set(k, v);
+                }
+              }
+            } catch {
+              // Non-blocking: SquadCard gracefully falls back to initials
+            }
           }
         }
 
@@ -352,12 +374,12 @@ export default function Squads() {
       <div className="max-w-7xl mx-auto mb-8 flex flex-col md:flex-row md:items-center md:justify-between gap-4">
         <div>
           <div className="flex items-center gap-2 mb-2">
-            <span className="flex items-center px-2.5 py-0.5 rounded-full text-[10px] sm:text-xs font-semibold tracking-wider bg-red-500/10 border border-red-500/20 text-red-400 shadow-[0_0_10px_-3px_rgba(239,68,68,0.3)]">
+            <span className="flex items-center px-2.5 py-0.5 rounded-full text-[10px] sm:text-xs font-semibold tracking-wider bg-purple-500/10 border border-purple-500/20 text-purple-400 shadow-[0_0_10px_-3px_rgba(168,85,247,0.3)]">
               TEAM MATCHMAKING
             </span>
           </div>
           <h1 className="text-3xl font-extrabold tracking-tight text-slate-900 dark:text-white flex items-center gap-2">
-            <UserPlus className="w-8 h-8 text-red-500" />
+            <UserPlus className="w-8 h-8 text-purple-500" />
             Nexus Squads
           </h1>
           <p className="text-sm text-slate-500 dark:text-slate-400 mt-1">
@@ -385,7 +407,7 @@ export default function Squads() {
             placeholder="Search projects (e.g., forum, math-skills)..."
             value={searchQuery}
             onChange={(e) => setSearchQuery(e.target.value)}
-            className="w-full pl-10 pr-4 py-2.5 bg-white dark:bg-slate-900/50 border border-slate-200 dark:border-white/10 rounded-xl text-sm text-slate-900 dark:text-white placeholder-slate-400 focus:outline-none focus:border-red-500/50 focus:ring-1 focus:ring-red-500/50 transition-all shadow-inner"
+            className="w-full pl-10 pr-4 py-2.5 bg-white dark:bg-slate-900/50 border border-slate-200 dark:border-white/10 rounded-xl text-sm text-slate-900 dark:text-white placeholder-slate-400 focus:outline-none focus:border-purple-500/50 focus:ring-1 focus:ring-purple-500/50 transition-all shadow-inner"
           />
         </div>
 
@@ -399,7 +421,7 @@ export default function Squads() {
                 onClick={() => setStatusFilter(status)}
                 className={`whitespace-nowrap px-5 py-2.5 rounded-xl text-sm font-semibold transition-all duration-300 border ${
                   statusFilter === status
-                    ? "bg-red-500/10 text-red-500 dark:text-red-400 border-red-500/30 shadow-[0_0_15px_rgba(239,68,68,0.1)]"
+                    ? "bg-purple-500/10 text-purple-500 dark:text-purple-400 border-purple-500/30 shadow-[0_0_15px_rgba(168,85,247,0.1)]"
                     : "bg-transparent text-slate-600 dark:text-slate-400 border-slate-200 dark:border-white/5 hover:bg-slate-100 dark:hover:bg-slate-800 hover:text-slate-900 dark:hover:text-white"
                 }`}
               >
@@ -412,13 +434,13 @@ export default function Squads() {
           <div className="relative flex-shrink-0 w-full sm:w-48" ref={langRef}>
             <button
               onClick={() => setIsLangOpen(!isLangOpen)}
-              className="w-full flex items-center justify-between px-4 py-2.5 bg-white dark:bg-slate-900/50 border border-slate-200 dark:border-white/10 rounded-xl text-sm font-semibold text-slate-700 dark:text-slate-300 hover:bg-slate-50 dark:hover:bg-slate-800 transition-all duration-300 shadow-sm focus:outline-none focus:border-red-500/50 focus:ring-1 focus:ring-red-500/50"
+              className="w-full flex items-center justify-between px-4 py-2.5 bg-white dark:bg-slate-900/50 border border-slate-200 dark:border-white/10 rounded-xl text-sm font-semibold text-slate-700 dark:text-slate-300 hover:bg-slate-50 dark:hover:bg-slate-800 transition-all duration-300 shadow-sm focus:outline-none focus:border-purple-500/50 focus:ring-1 focus:ring-purple-500/50"
             >
               <div className="flex items-center gap-2">
-                <Code2 className="w-4 h-4 text-red-500" />
+                <Code2 className="w-4 h-4 text-purple-500" />
                 <span className="truncate">{languageFilter === "All" ? "All Languages" : languageFilter}</span>
               </div>
-              <ChevronDown className={`w-4 h-4 transition-transform duration-300 flex-shrink-0 ${isLangOpen ? "rotate-180 text-red-500" : "text-slate-400"}`} />
+              <ChevronDown className={`w-4 h-4 transition-transform duration-300 flex-shrink-0 ${isLangOpen ? "rotate-180 text-purple-500" : "text-slate-400"}`} />
             </button>
             
             <AnimatePresence>
@@ -440,7 +462,7 @@ export default function Squads() {
                         }}
                         className={`w-full flex items-center justify-between px-3 py-2.5 rounded-lg text-sm font-medium transition-all duration-200 mb-0.5 last:mb-0 ${
                           languageFilter === lang 
-                            ? "bg-red-50 dark:bg-red-500/10 text-red-600 dark:text-red-400" 
+                            ? "bg-purple-50 dark:bg-purple-500/10 text-purple-600 dark:text-purple-400" 
                             : "text-slate-600 dark:text-slate-400 hover:bg-slate-100 dark:hover:bg-slate-800 hover:text-slate-900 dark:hover:text-white"
                         }`}
                       >
@@ -466,7 +488,7 @@ export default function Squads() {
           </div>
         ) : boardLoading && (squads.length === 0) ? (
           <div className="flex flex-col items-center justify-center py-20 gap-4">
-            <Loader2 className="w-10 h-10 animate-spin text-red-500" />
+            <Loader2 className="w-10 h-10 animate-spin text-purple-500" />
             <p className="text-sm text-slate-500 dark:text-slate-400 font-medium">Scanning Nexus boards...</p>
           </div>
         ) : squads.length === 0 || filteredPosts.length === 0 ? (

@@ -17,6 +17,103 @@ export const VERIFIED_INTAKE_MONTH_TO_COHORT: Readonly<Record<string, string>> =
 const LAST_VERIFIED_INTAKE_MONTH = "2025-11";
 const LAST_VERIFIED_COHORT_NUMBER = 6;
 const MIN_POST_C6_CLUSTER_SIZE = 5;
+const MIN_GO_EDITION_DURATION_MS = 24 * 60 * 60 * 1000;
+
+export const GO_SELECTION_PATHS = [
+  "/oujda/piscine-go",
+  "/oujda/piscine-go-oujda",
+] as const;
+
+export interface GoSelectionEvent {
+  id: number;
+  path?: string | null;
+  startAt?: string | null;
+  endAt?: string | null;
+}
+
+export interface GoSelectionParticipant {
+  eventId: number;
+  userLogin?: string | null;
+}
+
+export function buildGoCohortEditionMap(
+  events: Array<GoSelectionEvent | null | undefined>
+): Map<number, { cohort: string; startAtMs: number }> {
+  const validEvents: Array<{ id: number; startAtMs: number }> = [];
+  const seenIds = new Set<number>();
+
+  for (const ev of events) {
+    if (!ev || typeof ev.id !== "number" || !Number.isFinite(ev.id)) continue;
+    if (seenIds.has(ev.id)) continue;
+    const rawPath = (ev.path ?? "").trim().toLowerCase();
+    if (!GO_SELECTION_PATHS.some((p) => rawPath === p)) continue;
+
+    const startAtMs = ev.startAt ? Date.parse(ev.startAt) : NaN;
+    if (!Number.isFinite(startAtMs)) continue;
+
+    if (ev.endAt) {
+      const endAtMs = Date.parse(ev.endAt);
+      if (Number.isFinite(endAtMs) && endAtMs - startAtMs < MIN_GO_EDITION_DURATION_MS) {
+        continue;
+      }
+    }
+
+    seenIds.add(ev.id);
+    validEvents.push({ id: ev.id, startAtMs });
+  }
+
+  validEvents.sort((a, b) => {
+    if (a.startAtMs !== b.startAtMs) return a.startAtMs - b.startAtMs;
+    return a.id - b.id;
+  });
+
+  const map = new Map<number, { cohort: string; startAtMs: number }>();
+  validEvents.forEach((ev, idx) => {
+    const cohortNumber = idx <= 1 ? 1 : idx;
+    map.set(ev.id, { cohort: `Cohort ${cohortNumber}`, startAtMs: ev.startAtMs });
+  });
+  return map;
+}
+
+export function resolveGoCohortByLogin(
+  events: Array<GoSelectionEvent | null | undefined>,
+  participants: Array<GoSelectionParticipant | null | undefined>,
+  nowMs: number = Date.now()
+): Map<string, string> {
+  const editionMap = buildGoCohortEditionMap(events);
+  const chosenByLogin = new Map<string, { cohort: string; startAtMs: number; eventId: number }>();
+
+  for (const row of participants) {
+    if (!row || typeof row.eventId !== "number") continue;
+    const edition = editionMap.get(row.eventId);
+    if (!edition) continue;
+    // Never assign students based on future unstarted editions.
+    if (edition.startAtMs > nowMs) continue;
+
+    const key = normalizeTalentLogin(row.userLogin);
+    if (!key) continue;
+
+    const existing = chosenByLogin.get(key);
+    // Deterministic retaker rule: assign to the latest started Go selection edition.
+    if (
+      !existing ||
+      edition.startAtMs > existing.startAtMs ||
+      (edition.startAtMs === existing.startAtMs && row.eventId > existing.eventId)
+    ) {
+      chosenByLogin.set(key, {
+        cohort: edition.cohort,
+        startAtMs: edition.startAtMs,
+        eventId: row.eventId,
+      });
+    }
+  }
+
+  const result = new Map<string, string>();
+  for (const [key, entry] of chosenByLogin.entries()) {
+    result.set(key, entry.cohort);
+  }
+  return result;
+}
 
 export interface RawCohortTalentRecord {
   userLogin?: string | null;
@@ -34,7 +131,47 @@ export interface RawCohortTalentRecord {
     avatarUrl?: string | null;
     firstName?: string | null;
     lastName?: string | null;
+    canAccessPlatform?: boolean | null;
+    isBanned?: boolean | null;
+    banned?: boolean | null;
   } | null;
+}
+
+export interface TalentAccessRecord {
+  login?: string | null;
+  userLogin?: string | null;
+  canAccessPlatform?: boolean | null;
+  isBanned?: boolean | null;
+  banned?: boolean | null;
+}
+
+export function isBannedTalentRecord(row: {
+  publicUser?: {
+    canAccessPlatform?: boolean | null;
+    isBanned?: boolean | null;
+    banned?: boolean | null;
+  } | null;
+} | null | undefined): boolean {
+  const pub = row?.publicUser;
+  if (!pub) return false;
+  return pub.canAccessPlatform === false || pub.isBanned === true || pub.banned === true;
+}
+
+export function extractBannedTalentLogins(
+  rows: Array<TalentAccessRecord | null | undefined>
+): Set<string> {
+  const banned = new Set<string>();
+  for (const row of rows) {
+    if (!row) continue;
+    const isBanned =
+      row.canAccessPlatform === false || row.isBanned === true || row.banned === true;
+    if (!isBanned) continue;
+    const key = normalizeTalentLogin(row.login ?? row.userLogin);
+    if (key) {
+      banned.add(key);
+    }
+  }
+  return banned;
 }
 
 export interface NormalizedTalent {
@@ -213,8 +350,18 @@ export function compareCohortNames(a: string, b: string): number {
 
 export function normalizeAndClassifyTalents(
   rawUsers: Array<RawCohortTalentRecord | null | undefined>,
-  externalCohortLabels?: Map<string, string>
+  externalCohortLabels?: Map<string, string>,
+  goCohortLabels?: Map<string, string>,
+  bannedLogins?: ReadonlySet<string>
 ): NormalizedTalent[] {
+  const normalizedBanned = new Set<string>();
+  if (bannedLogins) {
+    for (const login of bannedLogins) {
+      const key = normalizeTalentLogin(login);
+      if (key) normalizedBanned.add(key);
+    }
+  }
+
   const deduped = new Map<
     string,
     {
@@ -235,6 +382,7 @@ export function normalizeAndClassifyTalents(
     const login = current.userLogin.trim();
     const key = normalizeTalentLogin(login);
     if (!key) continue;
+    if (normalizedBanned.has(key) || isBannedTalentRecord(current)) continue;
 
     const level = Number(current.level) || 0;
     const auditRatio = Number(current.userAuditRatio) || 0;
@@ -245,6 +393,7 @@ export function normalizeAndClassifyTalents(
     const lastName = current.publicUser?.lastName?.trim() || "";
     const explicitCohort =
       extractGraphqlCohortLabel(current) ||
+      normalizeCohortLabel(goCohortLabels?.get(key)) ||
       normalizeCohortLabel(externalCohortLabels?.get(key)) ||
       null;
 

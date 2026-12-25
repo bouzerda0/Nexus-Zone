@@ -100,21 +100,57 @@ export function useAuth(options?: UseAuthOptions) {
   const queryClient = useQueryClient();
 
   const token = localStorage.getItem("jwt");
-  const isAuthenticated = !!token;
+  const [cookieUser, setCookieUser] = useState<{ id: number | string; login: string } | null>(null);
+  const [checkingCookie, setCheckingCookie] = useState<boolean>(!token);
+
+  useEffect(() => {
+    if (token) {
+      setCheckingCookie(false);
+      return;
+    }
+    let cancelled = false;
+    void fetch("/api/auth/me", { credentials: "include", cache: "no-store" })
+      .then(async (res) => {
+        if (cancelled) return;
+        if (res.ok) {
+          const data = (await res.json()) as { login?: string; intraId?: number };
+          setCookieUser({
+            id: data.intraId ?? -1,
+            login: data.login || "user",
+          });
+        } else {
+          setCookieUser(null);
+        }
+      })
+      .catch(() => {
+        if (!cancelled) setCookieUser(null);
+      })
+      .finally(() => {
+        if (!cancelled) setCheckingCookie(false);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [token]);
 
   // Decode a minimal user from the JWT payload (no network call needed)
   const jwtUser = useMemo(() => {
-    if (!token) return null;
+    if (!token) return cookieUser;
     try {
-      const payload = JSON.parse(atob(token.split(".")[1]));
+      const segment = token.split(".")[1] || "";
+      const normalized = segment.replace(/-/g, "+").replace(/_/g, "/");
+      const padded = normalized + "=".repeat((4 - (normalized.length % 4)) % 4);
+      const payload = JSON.parse(atob(padded));
       return {
         id: payload.sub || payload.userId || -1,
         login: payload.login || payload.sub || "user",
       };
     } catch {
-      return null;
+      return cookieUser;
     }
-  }, [token]);
+  }, [token, cookieUser]);
+
+  const isAuthenticated = Boolean(token || cookieUser);
 
   // Load cached profile from memory/localStorage for instant display
   const [profile, setProfile] = useState<CachedProfile | null>(() => {
@@ -164,18 +200,26 @@ export function useAuth(options?: UseAuthOptions) {
     localStorage.removeItem("auth_token");
     localStorage.removeItem("user_profile_cache");
     queryClient.clear();
-    window.location.replace(redirectPath);
+    void fetch("/api/auth/logout", {
+      method: "POST",
+      credentials: "include",
+    })
+      .catch(() => {})
+      .finally(() => {
+        window.location.assign(redirectPath);
+      });
   }, [redirectPath, queryClient]);
 
   return useMemo(
     () => ({
       user,
       isAuthenticated,
-      isLoading: false,
+      isLoading: checkingCookie,
       error: null,
       logout,
       refresh: () => {},
     }),
-    [user, isAuthenticated, logout],
+    [user, isAuthenticated, checkingCookie, logout]
   );
 }
+

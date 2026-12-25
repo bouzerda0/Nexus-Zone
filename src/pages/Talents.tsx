@@ -6,16 +6,21 @@ import { Skeleton } from "@/components/Skeleton";
 import { EmptyState } from "@/components/EmptyState";
 import { ErrorBoundary } from "@/components/ErrorBoundary";
 import {
+  GO_SELECTION_PATHS,
   computeCohortSummaries,
+  extractBannedTalentLogins,
   extractGraphqlCohortLabel,
   getSortedCohortNames,
   normalizeAndClassifyTalents,
   normalizeTalentLogin,
+  resolveGoCohortByLogin,
+  type GoSelectionEvent,
+  type GoSelectionParticipant,
   type NormalizedTalent,
 } from "@/lib/cohorts";
 import { normalizeZone01Avatar } from "@/lib/squads";
 
-const ACCENT = "#4c1d95";
+const ACCENT = "#3b82f6";
 const GRAPHQL_ENDPOINT = "https://learn.zone01oujda.ma/api/graphql-engine/v1/graphql";
 
 const TALENTS_QUERY = `
@@ -58,6 +63,44 @@ query GetTalentCohortLabels {
         labelName
       }
     }
+  }
+}
+`;
+
+const GO_SELECTION_EVENTS_QUERY = `
+query GetGoSelectionEvents($paths: [String!]!) {
+  event(
+    where: {
+      path: { _in: $paths }
+      object: { type: { _eq: "piscine" } }
+    }
+    order_by: { startAt: asc }
+  ) {
+    id
+    path
+    startAt
+    endAt
+  }
+}
+`;
+
+const GO_SELECTION_PARTICIPANTS_QUERY = `
+query GetGoSelectionParticipants($eventIds: [Int!]!) {
+  event_user(
+    where: { eventId: { _in: $eventIds } }
+    limit: 5000
+  ) {
+    eventId
+    userLogin
+  }
+}
+`;
+
+const BANNED_TALENTS_QUERY = `
+query GetBannedTalents {
+  user_public_view(where: { canAccessPlatform: { _eq: false } }) {
+    login
+    canAccessPlatform
   }
 }
 `;
@@ -105,14 +148,14 @@ function TalentsPage() {
       };
     }
 
-    const fetchGql = async (query: string) => {
+    const fetchGql = async (query: string, variables?: Record<string, unknown>) => {
       const res = await fetch(GRAPHQL_ENDPOINT, {
         method: "POST",
         headers: {
           "Content-Type": "application/json",
           Authorization: `Bearer ${token}`,
         },
-        body: JSON.stringify({ query }),
+        body: JSON.stringify(variables ? { query, variables } : { query }),
       });
       if (!res.ok) throw new Error(`HTTP error! status: ${res.status}`);
       return res.json();
@@ -124,9 +167,11 @@ function TalentsPage() {
       try {
         if (!token) throw new Error("Authentication required");
 
-        const [talentsJson, cohortLabelsJson] = await Promise.all([
+        const [talentsJson, cohortLabelsJson, goEventsJson, bannedTalentsJson] = await Promise.all([
           fetchGql(TALENTS_QUERY),
           fetchGql(TALENT_COHORT_LABELS_QUERY).catch(() => null),
+          fetchGql(GO_SELECTION_EVENTS_QUERY, { paths: [...GO_SELECTION_PATHS] }).catch(() => null),
+          fetchGql(BANNED_TALENTS_QUERY).catch(() => null),
         ]);
 
         if (talentsJson.errors) {
@@ -145,11 +190,48 @@ function TalentsPage() {
           }
         }
 
+        // Dynamic Go selection piscine split (Cohort 6 vs Cohort 7 vs Cohort 8+).
+        let goCohortLabels = new Map<string, string>();
+        const goEvents: GoSelectionEvent[] =
+          goEventsJson && !goEventsJson.errors && Array.isArray(goEventsJson.data?.event)
+            ? goEventsJson.data.event
+            : [];
+        const goEventIds = goEvents
+          .map((ev) => ev?.id)
+          .filter((id): id is number => typeof id === "number" && Number.isFinite(id));
+
+        if (goEventIds.length > 0) {
+          const goParticipantsJson = await fetchGql(GO_SELECTION_PARTICIPANTS_QUERY, {
+            eventIds: goEventIds,
+          }).catch(() => null);
+          const goParticipants: GoSelectionParticipant[] =
+            goParticipantsJson &&
+            !goParticipantsJson.errors &&
+            Array.isArray(goParticipantsJson.data?.event_user)
+              ? goParticipantsJson.data.event_user
+              : [];
+          if (goParticipants.length > 0) {
+            goCohortLabels = resolveGoCohortByLogin(goEvents, goParticipants);
+          }
+        }
+
         const rawUsers = Array.isArray(talentsJson.data?.event_user)
           ? talentsJson.data.event_user
           : [];
 
-        const parsedTalents = normalizeAndClassifyTalents(rawUsers, externalCohortLabels);
+        const bannedLogins =
+          bannedTalentsJson &&
+          !bannedTalentsJson.errors &&
+          Array.isArray(bannedTalentsJson.data?.user_public_view)
+            ? extractBannedTalentLogins(bannedTalentsJson.data.user_public_view)
+            : undefined;
+
+        const parsedTalents = normalizeAndClassifyTalents(
+          rawUsers,
+          externalCohortLabels,
+          goCohortLabels,
+          bannedLogins
+        );
 
         talentsMemoryCache = { token, data: parsedTalents, expiresAt: Date.now() + TALENTS_CACHE_TTL_MS };
         if (!cancelled) {
@@ -244,7 +326,7 @@ function TalentsPage() {
 
       <div className="mb-8 flex flex-col sm:flex-row sm:items-end sm:justify-between gap-4">
         <div>
-          <h1 className="text-4xl font-bold pl-4 !text-[#4c1d95]" style={{ borderLeft: `4px solid ${ACCENT}` }}>
+          <h1 className="text-4xl font-bold pl-4 !text-[#3b82f6]" style={{ borderLeft: `4px solid ${ACCENT}` }}>
             Talent Directory
           </h1>
           <p className="text-base mt-2" style={{ color: "hsl(var(--foreground) / 0.5)" }}>
@@ -282,8 +364,8 @@ function TalentsPage() {
                   onClick={() => setSelectedCohort(cohort)}
                   className={`px-5 py-2.5 rounded-full text-sm font-semibold transition-all duration-300 whitespace-nowrap ${
                     selectedCohort === cohort
-                      ? "bg-[#4c1d95] text-white shadow-[0_0_15px_rgba(76,29,149,0.4)] border border-[#4c1d95]"
-                      : "bg-white/60 dark:bg-slate-800/60 backdrop-blur-xl border border-slate-300 dark:border-slate-700 text-slate-700 dark:text-slate-300 hover:bg-white dark:hover:bg-slate-700 hover:border-[#4c1d95]/50"
+                      ? "bg-[#3b82f6] text-white shadow-[0_0_15px_rgba(59,130,246,0.4)] border border-[#3b82f6]"
+                      : "bg-white/60 dark:bg-slate-800/60 backdrop-blur-xl border border-slate-300 dark:border-slate-700 text-slate-700 dark:text-slate-300 hover:bg-white dark:hover:bg-slate-700 hover:border-[#3b82f6]/50"
                   }`}
                 >
                   {cohort === "All" ? `All Cohorts (${count})` : `${cohort} (${count})`}

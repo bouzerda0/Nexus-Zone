@@ -4,8 +4,10 @@ import { sql } from "drizzle-orm";
 import { users } from "../../db/schema.js";
 import { getDb } from "../queries/connection.js";
 import { env } from "../lib/env.js";
-import { verifyNexusBearerAuth } from "../lib/auth-helpers.js";
+import { getCookie } from "hono/cookie";
+import { verifyNexusBearerAuth, verifyNexusSessionCookie, NEXUS_SESSION_COOKIE_NAME } from "../lib/auth-helpers.js";
 import { looksLikeZone01IntraJwt, unsealIntraJwt } from "../lib/intra-token.js";
+import { cleanCookieToken, isJwtExpired } from "../lib/session.js";
 import {
   getProjectsSourceConfig,
   updateProjectsSourceConfig,
@@ -42,33 +44,55 @@ async function resolveProjectAuth(
 ): Promise<{ login: string; intraJwt: string | null; isAdmin: boolean } | null> {
   const authHeader = c.req.header("authorization");
   const rawToken = extractRawBearerOrIntraHeader(c);
+  const rawCookie = cleanCookieToken(getCookie(c, NEXUS_SESSION_COOKIE_NAME));
 
-  const authUser = deps?.verifyAuth
-    ? await deps.verifyAuth(authHeader)
-    : await verifyNexusBearerAuth(authHeader);
+  let authUser: { login: string } | null = null;
+  let intraJwt: string | null = null;
+
+  if (authHeader) {
+    authUser = deps?.verifyAuth
+      ? await deps.verifyAuth(authHeader)
+      : await verifyNexusBearerAuth(authHeader);
+  } else if (rawCookie) {
+    const cookieUser = await verifyNexusSessionCookie(rawCookie);
+    if (cookieUser) {
+      authUser = cookieUser;
+      if (looksLikeZone01IntraJwt(rawCookie) && !isJwtExpired(rawCookie)) {
+        intraJwt = rawCookie;
+      }
+    } else if (looksLikeZone01IntraJwt(rawCookie) && !isJwtExpired(rawCookie)) {
+      authUser = deps?.verifyAuth
+        ? await deps.verifyAuth(`Bearer ${rawCookie}`)
+        : await verifyNexusBearerAuth(`Bearer ${rawCookie}`);
+      if (authUser) {
+        intraJwt = rawCookie;
+      }
+    }
+  }
 
   if (!authUser) {
     return null;
   }
 
-  let intraJwt: string | null = null;
-  if (
-    rawToken &&
-    (looksLikeZone01IntraJwt(rawToken) ||
-      deps?.fetchProjectsDirectory ||
-      deps?.fetchProjectDetail)
-  ) {
-    intraJwt = rawToken;
-  } else if (!deps?.fetchProjectsDirectory && !deps?.fetchProjectDetail) {
-    try {
-      const db = getDb();
-      const [userRow] = await db
-        .select({ intraJwtSealed: users.intraJwtSealed })
-        .from(users)
-        .where(sql`lower(${users.login}) = ${authUser.login.trim().toLowerCase()}`);
-      intraJwt = unsealIntraJwt(userRow?.intraJwtSealed);
-    } catch {
-      intraJwt = null;
+  if (!intraJwt) {
+    if (
+      rawToken &&
+      (looksLikeZone01IntraJwt(rawToken) ||
+        deps?.fetchProjectsDirectory ||
+        deps?.fetchProjectDetail)
+    ) {
+      intraJwt = rawToken;
+    } else if (!deps?.fetchProjectsDirectory && !deps?.fetchProjectDetail) {
+      try {
+        const db = getDb();
+        const [userRow] = await db
+          .select({ intraJwtSealed: users.intraJwtSealed })
+          .from(users)
+          .where(sql`lower(${users.login}) = ${authUser.login.trim().toLowerCase()}`);
+        intraJwt = unsealIntraJwt(userRow?.intraJwtSealed);
+      } catch {
+        intraJwt = null;
+      }
     }
   }
 
@@ -118,6 +142,7 @@ export interface ProjectsRouteDeps {
   fetchProjectsDirectory?: (params: {
     intraJwt: string;
     canManageConfig: boolean;
+    knownLogin?: string;
   }) => Promise<
     | { ok: true; data: ProjectsDirectoryResponse }
     | { ok: false; status: number; stale: boolean; error: string }
@@ -196,10 +221,12 @@ export function registerProjectsHttpRoutes(
       ? await deps.fetchProjectsDirectory({
           intraJwt: auth.intraJwt,
           canManageConfig: auth.isAdmin,
+          knownLogin: auth.login,
         })
       : await fetchProjectsDirectoryFromIntra({
           intraJwt: auth.intraJwt,
           canManageConfig: auth.isAdmin,
+          knownLogin: auth.login,
         });
 
     if (!result.ok) {

@@ -2,6 +2,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import {
   buildProfileLookup,
+  expandLoginCaseVariants,
   findMissingProfileLogins,
   isSquadMemberLeader,
   normalizeZone01Avatar,
@@ -139,3 +140,11 @@ test("resolveCardLeaderLogin respects explicit captainLogin over members[0] and 
     "boardOwner"
   );
 });
+
+test("expandLoginCaseVariants deduplicates trimmed original and lowercase variants", () => {
+  assert.deepEqual(
+    expandLoginCaseVariants([" Karim ", "karim", "Alice", null, "  ", "BOB"]),
+    ["Karim", "karim", "Alice", "alice", "BOB", "bob"]
+  );
+});
+

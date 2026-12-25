@@ -68,7 +68,6 @@ export default function Header() {
             {navItems.map((item) => {
               const isActive = isNavItemActive(location.pathname, item.path);
               const isHovered = hoveredPath === item.path;
-              const isTalents = item.name === "Talents";
 
               return (
                 <li key={item.name} className="relative">
@@ -77,15 +76,15 @@ export default function Header() {
                     onMouseEnter={() => setHoveredPath(item.path)}
                     className="relative flex items-center gap-1.5 px-2.5 lg:px-3 py-1.5 rounded-full text-xs lg:text-sm font-medium transition-colors duration-300 z-10 no-underline whitespace-nowrap"
                     style={{
-                      color: isActive || isHovered ? (isTalents ? "#4c1d95" : "hsl(var(--foreground))") : "hsl(var(--foreground) / 0.5)",
-                      textShadow: isActive ? `0 0 10px ${isTalents ? "#4c1d95" : item.color}44` : "none"
+                      color: isActive || isHovered ? "hsl(var(--foreground))" : "hsl(var(--foreground) / 0.5)",
+                      textShadow: isActive ? `0 0 10px ${item.color}44` : "none"
                     }}
                   >
                     <item.icon
                       size={isActive ? 16 : 14}
-                      className={`sm:w-4 sm:h-4 transition-transform duration-300 ${isTalents && (isActive || isHovered) ? "text-[#4c1d95]" : ""}`}
+                      className="sm:w-4 sm:h-4 transition-transform duration-300"
                       style={{
-                        color: isActive || isHovered ? (isTalents ? "#4c1d95" : item.color) : "hsl(var(--foreground) / 0.3)",
+                        color: isActive || isHovered ? item.color : "hsl(var(--foreground) / 0.3)",
                         transform: isHovered ? "scale(1.1)" : "scale(1)"
                       }}
                     />
@@ -97,7 +96,7 @@ export default function Header() {
                       <motion.div
                         layoutId="nav-glow"
                         className="absolute bottom-0 left-1/2 -translate-x-1/2 w-1/2 h-[2px] rounded-full z-20"
-                        style={{ background: isTalents ? "#4c1d95" : item.color, boxShadow: `0 0 12px ${isTalents ? "#4c1d95" : item.color}` }}
+                        style={{ background: item.color, boxShadow: `0 0 12px ${item.color}` }}
                         initial={{ opacity: 0 }}
                         animate={{ opacity: 1 }}
                         exit={{ opacity: 0 }}
@@ -211,7 +210,6 @@ export default function Header() {
             <div className="flex flex-col gap-2 p-4">
               {navItems.map((item) => {
                 const isActive = isNavItemActive(location.pathname, item.path);
-                const isTalents = item.name === "Talents";
                 return (
                   <Link
                     key={item.name}
@@ -219,12 +217,12 @@ export default function Header() {
                     onClick={() => setIsMobileMenuOpen(false)}
                     className="flex items-center gap-3 px-4 py-3 rounded-xl transition-colors duration-300 no-underline"
                     style={{
-                      background: isActive ? `${isTalents ? "#4c1d95" : item.color}22` : "hsl(var(--foreground) / 0.03)",
-                      color: isActive ? (isTalents ? "#4c1d95" : item.color) : "hsl(var(--foreground) / 0.8)",
-                      border: `1px solid ${isActive ? (isTalents ? "#4c1d95" : item.color) + '44' : 'transparent'}`
+                      background: isActive ? `${item.color}22` : "hsl(var(--foreground) / 0.03)",
+                      color: isActive ? item.color : "hsl(var(--foreground) / 0.8)",
+                      border: `1px solid ${isActive ? item.color + "44" : "transparent"}`
                     }}
                   >
-                    <item.icon size={20} style={{ color: isActive ? (isTalents ? "#4c1d95" : item.color) : "inherit" }} />
+                    <item.icon size={20} style={{ color: isActive ? item.color : "inherit" }} />
                     <span className="font-semibold text-base">{item.name}</span>
                   </Link>
                 );

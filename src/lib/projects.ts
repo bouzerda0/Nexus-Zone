@@ -86,25 +86,23 @@ export interface ProjectPeerItem {
 export interface ProjectSubjectPayload {
   configured: boolean;
   found: boolean;
-  kind: "subject" | "audit";
   slug: string;
   matchedSlug: string | null;
   sourceUrl: string | null;
   rawUrl: string | null;
   attemptedUrl: string | null;
   content: string | null;
+  contentType?: string | null;
+  httpStatus?: number | null;
   fetchedAt: string | null;
   cached: boolean;
   error: string | null;
-  status?: number | null;
-  contentType?: string | null;
-  authRequired?: boolean | null;
 }
 
-export interface ProjectSubjectMeta {
+export interface ProjectAttrsMetadata {
+  language: string | null;
   subjectPath: string | null;
   auditPath: string | null;
-  language: string | null;
   requiredAuditRatio: number | null;
   auditDelaySeconds: number | null;
   preQuestions: string[];
@@ -122,6 +120,7 @@ export interface ProjectDetailPayload {
   hasStartedOrSubmitted: boolean;
   finalGrade: number | null;
   xpEarned: number;
+  metadata?: ProjectAttrsMetadata | null;
   group: {
     id: number;
     captainLogin: string;
@@ -138,7 +137,6 @@ export interface ProjectDetailPayload {
   };
   subject: ProjectSubjectPayload;
   audit?: ProjectSubjectPayload | null;
-  subjectMeta: ProjectSubjectMeta;
   canManageConfig: boolean;
 }
 
@@ -637,3 +635,163 @@ export function deriveProgrammeFromPath(rawPath: string | null | undefined, fall
 
   return { key: "general", label: "General Curriculum" };
 }
+
+export const ZONE01_CONTENT_ORIGIN = "https://learn.zone01oujda.ma";
+
+/**
+ * Validates that a subject/audit path from Zone01 Hasura `attrs` is a safe
+ * relative `/api/content/...` path (SSRF & traversal guard).
+ */
+export function buildSafeZone01ContentUrl(
+  rawPath: string | null | undefined,
+  baseOrigin = ZONE01_CONTENT_ORIGIN
+): string | null {
+  if (typeof rawPath !== "string") return null;
+  const trimmed = rawPath.trim();
+  if (!trimmed) return null;
+  if (!trimmed.startsWith("/api/content/")) return null;
+  if (
+    trimmed.includes("\\") ||
+    [...trimmed].some((ch) => {
+      const code = ch.charCodeAt(0);
+      return code <= 0x1f || code === 0x7f;
+    })
+  ) {
+    return null;
+  }
+
+  let originUrl: URL;
+  try {
+    originUrl = new URL(baseOrigin);
+    if (originUrl.protocol !== "https:" && originUrl.protocol !== "http:") {
+      return null;
+    }
+  } catch {
+    return null;
+  }
+
+  try {
+    const resolved = new URL(trimmed, originUrl.origin);
+    if (resolved.origin !== originUrl.origin) return null;
+    if (!resolved.pathname.startsWith("/api/content/")) return null;
+    const rawSegments = trimmed.split("?")[0].split("#")[0].split("/");
+    if (rawSegments.some((seg) => seg === "..")) return null;
+    return resolved.toString();
+  } catch {
+    return null;
+  }
+}
+
+export function resolveZone01RelativeUrl(
+  target: string | undefined,
+  baseRawUrl: string | null
+): string | null {
+  if (!target) return null;
+  const trimmed = target.trim();
+  if (!trimmed) return null;
+
+  // eslint-disable-next-line no-control-regex
+  const stripped = trimmed.replace(/[\u0000-\u0020\u007F]+/g, "");
+  if (stripped.startsWith("#")) return trimmed;
+
+  const explicitScheme = stripped.match(/^([a-zA-Z][a-zA-Z0-9+.-]*):/);
+  if (explicitScheme) {
+    const scheme = explicitScheme[1].toLowerCase();
+    if (scheme !== "http" && scheme !== "https" && scheme !== "mailto") {
+      return null;
+    }
+    try {
+      return new URL(trimmed).toString();
+    } catch {
+      return null;
+    }
+  }
+
+  if (!baseRawUrl) return null;
+  try {
+    return new URL(trimmed, baseRawUrl).toString();
+  } catch {
+    return null;
+  }
+}
+
+export function formatAuditDelay(delaySeconds: number | null | undefined): string {
+  if (typeof delaySeconds !== "number" || !Number.isFinite(delaySeconds) || delaySeconds <= 0) {
+    return "—";
+  }
+  const totalMinutes = Math.round(delaySeconds / 60);
+  const hours = Math.floor(totalMinutes / 60);
+  const mins = totalMinutes % 60;
+  if (hours > 0 && mins > 0) return `${hours}h ${mins}m`;
+  if (hours > 0) return `${hours}h`;
+  return `${mins}m`;
+}
+
+export interface MarkdownHeadingSection {
+  level: number;
+  headingText: string;
+  startLine: number;
+  rawMarkdown: string;
+}
+
+/**
+ * Slices raw Markdown into heading sections (h2/h3) so each heading row can copy
+ * its own heading + body up to the next heading of equal or higher level.
+ */
+export function extractMarkdownHeadingSections(markdown: string): MarkdownHeadingSection[] {
+  const lines = markdown.replace(/\r\n/g, "\n").split("\n");
+  const sections: MarkdownHeadingSection[] = [];
+  let inFence = false;
+  let fenceChar = "";
+
+  const headingMeta: Array<{ level: number; text: string; lineIdx: number }> = [];
+
+  for (let i = 0; i < lines.length; i++) {
+    const line = lines[i];
+    const fenceMatch = line.match(/^\s*(`{3,}|~{3,})/);
+    if (fenceMatch) {
+      const marker = fenceMatch[1][0];
+      if (!inFence) {
+        inFence = true;
+        fenceChar = marker;
+      } else if (marker === fenceChar) {
+        inFence = false;
+        fenceChar = "";
+      }
+      continue;
+    }
+    if (inFence) continue;
+
+    const match = line.match(/^(#{1,6})\s+(.+?)\s*#*\s*$/);
+    if (match) {
+      headingMeta.push({
+        level: match[1].length,
+        text: match[2].trim(),
+        lineIdx: i,
+      });
+    }
+  }
+
+  for (let i = 0; i < headingMeta.length; i++) {
+    const current = headingMeta[i];
+    if (current.level !== 2 && current.level !== 3) continue;
+
+    let endLineIdx = lines.length;
+    for (let j = i + 1; j < headingMeta.length; j++) {
+      if (headingMeta[j].level <= current.level) {
+        endLineIdx = headingMeta[j].lineIdx;
+        break;
+      }
+    }
+
+    sections.push({
+      level: current.level,
+      headingText: current.text,
+      startLine: current.lineIdx + 1,
+      rawMarkdown: lines.slice(current.lineIdx, endLineIdx).join("\n").trim(),
+    });
+  }
+
+  return sections;
+}
+

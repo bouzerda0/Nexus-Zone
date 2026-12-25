@@ -3,6 +3,7 @@ import { sql } from "drizzle-orm";
 import { SignJWT, jwtVerify } from "jose";
 import { ensureStartupSchema, getDb } from "../queries/connection.js";
 import { env } from "./env.js";
+import { decodeJwtExpSeconds } from "./session.js";
 
 export const NEXUS_SESSION_COOKIE_NAME = "nexus_session";
 
@@ -79,7 +80,23 @@ export async function verifyNexusSessionCookie(
   }
 }
 
+const VERIFIED_JWT_CACHE_TTL_MS = 60_000;
+const VERIFIED_JWT_CACHE_MAX_ENTRIES = 500;
 const verifiedJwtCache = new Map<string, { login: string; expiresAtMs: number }>();
+
+function pruneVerifiedJwtCache(nowMs: number): void {
+  if (verifiedJwtCache.size < VERIFIED_JWT_CACHE_MAX_ENTRIES) return;
+  for (const [key, entry] of verifiedJwtCache.entries()) {
+    if (entry.expiresAtMs <= nowMs) {
+      verifiedJwtCache.delete(key);
+    }
+  }
+  while (verifiedJwtCache.size >= VERIFIED_JWT_CACHE_MAX_ENTRIES) {
+    const oldestKey = verifiedJwtCache.keys().next().value;
+    if (!oldestKey) break;
+    verifiedJwtCache.delete(oldestKey);
+  }
+}
 
 export async function verifyZone01IntraJwt(
   authorizationHeader: string | undefined,
@@ -90,8 +107,14 @@ export async function verifyZone01IntraJwt(
   const token = match?.[1]?.trim();
   if (!token) return null;
 
-  const tokenHash = crypto.createHash("sha256").update(token).digest("hex");
   const now = Date.now();
+  const expSeconds = decodeJwtExpSeconds(token);
+  const tokenExpMs = expSeconds !== null ? expSeconds * 1000 : null;
+  if (tokenExpMs !== null && tokenExpMs <= now) {
+    return null;
+  }
+
+  const tokenHash = crypto.createHash("sha256").update(token).digest("hex");
   const cached = verifiedJwtCache.get(tokenHash);
   if (cached && cached.expiresAtMs > now && !options?.fetchImpl) {
     return { login: cached.login };
@@ -127,10 +150,13 @@ export async function verifyZone01IntraJwt(
     if (!login) return null;
 
     if (!options?.fetchImpl) {
-      verifiedJwtCache.set(tokenHash, {
-        login,
-        expiresAtMs: now + 5 * 60_000,
-      });
+      pruneVerifiedJwtCache(now);
+      const maxCacheUntil = now + VERIFIED_JWT_CACHE_TTL_MS;
+      const expiresAtMs =
+        tokenExpMs !== null ? Math.min(maxCacheUntil, tokenExpMs) : maxCacheUntil;
+      if (expiresAtMs > now) {
+        verifiedJwtCache.set(tokenHash, { login, expiresAtMs });
+      }
     }
     return { login };
   } catch {

@@ -36,9 +36,63 @@ const TILT_SPRING_CONFIG = {
 
 const MAX_TILT_DEG = 10;
 
+const MODULE_ACCENT_STYLES: Record<
+  string,
+  {
+    cardHover: string;
+    iconBg: string;
+    iconText: string;
+    titleHover: string;
+    bar: string;
+  }
+> = {
+  projects: {
+    cardHover: "border border-orange-500/20 hover:border-orange-500 hover:shadow-[0_0_30px_rgba(249,115,22,0.25)]",
+    iconBg: "bg-orange-500/10",
+    iconText: "text-orange-500 group-hover:text-orange-400",
+    titleHover: "text-foreground group-hover:text-orange-400",
+    bar: "bg-orange-500",
+  },
+  squads: {
+    cardHover: "border border-purple-500/20 hover:border-purple-500 hover:shadow-[0_0_30px_rgba(168,85,247,0.25)]",
+    iconBg: "bg-purple-500/10",
+    iconText: "text-purple-500 group-hover:text-purple-400",
+    titleHover: "text-foreground group-hover:text-purple-400",
+    bar: "bg-purple-500",
+  },
+  talents: {
+    cardHover: "border border-blue-500/20 hover:border-blue-500 hover:shadow-[0_0_30px_rgba(59,130,246,0.25)]",
+    iconBg: "bg-blue-500/10",
+    iconText: "text-blue-500 group-hover:text-blue-400",
+    titleHover: "text-foreground group-hover:text-blue-400",
+    bar: "bg-blue-500",
+  },
+  piscine: {
+    cardHover: "border border-cyan-500/20 hover:border-cyan-500 hover:shadow-[0_0_30px_rgba(6,182,212,0.25)]",
+    iconBg: "bg-cyan-500/10",
+    iconText: "text-cyan-500 group-hover:text-cyan-400",
+    titleHover: "text-foreground group-hover:text-cyan-400",
+    bar: "bg-cyan-500",
+  },
+  spirit: {
+    cardHover: "border border-emerald-500/20 hover:border-emerald-500 hover:shadow-[0_0_30px_rgba(16,185,129,0.25)]",
+    iconBg: "bg-emerald-500/10",
+    iconText: "text-emerald-500 group-hover:text-emerald-400",
+    titleHover: "text-foreground group-hover:text-emerald-400",
+    bar: "bg-emerald-500",
+  },
+  habitat: {
+    cardHover: "border border-yellow-500/20 hover:border-yellow-500 hover:shadow-[0_0_30px_rgba(234,179,8,0.25)]",
+    iconBg: "bg-yellow-500/10",
+    iconText: "text-yellow-500 group-hover:text-yellow-400",
+    titleHover: "text-foreground group-hover:text-yellow-400",
+    bar: "bg-yellow-500",
+  },
+};
+
 export function HubFeatureCard({ module, onSelect }: HubFeatureCardProps) {
   const Icon = module.icon;
-  const isSquads = module.id === "squads";
+  const accentStyle = MODULE_ACCENT_STYLES[module.id];
   const prefersReducedMotion = useReducedMotion();
   const [isHovered, setIsHovered] = useState(false);
 
@@ -100,9 +154,7 @@ export function HubFeatureCard({ module, onSelect }: HubFeatureCardProps) {
         onMouseEnter={handleMouseEnter}
         onMouseLeave={handleMouseLeave}
         className={`glass-card relative overflow-hidden flex flex-col items-center justify-start pt-11 pb-6 px-6 gap-5 cursor-pointer transition-[border-color,box-shadow] duration-200 group focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary focus-visible:ring-offset-2 focus-visible:ring-offset-background ${
-          isSquads
-            ? "border border-red-500/20 hover:border-red-500 hover:shadow-[0_0_30px_rgba(239,68,68,0.3)]"
-            : ""
+          accentStyle?.cardHover ?? ""
         }`}
         style={{
           width: "200px",
@@ -110,12 +162,12 @@ export function HubFeatureCard({ module, onSelect }: HubFeatureCardProps) {
           transformStyle: prefersReducedMotion ? undefined : "preserve-3d",
           rotateX: prefersReducedMotion ? 0 : rotateX,
           rotateY: prefersReducedMotion ? 0 : rotateY,
-          borderColor: isSquads
+          borderColor: accentStyle
             ? undefined
             : isHovered
               ? `${module.accent}80`
               : `${module.accent}20`,
-          boxShadow: isSquads
+          boxShadow: accentStyle
             ? undefined
             : isHovered
               ? `0 16px 40px ${module.accent}33`
@@ -136,17 +188,17 @@ export function HubFeatureCard({ module, onSelect }: HubFeatureCardProps) {
 
         <div
           className={`relative z-10 w-16 h-16 shrink-0 rounded-2xl flex items-center justify-center transition-transform duration-200 group-hover:scale-105 ${
-            isSquads ? "bg-red-500/10" : ""
+            accentStyle?.iconBg ?? ""
           }`}
           style={{
-            ...(isSquads ? {} : { background: `${module.accent}15` }),
+            ...(accentStyle ? {} : { background: `${module.accent}15` }),
             transform: prefersReducedMotion ? undefined : "translateZ(20px)",
           }}
         >
-          {isSquads ? (
+          {accentStyle ? (
             <Icon
               size={32}
-              className="text-red-500 group-hover:text-red-400 transition-colors"
+              className={`${accentStyle.iconText} transition-colors`}
               strokeWidth={1.5}
             />
           ) : (
@@ -162,9 +214,9 @@ export function HubFeatureCard({ module, onSelect }: HubFeatureCardProps) {
         >
           <h3
             className={`text-lg font-semibold leading-snug mb-1.5 transition-colors ${
-              isSquads ? "text-foreground group-hover:text-red-400" : ""
+              accentStyle?.titleHover ?? ""
             }`}
-            style={isSquads ? undefined : { color: "hsl(var(--foreground))" }}
+            style={accentStyle ? undefined : { color: "hsl(var(--foreground))" }}
           >
             {module.name}
           </h3>
@@ -178,9 +230,9 @@ export function HubFeatureCard({ module, onSelect }: HubFeatureCardProps) {
 
         <div
           className={`absolute bottom-0 left-0 right-0 h-[3px] rounded-b-2xl transition-opacity duration-200 ${
-            isSquads ? "bg-red-500" : ""
+            accentStyle?.bar ?? ""
           }`}
-          style={isSquads ? undefined : { background: module.accent }}
+          style={accentStyle ? undefined : { background: module.accent }}
         />
       </motion.button>
     </div>

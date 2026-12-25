@@ -2,11 +2,14 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import {
   UNKNOWN_COHORT,
+  buildGoCohortEditionMap,
   compareCohortNames,
   computeCohortSummaries,
+  extractBannedTalentLogins,
   getSortedCohortNames,
   normalizeAndClassifyTalents,
   normalizeCohortLabel,
+  resolveGoCohortByLogin,
 } from "./cohorts";
 
 test("normalizeCohortLabel parses GraphQL cohort strings consistently", () => {
@@ -119,3 +122,120 @@ test("deduplicates members case-insensitively and computes accurate cohort summa
   assert.ok(compareCohortNames("Cohort 7", "Cohort 10") < 0);
   assert.ok(compareCohortNames("Cohort 10", UNKNOWN_COHORT) < 0);
 });
+
+test("buildGoCohortEditionMap & resolveGoCohortByLogin merge the first two Go waves into Cohort 1 and shift later cohorts cleanly", () => {
+  const goEvents = [
+    { id: 11, path: "/oujda/piscine-go", startAt: "2023-07-01T00:00:00Z", endAt: "2023-07-28T00:00:00Z" },
+    { id: 29, path: "/oujda/piscine-go", startAt: "2023-09-01T00:00:00Z", endAt: "2023-09-28T00:00:00Z" },
+    { id: 50, path: "/oujda/piscine-go", startAt: "2024-02-01T00:00:00Z", endAt: "2024-02-28T00:00:00Z" },
+    { id: 75, path: "/oujda/piscine-go", startAt: "2024-06-01T00:00:00Z", endAt: "2024-06-28T00:00:00Z" },
+    { id: 160, path: "/oujda/piscine-go-oujda", startAt: "2024-10-01T00:00:00Z", endAt: "2024-10-28T00:00:00Z" },
+    { id: 261, path: "/oujda/piscine-go-oujda", startAt: "2025-09-01T00:00:00Z", endAt: "2025-09-28T00:00:00Z" },
+    { id: 355, path: "/oujda/piscine-go-oujda", startAt: "2026-02-01T00:00:00Z", endAt: "2026-02-28T00:00:00Z" },
+    { id: 570, path: "/oujda/piscine-go-oujda", startAt: "2026-08-01T00:00:00Z", endAt: "2026-08-28T00:00:00Z" },
+    // Short test event (< 24h) must be ignored
+    { id: 999, path: "/oujda/piscine-go-oujda", startAt: "2026-08-15T10:00:00Z", endAt: "2026-08-15T10:05:00Z" },
+    // Future edition must not be used for assignment yet
+    { id: 700, path: "/oujda/piscine-go-oujda", startAt: "2028-01-01T00:00:00Z", endAt: "2028-01-28T00:00:00Z" },
+  ];
+
+  const editionMap = buildGoCohortEditionMap(goEvents);
+  assert.equal(editionMap.get(11)?.cohort, "Cohort 1");
+  assert.equal(editionMap.get(29)?.cohort, "Cohort 1");
+  assert.equal(editionMap.get(50)?.cohort, "Cohort 2");
+  assert.equal(editionMap.get(75)?.cohort, "Cohort 3");
+  assert.equal(editionMap.get(160)?.cohort, "Cohort 4");
+  assert.equal(editionMap.get(261)?.cohort, "Cohort 5");
+  assert.equal(editionMap.get(355)?.cohort, "Cohort 6");
+  assert.equal(editionMap.get(570)?.cohort, "Cohort 7");
+  assert.equal(editionMap.get(700)?.cohort, "Cohort 8");
+  assert.equal(editionMap.has(999), false);
+
+  const nowMs = Date.parse("2026-12-24T00:00:00Z");
+  const goCohortMap = resolveGoCohortByLogin(
+    goEvents,
+    [
+      { eventId: 11, userLogin: "wave1_student" },
+      { eventId: 29, userLogin: "wave2_student" },
+      { eventId: 11, userLogin: "both_waves" },
+      { eventId: 29, userLogin: "both_waves" },
+      { eventId: 261, userLogin: "student_c5" },
+      { eventId: 355, userLogin: "student_c6" },
+      // Retaker attended C5 and C6 -> assigned to latest started (C6)
+      { eventId: 261, userLogin: "Retaker" },
+      { eventId: 355, userLogin: "retaker" },
+      // Registered for future edition -> stays in C6
+      { eventId: 700, userLogin: "student_c6" },
+    ],
+    nowMs
+  );
+
+  assert.equal(goCohortMap.get("wave1_student"), "Cohort 1");
+  assert.equal(goCohortMap.get("wave2_student"), "Cohort 1");
+  assert.equal(goCohortMap.get("both_waves"), "Cohort 1");
+  assert.equal(goCohortMap.get("student_c5"), "Cohort 5");
+  assert.equal(goCohortMap.get("student_c6"), "Cohort 6");
+  assert.equal(goCohortMap.get("retaker"), "Cohort 6");
+
+  const classified = normalizeAndClassifyTalents(
+    [
+      { userLogin: "wave1_student", level: 15, createdAt: "2024-04-01T00:00:00Z" },
+      { userLogin: "wave2_student", level: 14, createdAt: "2024-04-01T00:00:00Z" },
+      { userLogin: "both_waves", level: 13, createdAt: "2024-04-01T00:00:00Z" },
+      { userLogin: "student_c5", level: 12, createdAt: "2025-11-01T00:00:00Z" },
+      { userLogin: "student_c6", level: 6, createdAt: "2025-11-01T00:00:00Z" },
+      { userLogin: "retaker", level: 8, createdAt: "2025-11-01T00:00:00Z" },
+    ],
+    undefined,
+    goCohortMap
+  );
+  const byLogin = new Map(classified.map((t) => [t.login, t]));
+  assert.equal(byLogin.get("wave1_student")?.cohort, "Cohort 1");
+  assert.equal(byLogin.get("wave2_student")?.cohort, "Cohort 1");
+  assert.equal(byLogin.get("both_waves")?.cohort, "Cohort 1");
+  assert.equal(byLogin.get("student_c5")?.cohort, "Cohort 5");
+  assert.equal(byLogin.get("student_c6")?.cohort, "Cohort 6");
+  assert.equal(byLogin.get("retaker")?.cohort, "Cohort 6");
+  assert.equal(classified.filter((t) => t.cohort === "Cohort 1").length, 3);
+});
+
+test("excludes banned talents from normalized list and cohort summaries case-insensitively", () => {
+  const bannedLogins = extractBannedTalentLogins([
+    { login: "Banned_One", canAccessPlatform: false },
+    { login: "active_user", canAccessPlatform: true },
+    { login: "Flagged_Two", isBanned: true },
+    { login: "Flagged_Three", banned: true },
+  ]);
+
+  assert.equal(bannedLogins.has("banned_one"), true);
+  assert.equal(bannedLogins.has("flagged_two"), true);
+  assert.equal(bannedLogins.has("flagged_three"), true);
+  assert.equal(bannedLogins.has("active_user"), false);
+
+  const talents = normalizeAndClassifyTalents(
+    [
+      { userLogin: "active_user", level: 10, userAuditRatio: 1.2, createdAt: "2024-04-01T00:00:00Z" },
+      { userLogin: "banned_one", level: 15, userAuditRatio: 1.5, createdAt: "2024-04-01T00:00:00Z" },
+      {
+        userLogin: "inline_banned",
+        level: 20,
+        userAuditRatio: 2.0,
+        createdAt: "2024-04-01T00:00:00Z",
+        publicUser: { canAccessPlatform: false },
+      },
+      { userLogin: "flagged_two", level: 12, userAuditRatio: 1.0, createdAt: "2024-07-01T00:00:00Z" },
+    ],
+    undefined,
+    undefined,
+    bannedLogins
+  );
+
+  assert.deepEqual(
+    talents.map((t) => t.login),
+    ["active_user"]
+  );
+  assert.deepEqual(computeCohortSummaries(talents), [
+    { name: "Cohort 1", memberCount: 1, avgLevel: 10, avgAuditRatio: 1.2 },
+  ]);
+});
+

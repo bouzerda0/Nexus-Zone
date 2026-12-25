@@ -14,9 +14,13 @@ import {
   Search,
 } from "lucide-react";
 import { ErrorBoundary } from "@/components/ErrorBoundary";
-import { Skeleton } from "@/components/Skeleton";
 import { EmptyState } from "@/components/EmptyState";
-import { useProjectsDirectory } from "@/hooks/useProjects";
+import {
+  ProjectsListSkeleton,
+  ProjectsSummarySkeleton,
+} from "@/components/projects/ProjectsSkeletons";
+import { prefetchProjectDetail, useProjectsDirectory } from "@/hooks/useProjects";
+import { resolveProjectsListViewState } from "@/lib/projects-view-state";
 import {
   PROJECT_FILTER_TABS,
   filterProjectsList,
@@ -72,7 +76,8 @@ export default function Projects() {
 }
 
 function ProjectsDirectoryView() {
-  const { data, isLoading, isRefreshing, error, refetch } = useProjectsDirectory();
+  const { data, isLoading, isRefreshing, hasLoadedOnce, error, refetch } =
+    useProjectsDirectory();
   const [searchQuery, setSearchQuery] = useState("");
   const [statusFilter, setStatusFilter] = useState<ProjectFilterTab>("all");
   const [programmeFilter, setProgrammeFilter] = useState("all");
@@ -126,6 +131,15 @@ function ProjectsDirectoryView() {
 
   const hasActiveFilters =
     searchQuery.trim().length > 0 || statusFilter !== "all" || programmeFilter !== "all";
+  const viewState = resolveProjectsListViewState({
+    hasLoadedOnce,
+    isLoading,
+    isRefreshing,
+    hasValidData: data !== null,
+    error,
+    itemCount: projects.length,
+  });
+  const isFilteredEmpty = viewState === "ready" && filteredProjects.length === 0;
 
   return (
     <main className="max-w-7xl mx-auto px-4 md:px-6 py-8 space-y-6">
@@ -158,7 +172,9 @@ function ProjectsDirectoryView() {
       </div>
 
       {/* Summary Strip */}
-      {!isLoading && data && (
+      {viewState === "loading" ? (
+        <ProjectsSummarySkeleton />
+      ) : viewState === "ready" || (data !== null && viewState === "empty") ? (
         <div className="grid grid-cols-2 sm:grid-cols-4 gap-px rounded-xl overflow-hidden border border-slate-200/80 dark:border-white/[0.08] bg-slate-200/80 dark:bg-white/[0.08]">
           <div className="bg-white/90 dark:bg-[#0B1120]/90 px-4 py-3">
             <div className="text-xs text-slate-500 dark:text-slate-400">Active & In Audit</div>
@@ -185,7 +201,7 @@ function ProjectsDirectoryView() {
             </div>
           </div>
         </div>
-      )}
+      ) : null}
 
       {/* Search & Filters */}
       <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-3">
@@ -201,7 +217,7 @@ function ProjectsDirectoryView() {
             onChange={(e) => setSearchQuery(e.target.value)}
             placeholder="Search projects or programmes..."
             aria-label="Search projects"
-            className="w-full pl-9 pr-3.5 py-2 rounded-xl border border-slate-200 dark:border-white/10 bg-white/85 dark:bg-[#0B1120]/85 text-sm text-slate-900 dark:text-slate-100 placeholder:text-slate-400 focus:outline-none focus:ring-2 focus:ring-indigo-500"
+            className="w-full pl-9 pr-3.5 py-2 rounded-xl border border-slate-200 dark:border-white/10 bg-white/85 dark:bg-[#0B1120]/85 text-sm text-slate-900 dark:text-slate-100 placeholder:text-slate-400 focus:outline-none focus:ring-2 focus:ring-orange-500"
           />
         </div>
 
@@ -222,7 +238,7 @@ function ProjectsDirectoryView() {
                   onClick={() => setStatusFilter(tab.id)}
                   className={`px-3 py-1.5 rounded-lg text-xs font-medium transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
                     active
-                      ? "bg-white dark:bg-indigo-600 text-slate-900 dark:text-white shadow-sm"
+                      ? "bg-white dark:bg-orange-500 text-slate-900 dark:text-white shadow-sm"
                       : "text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white"
                   }`}
                 >
@@ -236,7 +252,7 @@ function ProjectsDirectoryView() {
             value={programmeFilter}
             onChange={(e) => setProgrammeFilter(e.target.value)}
             aria-label="Filter by programme or track"
-            className="px-3 py-2 rounded-xl border border-slate-200 dark:border-white/10 bg-white/85 dark:bg-[#0B1120]/85 text-xs font-medium text-slate-700 dark:text-slate-200 focus:outline-none focus:ring-2 focus:ring-indigo-500 cursor-pointer"
+            className="px-3 py-2 rounded-xl border border-slate-200 dark:border-white/10 bg-white/85 dark:bg-[#0B1120]/85 text-xs font-medium text-slate-700 dark:text-slate-200 focus:outline-none focus:ring-2 focus:ring-orange-500 cursor-pointer"
           >
             <option value="all">All Programmes</option>
             {programmeOptions.map((opt) => (
@@ -249,20 +265,9 @@ function ProjectsDirectoryView() {
       </div>
 
       {/* Content States */}
-      {isLoading ? (
-        <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
-          {Array.from({ length: 9 }).map((_, idx) => (
-            <div
-              key={idx}
-              className="rounded-xl border border-slate-200/80 dark:border-white/[0.08] bg-white/70 dark:bg-[#0B1120]/70 p-4 space-y-3"
-            >
-              <Skeleton className="h-5 w-2/3" />
-              <Skeleton className="h-3.5 w-1/2" />
-              <Skeleton className="h-4 w-full" />
-            </div>
-          ))}
-        </div>
-      ) : error ? (
+      {viewState === "loading" ? (
+        <ProjectsListSkeleton />
+      ) : viewState === "error" ? (
         <div className="rounded-2xl border border-rose-200 dark:border-rose-500/20 bg-rose-50/70 dark:bg-rose-950/20 p-6 flex flex-col sm:flex-row sm:items-center justify-between gap-4">
           <div className="flex items-start gap-3">
             <AlertCircle className="w-5 h-5 text-rose-500 shrink-0 mt-0.5" aria-hidden="true" />
@@ -281,14 +286,16 @@ function ProjectsDirectoryView() {
             Try Again
           </button>
         </div>
-      ) : filteredProjects.length === 0 ? (
+      ) : viewState === "empty" ? (
         <EmptyState
-          title={hasActiveFilters ? "No matching projects" : "No projects available"}
-          description={
-            hasActiveFilters
-              ? "Try clearing your search query or switching status and programme filters."
-              : "No project records were returned from Zone01 for your account."
-          }
+          title="No projects available"
+          description="No project records were returned from Zone01 for your account."
+          icon={FolderGit2}
+        />
+      ) : isFilteredEmpty ? (
+        <EmptyState
+          title="No matching projects"
+          description="Try clearing your search query or switching status and programme filters."
           icon={FolderGit2}
         >
           {hasActiveFilters && (
@@ -312,7 +319,6 @@ function ProjectsDirectoryView() {
           ))}
         </div>
       )}
-
     </main>
   );
 }
@@ -323,16 +329,18 @@ function ProjectCard({ project }: { project: ProjectSummaryItem }) {
   return (
     <Link
       to={`/projects/${encodeURIComponent(project.slug)}`}
-      className="group rounded-xl border border-slate-200/80 dark:border-white/[0.08] bg-white/85 dark:bg-[#0B1120]/85 hover:border-indigo-400/60 dark:hover:border-indigo-400/40 p-4 flex flex-col justify-between gap-4 transition-colors no-underline"
+      onMouseEnter={() => prefetchProjectDetail(project.slug)}
+      onFocus={() => prefetchProjectDetail(project.slug)}
+      className="group rounded-xl border border-slate-200/80 dark:border-white/[0.08] bg-white/85 dark:bg-[#0B1120]/85 hover:border-orange-500/60 dark:hover:border-orange-500/40 p-4 flex flex-col justify-between gap-4 transition-colors no-underline"
     >
       <div className="space-y-2">
         <div className="flex items-start justify-between gap-3">
-          <h2 className="text-base font-semibold text-slate-900 dark:text-white group-hover:text-indigo-600 dark:group-hover:text-indigo-300 transition-colors leading-snug">
+          <h2 className="text-base font-semibold text-slate-900 dark:text-white group-hover:text-orange-600 dark:group-hover:text-orange-300 transition-colors leading-snug">
             {project.title}
           </h2>
           <ArrowUpRight
             size={16}
-            className="text-slate-400 group-hover:text-indigo-500 dark:group-hover:text-indigo-300 shrink-0 mt-0.5 transition-transform group-hover:translate-x-0.5 group-hover:-translate-y-0.5"
+            className="text-slate-400 group-hover:text-orange-500 dark:group-hover:text-orange-300 shrink-0 mt-0.5 transition-transform group-hover:translate-x-0.5 group-hover:-translate-y-0.5"
             aria-hidden="true"
           />
         </div>

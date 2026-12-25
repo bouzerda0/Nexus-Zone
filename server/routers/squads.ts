@@ -3,7 +3,7 @@ import { TRPCError } from "@trpc/server";
 import { createRouter, authedQuery, rateLimitedAuthedMutation } from "../middleware.js";
 import { getDb } from "../queries/connection.js";
 import { squadPosts, squadRequests, users, notifications } from "../../db/schema.js";
-import { eq, and, desc, sql, inArray } from "drizzle-orm";
+import { eq, and, desc, sql } from "drizzle-orm";
 import { env } from "../lib/env.js";
 
 // ─── Language Detection Constants ────────────────────────────────────
@@ -154,16 +154,21 @@ export const squadsRouter = createRouter({
         }
       }
 
-      // Batch-query local users table for avatar URLs
+      // Batch-query local users table case-insensitively for leader & member avatar URLs
       const avatarMap = new Map<string, string | null>();
       if (loginByKey.size > 0) {
         try {
           const db = getDb();
-          const loginArray = Array.from(loginByKey.values());
+          const lowerKeys = Array.from(loginByKey.keys());
           const dbUsers = await db
             .select({ login: users.login, avatarUrl: users.avatarUrl })
             .from(users)
-            .where(inArray(users.login, loginArray));
+            .where(
+              sql`lower(${users.login}) IN (${sql.join(
+                lowerKeys.map((k) => sql`${k}`),
+                sql`, `
+              )})`
+            );
 
           for (const u of dbUsers) {
             avatarMap.set(u.login.trim().toLowerCase(), u.avatarUrl);

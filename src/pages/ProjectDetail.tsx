@@ -11,15 +11,15 @@ import {
   ExternalLink,
   Layers,
   RefreshCw,
-  Settings,
   Users,
 } from "lucide-react";
 import { ErrorBoundary } from "@/components/ErrorBoundary";
-import { Skeleton } from "@/components/Skeleton";
+import { CopyButton } from "@/components/CopyButton";
 import { Avatar, AvatarFallback, AvatarImage } from "@/components/ui/avatar";
 import { ProjectMarkdownViewer } from "@/components/projects/ProjectMarkdownViewer";
-import { CopyButton } from "@/components/projects/CopyButton";
+import { ProjectSubjectSkeleton } from "@/components/projects/ProjectsSkeletons";
 import { useProjectDetail } from "@/hooks/useProjects";
+import { resolveProjectDetailViewState } from "@/lib/projects-view-state";
 import {
   formatCountdownShort,
   formatProjectGrade,
@@ -27,7 +27,7 @@ import {
 } from "@/lib/projects";
 
 type DetailTab = "subject" | "submission" | "peers";
-type SubjectView = "subject" | "audit";
+type DocView = "subject" | "audit";
 
 function formatShortTimestamp(iso: string | null): string {
   if (!iso) return "—";
@@ -41,50 +41,48 @@ function formatShortTimestamp(iso: string | null): string {
 }
 
 export default function ProjectDetail() {
+  const { slug } = useParams<{ slug: string }>();
   return (
     <ErrorBoundary>
-      <ProjectDetailView />
+      <ProjectDetailView key={(slug ?? "").trim()} slug={slug} />
     </ErrorBoundary>
   );
 }
 
-function ProjectDetailView() {
-  const { slug } = useParams<{ slug: string }>();
-  const { data, isLoading, isRefreshing, error, refreshSubject, refetch } =
-    useProjectDetail(slug);
+function ProjectDetailView({ slug }: { slug: string | undefined }) {
+  const {
+    cleanSlug,
+    loadedSlug,
+    data,
+    isLoading,
+    isRefreshing,
+    error,
+    refreshSubject,
+    refetch,
+  } = useProjectDetail(slug);
   const [activeTab, setActiveTab] = useState<DetailTab>("subject");
-  const [subjectView, setSubjectView] = useState<SubjectView>("subject");
+  const [docView, setDocView] = useState<DocView>("subject");
   const [nowMs, setNowMs] = useState(() => Date.now());
-
-  useEffect(() => {
-    setActiveTab("subject");
-    setSubjectView("subject");
-  }, [slug]);
 
   useEffect(() => {
     const timer = window.setInterval(() => setNowMs(Date.now()), 30_000);
     return () => window.clearInterval(timer);
   }, []);
 
-  if (isLoading) {
-    return (
-      <main className="max-w-5xl mx-auto px-4 md:px-6 py-8 space-y-6">
-        <Skeleton className="h-4 w-36" />
-        <div className="space-y-2">
-          <Skeleton className="h-8 w-64" />
-          <Skeleton className="h-4 w-48" />
-        </div>
-        <div className="rounded-2xl border border-slate-200/80 dark:border-white/[0.08] p-6 space-y-4">
-          <Skeleton className="h-5 w-40" />
-          <Skeleton className="h-4 w-full" />
-          <Skeleton className="h-4 w-5/6" />
-          <Skeleton className="h-4 w-4/6" />
-        </div>
-      </main>
-    );
+  const viewState = resolveProjectDetailViewState({
+    cleanSlug,
+    loadedSlug,
+    isLoading,
+    isRefreshing,
+    hasData: data !== null,
+    error,
+  });
+
+  if (viewState === "loading") {
+    return <ProjectSubjectSkeleton />;
   }
 
-  if (error || !data) {
+  if (viewState === "error" || !data) {
     return (
       <main className="max-w-4xl mx-auto px-4 md:px-6 py-10 space-y-6">
         <Link
@@ -121,31 +119,49 @@ function ProjectDetailView() {
 
   const effectiveTab: DetailTab =
     activeTab === "submission" && !data.hasStartedOrSubmitted ? "subject" : activeTab;
+  const hasAuditDoc = Boolean(data.audit && data.metadata?.auditPath);
+  const activeDoc = docView === "audit" && hasAuditDoc ? data.audit! : data.subject;
+  const activeLabel = docView === "audit" && hasAuditDoc ? "Audit" : "Subject";
+  const activeRawUrl = activeDoc.sourceUrl || activeDoc.rawUrl || null;
 
   return (
     <main className="max-w-5xl mx-auto px-4 md:px-6 py-8 space-y-6">
-      {/* Breadcrumb */}
-      <div className="flex items-center justify-between gap-4">
+      {/* Breadcrumb & Actions */}
+      <div className="flex flex-wrap items-center justify-between gap-3">
         <Link
           to="/projects"
-          className="inline-flex items-center gap-1.5 text-xs font-medium text-slate-500 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white transition-colors"
+          className="inline-flex items-center gap-1.5 text-xs font-medium text-slate-500 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white transition-colors whitespace-nowrap shrink-0"
         >
           <ArrowLeft size={14} aria-hidden="true" />
           <span>Back to Projects</span>
         </Link>
 
-        <div className="flex items-center gap-2">
-          <CopyButton
-            value={data.subject.content || ""}
-            label="Copy Subject"
-            size="md"
-            className="rounded-xl"
-          />
+        <div className="flex flex-wrap items-center gap-2">
+          {effectiveTab === "subject" && activeDoc.found && activeDoc.content && (
+            <CopyButton
+              value={activeDoc.content}
+              label={`Copy ${activeLabel}`}
+              text={`Copy ${activeLabel}`}
+              size="sm"
+              className="h-8 border border-slate-200 dark:border-white/10 bg-white/80 dark:bg-white/[0.04] text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-white/[0.08] rounded-xl"
+            />
+          )}
+          {effectiveTab === "subject" && activeRawUrl && (
+            <a
+              href={activeRawUrl}
+              target="_blank"
+              rel="noopener noreferrer"
+              className="inline-flex items-center gap-1.5 h-8 px-3 rounded-xl text-xs font-medium border border-slate-200 dark:border-white/10 bg-white/80 dark:bg-white/[0.04] text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-white/[0.08] transition-colors whitespace-nowrap shrink-0 no-underline"
+            >
+              <span>Raw Source</span>
+              <ExternalLink size={12} aria-hidden="true" />
+            </a>
+          )}
           <button
             type="button"
             onClick={() => void refreshSubject()}
             disabled={isRefreshing}
-            className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl text-xs font-medium border border-slate-200 dark:border-white/10 bg-white/80 dark:bg-white/[0.04] text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-white/[0.08] disabled:opacity-60 transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+            className="inline-flex items-center gap-1.5 h-8 px-3 rounded-xl text-xs font-medium border border-slate-200 dark:border-white/10 bg-white/80 dark:bg-white/[0.04] text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-white/[0.08] disabled:opacity-60 transition-colors whitespace-nowrap shrink-0 cursor-pointer"
           >
             <RefreshCw
               size={12}
@@ -158,82 +174,35 @@ function ProjectDetailView() {
       </div>
 
       {/* Header */}
-      <header className="space-y-3">
+      <header className="space-y-2">
         <h1 className="text-2xl md:text-3xl font-bold tracking-tight text-slate-900 dark:text-white">
           {data.title}
         </h1>
         <div className="flex flex-wrap items-center gap-x-2.5 gap-y-1 text-xs text-slate-500 dark:text-slate-400">
-          <span className="font-medium text-slate-700 dark:text-slate-200">{data.statusLabel}</span>
+          <span className="font-medium text-slate-700 dark:text-slate-200">
+            {data.statusLabel}
+          </span>
           <span aria-hidden="true">·</span>
           <span>{data.programmeLabel}</span>
+          <span aria-hidden="true">·</span>
+          <span className="font-mono">{data.slug}</span>
           {data.finalGrade !== null && (
             <>
               <span aria-hidden="true">·</span>
-              <span className="font-mono tabular-nums">Grade {formatProjectGrade(data.finalGrade)}</span>
+              <span className="font-mono tabular-nums">
+                Grade {formatProjectGrade(data.finalGrade)}
+              </span>
             </>
           )}
           {data.xpEarned > 0 && (
             <>
               <span aria-hidden="true">·</span>
-              <span className="font-mono tabular-nums text-emerald-600 dark:text-emerald-400">{formatProjectXp(data.xpEarned)} XP</span>
+              <span className="font-mono tabular-nums text-emerald-600 dark:text-emerald-400">
+                {formatProjectXp(data.xpEarned)} XP
+              </span>
             </>
           )}
         </div>
-
-        <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
-          {[
-            { label: "Project Name", value: data.title },
-            { label: "Project Slug", value: data.slug },
-            { label: "Object ID", value: data.objectId !== null ? String(data.objectId) : "—" },
-            { label: "Programme", value: data.programmeLabel },
-            { label: "Language", value: data.subjectMeta.language || "—" },
-            { label: "Required Audit Ratio", value: data.subjectMeta.requiredAuditRatio !== null ? String(data.subjectMeta.requiredAuditRatio) : "—" },
-            { label: "Audit Delay (s)", value: data.subjectMeta.auditDelaySeconds !== null ? String(data.subjectMeta.auditDelaySeconds) : "—" },
-            { label: "Subject Path", value: data.subjectMeta.subjectPath || "—" },
-            { label: "Audit Path", value: data.subjectMeta.auditPath || "—" },
-          ].map((field) => (
-            <div
-              key={field.label}
-              className="flex items-center justify-between gap-2 rounded-lg border border-slate-200/70 dark:border-white/[0.08] bg-slate-50/70 dark:bg-white/[0.02] px-3 py-2"
-            >
-              <div className="min-w-0">
-                <div className="text-[11px] text-slate-500 dark:text-slate-400">{field.label}</div>
-                <div className="text-xs font-mono text-slate-800 dark:text-slate-200 truncate" title={field.value}>
-                  {field.value}
-                </div>
-              </div>
-              <CopyButton value={field.value} label={`Copy ${field.label}`} />
-            </div>
-          ))}
-        </div>
-
-        {(data.subjectMeta.preQuestions.length > 0 || data.subjectMeta.postQuestions.length > 0) && (
-          <div className="grid grid-cols-1 md:grid-cols-2 gap-3 pt-1">
-            {[
-              { label: "Pre-Questions", items: data.subjectMeta.preQuestions },
-              { label: "Post-Questions", items: data.subjectMeta.postQuestions },
-            ].map((group) => (
-              <div key={group.label} className="rounded-xl border border-slate-200/70 dark:border-white/[0.08] p-3 bg-white/60 dark:bg-white/[0.02]">
-                <div className="flex items-center justify-between gap-2 mb-2">
-                  <h2 className="text-xs font-semibold text-slate-800 dark:text-slate-200">{group.label}</h2>
-                  <CopyButton value={group.items.join("\n")} label={`Copy ${group.label}`} />
-                </div>
-                {group.items.length === 0 ? (
-                  <p className="text-xs text-slate-500 dark:text-slate-400">—</p>
-                ) : (
-                  <ul className="space-y-1.5 m-0 p-0 list-none">
-                    {group.items.map((q, idx) => (
-                      <li key={`${group.label}-${idx}`} className="flex items-start justify-between gap-2">
-                        <span className="text-xs text-slate-700 dark:text-slate-300 leading-relaxed">{q}</span>
-                        <CopyButton value={q} label={`Copy ${group.label.slice(0, -1)} ${idx + 1}`} />
-                      </li>
-                    ))}
-                  </ul>
-                )}
-              </div>
-            ))}
-          </div>
-        )}
       </header>
 
       {/* Tabs */}
@@ -249,7 +218,7 @@ function ProjectDetailView() {
           onClick={() => setActiveTab("subject")}
           className={`inline-flex items-center gap-1.5 px-3.5 py-2 rounded-lg text-xs font-medium transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
             effectiveTab === "subject"
-              ? "bg-white dark:bg-indigo-600 text-slate-900 dark:text-white shadow-sm"
+              ? "bg-white dark:bg-orange-500 text-slate-900 dark:text-white shadow-sm"
               : "text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white"
           }`}
         >
@@ -265,7 +234,7 @@ function ProjectDetailView() {
             onClick={() => setActiveTab("submission")}
             className={`inline-flex items-center gap-1.5 px-3.5 py-2 rounded-lg text-xs font-medium transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
               effectiveTab === "submission"
-                ? "bg-white dark:bg-indigo-600 text-slate-900 dark:text-white shadow-sm"
+                ? "bg-white dark:bg-orange-500 text-slate-900 dark:text-white shadow-sm"
                 : "text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white"
             }`}
           >
@@ -281,7 +250,7 @@ function ProjectDetailView() {
           onClick={() => setActiveTab("peers")}
           className={`inline-flex items-center gap-1.5 px-3.5 py-2 rounded-lg text-xs font-medium transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
             effectiveTab === "peers"
-              ? "bg-white dark:bg-indigo-600 text-slate-900 dark:text-white shadow-sm"
+              ? "bg-white dark:bg-orange-500 text-slate-900 dark:text-white shadow-sm"
               : "text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white"
           }`}
         >
@@ -292,105 +261,126 @@ function ProjectDetailView() {
         </button>
       </div>
 
-      {/* Tab Panel 1: Subject */}
+      {/* Tab Panel 1: Subject & Audit */}
       {effectiveTab === "subject" && (
-        <section className="rounded-2xl border border-slate-200/80 dark:border-white/[0.08] bg-white/85 dark:bg-[#0B1120]/85 p-5 md:p-8 space-y-5">
-          <div className="flex flex-wrap items-center justify-between gap-3">
-            <div className="inline-flex items-center p-1 rounded-xl border border-slate-200/80 dark:border-white/[0.08] bg-slate-100/80 dark:bg-white/[0.04]">
-              {([
-                { id: "subject" as const, label: "Subject", available: true },
-                { id: "audit" as const, label: "Audit", available: Boolean(data.audit) },
-              ]).map((tab) => (
-                <button
-                  key={tab.id}
-                  type="button"
-                  onClick={() => tab.available && setSubjectView(tab.id)}
-                  disabled={!tab.available}
-                  className={`px-3 py-1.5 rounded-lg text-xs font-medium transition-colors whitespace-nowrap shrink-0 cursor-pointer disabled:opacity-40 disabled:cursor-not-allowed ${
-                    subjectView === tab.id
-                      ? "bg-white dark:bg-indigo-600 text-slate-900 dark:text-white shadow-sm"
-                      : "text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white"
-                  }`}
-                  aria-pressed={subjectView === tab.id}
-                >
-                  {tab.label}
-                </button>
-              ))}
-            </div>
-
-            {subjectView === "audit" && data.audit?.content && (
-              <CopyButton value={data.audit.content} label="Copy Audit" size="md" className="rounded-xl" />
-            )}
-          </div>
-
-          {(() => {
-            const activeReadme = subjectView === "audit" ? data.audit : data.subject;
-            const label = subjectView === "audit" ? "Audit README" : "Subject README";
-            if (!activeReadme) {
-              return (
-                <div className="py-10 text-center space-y-2">
-                  <h2 className="text-base font-semibold text-slate-900 dark:text-white">No audit README</h2>
-                  <p className="text-xs text-slate-600 dark:text-slate-400">This project has no audit README path in Zone01 attrs.</p>
-                </div>
-              );
-            }
-
-            if (activeReadme.found && activeReadme.content) {
-              return (
-                <>
-                  <div className="flex flex-wrap items-center justify-between gap-2 pb-4 border-b border-slate-200/70 dark:border-white/[0.06] text-xs text-slate-500 dark:text-slate-400">
-                    <div className="flex flex-wrap items-center gap-2 min-w-0">
-                      <span className="font-medium text-slate-700 dark:text-slate-200">{label}</span>
-                      <span aria-hidden="true">·</span>
-                      <span className="font-mono truncate max-w-[52vw]" title={activeReadme.sourceUrl || activeReadme.attemptedUrl || ""}>
-                        {activeReadme.sourceUrl || activeReadme.attemptedUrl || "—"}
-                      </span>
-                      {activeReadme.status ? <span className="font-mono">HTTP {activeReadme.status}</span> : null}
-                      {activeReadme.contentType ? <span className="font-mono">{activeReadme.contentType.split(";")[0]}</span> : null}
+        <section className="space-y-4">
+            {/* Subject / Audit Document Card */}
+            <div className="rounded-2xl border border-slate-200/80 dark:border-white/[0.08] bg-white/85 dark:bg-[#0B1120]/85 p-5 md:p-8">
+              <div className="flex flex-wrap items-center justify-between gap-3 pb-4 mb-5 border-b border-slate-200/70 dark:border-white/[0.06]">
+                <div className="flex items-center gap-2">
+                  {hasAuditDoc ? (
+                    <div
+                      role="tablist"
+                      aria-label="Document view"
+                      className="inline-flex items-center p-0.5 rounded-lg border border-slate-200/80 dark:border-white/[0.08] bg-slate-100/80 dark:bg-white/[0.04]"
+                    >
+                      <button
+                        type="button"
+                        role="tab"
+                        aria-selected={docView === "subject"}
+                        onClick={() => setDocView("subject")}
+                        className={`px-3 py-1 rounded-md text-xs font-medium transition-colors cursor-pointer ${
+                          docView === "subject"
+                            ? "bg-white dark:bg-orange-500 text-slate-900 dark:text-white shadow-sm"
+                            : "text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white"
+                        }`}
+                      >
+                        Subject
+                      </button>
+                      <button
+                        type="button"
+                        role="tab"
+                        aria-selected={docView === "audit"}
+                        onClick={() => setDocView("audit")}
+                        className={`px-3 py-1 rounded-md text-xs font-medium transition-colors cursor-pointer ${
+                          docView === "audit"
+                            ? "bg-white dark:bg-orange-500 text-slate-900 dark:text-white shadow-sm"
+                            : "text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white"
+                        }`}
+                      >
+                        Audit
+                      </button>
                     </div>
-                    <div className="flex items-center gap-2">
-                      <span className="font-mono tabular-nums">
-                        {activeReadme.cached ? "Cached" : "Fresh"} · {formatShortTimestamp(activeReadme.fetchedAt)}
-                        {activeReadme.authRequired ? " · auth" : ""}
+                  ) : (
+                    <span className="text-xs font-medium text-slate-500 dark:text-slate-400">
+                      Zone01 Oujda ·{" "}
+                      <span className="font-mono text-slate-700 dark:text-slate-300">
+                        {data.slug}
                       </span>
-                      <CopyButton value={activeReadme.content} label={`Copy ${label}`} />
-                    </div>
-                  </div>
-                  <ProjectMarkdownViewer content={activeReadme.content} rawUrl={activeReadme.rawUrl} />
-                </>
-              );
-            }
+                    </span>
+                  )}
+                </div>
 
-            return (
-              <div className="py-10 text-center space-y-4 max-w-2xl mx-auto">
-                <Layers size={28} className="mx-auto text-slate-400 dark:text-slate-500" aria-hidden="true" />
-                <div className="space-y-1.5">
-                  <h2 className="text-base font-semibold text-slate-900 dark:text-white">{label} unavailable</h2>
-                  <p className="text-xs text-slate-600 dark:text-slate-400 leading-relaxed">
-                    {activeReadme.error || "No README could be loaded from Zone01 content API."}
-                  </p>
-                </div>
-                <div className="px-3.5 py-2.5 rounded-xl border border-slate-200/80 dark:border-white/[0.08] bg-slate-50 dark:bg-slate-900/70 text-left space-y-1">
-                  <div className="text-[11px] font-medium text-slate-500 dark:text-slate-400">Attempted Zone01 URL</div>
-                  <div className="text-[11px] font-mono text-slate-700 dark:text-slate-300 [overflow-wrap:anywhere]">
-                    {activeReadme.attemptedUrl || activeReadme.sourceUrl || "—"}
+                {activeDoc.found && activeDoc.content && (
+                  <div className="flex items-center gap-2 text-xs text-slate-500 dark:text-slate-400">
+                    <span className="font-mono tabular-nums">
+                      Fresh fetch · {formatShortTimestamp(activeDoc.fetchedAt)}
+                    </span>
+                    <CopyButton
+                      value={activeDoc.content}
+                      label={`Copy ${activeLabel}`}
+                      text={`Copy ${activeLabel}`}
+                    />
                   </div>
-                  <div className="text-[11px] text-slate-500 dark:text-slate-400">
-                    {activeReadme.status ? `HTTP ${activeReadme.status}` : "No HTTP response"}{activeReadme.contentType ? ` · ${activeReadme.contentType}` : ""}
-                  </div>
-                </div>
-                <button
-                  type="button"
-                  onClick={() => void refreshSubject()}
-                  disabled={isRefreshing}
-                  className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl text-xs font-medium border border-slate-200 dark:border-white/10 bg-white dark:bg-white/[0.05] text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-white/[0.09] disabled:opacity-60 transition-colors cursor-pointer"
-                >
-                  <RefreshCw size={13} className={isRefreshing ? "animate-spin" : ""} aria-hidden="true" />
-                  <span>Retry</span>
-                </button>
+                )}
               </div>
-            );
-          })()}
+
+              {isRefreshing && (!activeDoc.found || !activeDoc.content) ? (
+                <ProjectSubjectSkeleton embedded />
+              ) : activeDoc.found && activeDoc.content ? (
+                <ProjectMarkdownViewer
+                  content={activeDoc.content}
+                  rawUrl={activeDoc.rawUrl}
+                />
+              ) : (
+                <div className="py-10 text-center space-y-4 max-w-lg mx-auto">
+                  <Layers
+                    size={28}
+                    className="mx-auto text-slate-400 dark:text-slate-500"
+                    aria-hidden="true"
+                  />
+                  <div className="space-y-1.5">
+                    <h2 className="text-base font-semibold text-slate-900 dark:text-white">
+                      {activeLabel} README unavailable
+                    </h2>
+                    <p className="text-xs text-slate-600 dark:text-slate-400 leading-relaxed">
+                      {activeDoc.error ||
+                        `No ${activeLabel.toLowerCase()} markdown could be loaded from Zone01 Oujda's content API.`}
+                    </p>
+                  </div>
+
+                  {activeDoc.attemptedUrl && (
+                    <div className="px-3.5 py-2.5 rounded-xl border border-slate-200/80 dark:border-white/[0.08] bg-slate-50 dark:bg-slate-900/70 text-left space-y-1">
+                      <div className="flex items-center justify-between gap-2">
+                        <span className="text-[11px] font-medium text-slate-500 dark:text-slate-400">
+                          Attempted URL
+                        </span>
+                        <CopyButton value={activeDoc.attemptedUrl} label="Copy attempted URL" />
+                      </div>
+                      <div className="text-[11px] font-mono text-slate-700 dark:text-slate-300 [overflow-wrap:anywhere]">
+                        {activeDoc.attemptedUrl}
+                      </div>
+                    </div>
+                  )}
+
+                  <div className="flex flex-wrap items-center justify-center gap-2.5 pt-1">
+                    <button
+                      type="button"
+                      onClick={() => void refreshSubject()}
+                      disabled={isRefreshing}
+                      className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl text-xs font-medium border border-slate-200 dark:border-white/10 bg-white dark:bg-white/[0.05] text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-white/[0.09] disabled:opacity-60 transition-colors cursor-pointer"
+                    >
+                      <RefreshCw
+                        size={13}
+                        className={isRefreshing ? "animate-spin" : ""}
+                        aria-hidden="true"
+                      />
+                      <span>Retry</span>
+                    </button>
+                  </div>
+                </div>
+              )}
+            </div>
         </section>
       )}
 
@@ -707,7 +697,6 @@ function ProjectDetailView() {
           </div>
         </section>
       )}
-
     </main>
   );
 }

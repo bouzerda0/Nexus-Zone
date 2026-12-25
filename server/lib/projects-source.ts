@@ -1,60 +1,64 @@
+import {
+  ZONE01_CONTENT_ORIGIN,
+  buildSafeZone01ContentUrl,
+  normalizeProjectSlug,
+  type ProjectSourceConfigDto,
+  type ProjectSubjectPayload,
+} from "../../src/lib/projects.js";
 import { env } from "./env.js";
 
-const SUBJECT_CACHE_TTL_MS = 60 * 1000;
-const ZONE01_BASE = (process.env.INTRA_DOMAIN || env.intraDomain || "https://learn.zone01oujda.ma").replace(/\/$/, "");
+export const PROJECTS_TEMPLATE_CONFIG_KEY = "PROJECTS_ZONE01_CONTENT_ORIGIN";
 
-type SubjectKind = "subject" | "audit";
-
-export interface Zone01SubjectMeta {
-  subjectPath: string | null;
-  auditPath: string | null;
-  language: string | null;
-  requiredAuditRatio: number | null;
-  auditDelaySeconds: number | null;
-  preQuestions: string[];
-  postQuestions: string[];
-}
-
-export interface Zone01ReadmePayload {
-  configured: boolean;
-  found: boolean;
-  kind: SubjectKind;
+export interface ProjectsCatalogEntry {
   slug: string;
-  path: string | null;
-  sourceUrl: string | null;
-  content: string | null;
-  fetchedAt: string | null;
-  cached: boolean;
-  error: string | null;
-  status: number | null;
-  contentType: string | null;
-  authRequired: boolean | null;
+  title?: string;
+  track?: string;
+  description?: string;
 }
 
-interface CacheEntry {
-  key: string;
-  sourceUrl: string;
+const CONTENT_CACHE_TTL_MS = 3 * 60_000;
+const CONTENT_CACHE_MAX_ENTRIES = 200;
+
+interface CachedContentEntry {
   content: string;
-  fetchedAtMs: number;
   contentType: string | null;
-  authRequired: boolean;
+  httpStatus: number;
+  etag: string | null;
+  lastModified: string | null;
+  fetchedAt: string;
+  expiresAtMs: number;
 }
 
-const memoryCache = new Map<string, CacheEntry>();
+const contentMarkdownCache = new Map<string, CachedContentEntry>();
+
+function pruneContentCache(nowMs: number): void {
+  if (contentMarkdownCache.size < CONTENT_CACHE_MAX_ENTRIES) return;
+  for (const [key, entry] of contentMarkdownCache.entries()) {
+    if (entry.expiresAtMs <= nowMs) {
+      contentMarkdownCache.delete(key);
+    }
+  }
+  while (contentMarkdownCache.size >= CONTENT_CACHE_MAX_ENTRIES) {
+    const oldestKey = contentMarkdownCache.keys().next().value;
+    if (!oldestKey) break;
+    contentMarkdownCache.delete(oldestKey);
+  }
+}
 
 export function resetProjectsSourceStateForTesting(): void {
-  memoryCache.clear();
+  contentMarkdownCache.clear();
 }
 
-export async function getProjectsSourceConfig(): Promise<{
-  template: string;
-  isDefaultPlaceholder: boolean;
-  usingEnvFallback: boolean;
-  hasGithubToken: boolean;
-  updatedAt: string | null;
-}> {
+function getZone01Origin(override?: string): string {
+  const configured = (override || process.env.INTRA_DOMAIN || env.intraDomain || ZONE01_CONTENT_ORIGIN).trim();
+  return configured.replace(/\/+$/, "") || ZONE01_CONTENT_ORIGIN;
+}
+
+export async function getProjectsSourceConfig(_options?: {
+  bypassCache?: boolean;
+}): Promise<ProjectSourceConfigDto> {
   return {
-    template: "zone01://content-api",
+    template: `${getZone01Origin()}/api/content/...`,
     isDefaultPlaceholder: false,
     usingEnvFallback: false,
     hasGithubToken: false,
@@ -64,299 +68,269 @@ export async function getProjectsSourceConfig(): Promise<{
 
 export async function updateProjectsSourceConfig(
   _rawTemplate: string
-): Promise<{ ok: false; error: string }> {
+): Promise<{ ok: true; config: ProjectSourceConfigDto } | { ok: false; error: string }> {
   return {
     ok: false,
-    error: "Project subjects are loaded directly from Zone01 content API. GitHub source configuration is disabled.",
+    error: "Project subjects are loaded directly from Zone01 Oujda's content API.",
   };
 }
 
-
-function normalizeZone01ContentPath(raw: unknown): string | null {
-  if (typeof raw !== "string") return null;
-  const trimmed = raw.trim();
-  if (!trimmed) return null;
-  if (!trimmed.startsWith("/api/content/")) return null;
-  // prevent protocol-relative / traversal weirdness
-  if (trimmed.includes("://") || trimmed.includes("..") || trimmed.includes("\\")) return null;
-  return trimmed;
-}
-
-export function getZone01BaseDomain(): string {
-  return ZONE01_BASE;
-}
-
-export function buildZone01ContentUrl(contentPath: string): string | null {
-  const safePath = normalizeZone01ContentPath(contentPath);
-  if (!safePath) return null;
-  return `${ZONE01_BASE}${safePath}`;
-}
-
-function isProbablyMarkdownPath(path: string): boolean {
-  return /\.(md|markdown|mdx|txt)$/i.test(path);
-}
-
-function extractStringArray(value: unknown): string[] {
-  if (!Array.isArray(value)) return [];
-  return value
-    .map((item) => (typeof item === "string" ? item.trim() : ""))
-    .filter((item) => item.length > 0);
-}
-
-export function extractSubjectMeta(attrs: unknown): Zone01SubjectMeta {
-  const obj = attrs && typeof attrs === "object" && !Array.isArray(attrs)
-    ? (attrs as Record<string, unknown>)
-    : null;
-
-  const validations = Array.isArray(obj?.validations) ? obj.validations : [];
-  const firstValidation = validations.find((v) => v && typeof v === "object" && !Array.isArray(v)) as
-    | Record<string, unknown>
-    | undefined;
-
-  const subjectPath = normalizeZone01ContentPath(obj?.subject);
-  const auditPath = normalizeZone01ContentPath(firstValidation?.form);
-
-  const language = typeof obj?.language === "string" && obj.language.trim() ? obj.language.trim() : null;
-  const requiredAuditRatio =
-    typeof obj?.requiredAuditRatio === "number" && Number.isFinite(obj.requiredAuditRatio)
-      ? obj.requiredAuditRatio
-      : null;
-  const auditDelaySeconds =
-    typeof firstValidation?.delay === "number" && Number.isFinite(firstValidation.delay)
-      ? Number(firstValidation.delay)
-      : null;
-
-  return {
-    subjectPath,
-    auditPath,
-    language,
-    requiredAuditRatio,
-    auditDelaySeconds,
-    preQuestions: extractStringArray(firstValidation?.preQuestions),
-    postQuestions: extractStringArray(firstValidation?.postQuestions),
-  };
-}
-
-function rewriteRelativeMarkdownUrls(markdown: string, sourceUrl: string): string {
-  let base: URL;
-  try {
-    base = new URL(sourceUrl);
-  } catch {
-    return markdown;
-  }
-
-  // Ensure relative links resolve against the README directory, not the file itself.
-  const baseDir = new URL(base.toString());
-  if (!baseDir.pathname.endsWith("/")) {
-    const idx = baseDir.pathname.lastIndexOf("/");
-    baseDir.pathname = idx >= 0 ? `${baseDir.pathname.slice(0, idx + 1)}` : "/";
-  }
-
-  const resolve = (raw: string): string => {
-    const value = raw.trim();
-    if (!value) return raw;
-    if (value.startsWith("#")) return raw;
-    if (/^(https?:|mailto:|data:|tel:)/i.test(value)) return raw;
-    if (value.startsWith("//")) return raw;
-    try {
-      return new URL(value, baseDir).toString();
-    } catch {
-      return raw;
-    }
-  };
-
-  // Markdown links/images: [text](url "title") / ![alt](url)
-  const rewritten = markdown.replace(
-    /(!?\[[^\]]*\]\()(\s*<[^>]+>|\s*[^)\s]+)([^)]*\))/g,
-    (_full, prefix: string, urlPart: string, suffix: string) => {
-      const trimmed = urlPart.trim();
-      if (trimmed.startsWith("<") && trimmed.endsWith(">")) {
-        const inner = trimmed.slice(1, -1);
-        return `${prefix}<${resolve(inner)}>${suffix}`;
-      }
-      return `${prefix}${resolve(trimmed)}${suffix.startsWith(" ") ? suffix : suffix}`;
-    }
-  );
-
-  // HTML src/href attributes for any embedded media/links in markdown.
-  return rewritten.replace(
-    /((?:src|href)\s*=\s*)(["'])([^"']+)(["'])/gi,
-    (_m, lead: string, q1: string, url: string, q2: string) => `${lead}${q1}${resolve(url)}${q2}`
-  );
-}
-
-async function fetchZone01ContentOnce(params: {
-  url: string;
-  intraJwt: string;
-  includeAuth: boolean;
+/**
+ * Fetches a Markdown document (Subject README or Audit README) directly from
+ * Zone01 Oujda's `/api/content/...` endpoint strictly server-side with
+ * `cache: "no-store"`. Never falls back to GitHub.
+ */
+export async function fetchZone01ContentMarkdown(params: {
+  slug: string;
+  contentPath: string | null | undefined;
+  label?: "Subject" | "Audit";
+  forceRefresh?: boolean;
+  intraJwt?: string | null;
+  intraDomain?: string;
   fetchImpl?: typeof fetch;
-}): Promise<{ ok: boolean; status: number; contentType: string | null; text: string | null; error: string | null }> {
-  const fetchFn = params.fetchImpl ?? globalThis.fetch;
-  const controller = new AbortController();
-  const timer = setTimeout(() => controller.abort(), 8000);
-  try {
-    const headers: Record<string, string> = {
-      Accept: "text/markdown, text/plain;q=0.9, */*;q=0.8",
+  useCache?: boolean;
+}): Promise<ProjectSubjectPayload> {
+  const canonicalSlug = normalizeProjectSlug(params.slug) || params.slug.trim().toLowerCase();
+  const docLabel = params.label ?? "Subject";
+  const rawPath = typeof params.contentPath === "string" ? params.contentPath.trim() : "";
+
+  if (!rawPath) {
+    return {
+      configured: true,
+      found: false,
+      slug: canonicalSlug,
+      matchedSlug: null,
+      sourceUrl: null,
+      rawUrl: null,
+      attemptedUrl: null,
+      content: null,
+      contentType: null,
+      httpStatus: null,
+      fetchedAt: null,
+      cached: false,
+      error: `${docLabel} path is missing on Zone01's project record (attrs.${docLabel === "Audit" ? "validations[0].form" : "subject"}).`,
     };
-    if (params.includeAuth && params.intraJwt.trim()) {
-      headers.Authorization = `Bearer ${params.intraJwt.trim()}`;
+  }
+
+  const baseOrigin = getZone01Origin(params.intraDomain);
+  const safeUrl = buildSafeZone01ContentUrl(rawPath, baseOrigin);
+  if (!safeUrl) {
+    return {
+      configured: true,
+      found: false,
+      slug: canonicalSlug,
+      matchedSlug: null,
+      sourceUrl: null,
+      rawUrl: null,
+      attemptedUrl: null,
+      content: null,
+      contentType: null,
+      httpStatus: null,
+      fetchedAt: null,
+      cached: false,
+      error: `Refused to load invalid ${docLabel.toLowerCase()} path. Expected a relative /api/content/ path on Zone01 Oujda.`,
+    };
+  }
+
+  const useCache = params.useCache ?? !params.fetchImpl;
+  const now = Date.now();
+  const cachedEntry = useCache ? contentMarkdownCache.get(safeUrl) : undefined;
+  if (useCache && !params.forceRefresh && cachedEntry && cachedEntry.expiresAtMs > now) {
+    return {
+      configured: true,
+      found: true,
+      slug: canonicalSlug,
+      matchedSlug: canonicalSlug,
+      sourceUrl: safeUrl,
+      rawUrl: safeUrl,
+      attemptedUrl: safeUrl,
+      content: cachedEntry.content,
+      contentType: cachedEntry.contentType,
+      httpStatus: cachedEntry.httpStatus,
+      fetchedAt: cachedEntry.fetchedAt,
+      cached: true,
+      error: null,
+    };
+  }
+
+  const fetchFn = params.fetchImpl ?? globalThis.fetch;
+  const trimmedJwt = params.intraJwt?.trim() || "";
+
+  const runFetch = async (includeBearer: boolean, includeValidators: boolean) => {
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), 9000);
+    const headers: Record<string, string> = {
+      Accept: "text/plain, text/markdown, */*;q=0.8",
+    };
+    if (includeBearer && trimmedJwt) {
+      headers.Authorization = `Bearer ${trimmedJwt}`;
+    }
+    if (includeValidators && cachedEntry) {
+      if (cachedEntry.etag) {
+        headers["If-None-Match"] = cachedEntry.etag;
+      } else if (cachedEntry.lastModified) {
+        headers["If-Modified-Since"] = cachedEntry.lastModified;
+      }
+    }
+    try {
+      return await fetchFn(safeUrl, {
+        method: "GET",
+        cache: "no-store",
+        signal: controller.signal,
+        headers,
+      });
+    } finally {
+      clearTimeout(timer);
+    }
+  };
+
+  try {
+    let res = await runFetch(Boolean(trimmedJwt), Boolean(useCache && cachedEntry));
+    // If a stale or unneeded Bearer token triggers 401/403 on a public content file, retry anonymously.
+    if (!res.ok && res.status !== 304 && trimmedJwt && (res.status === 401 || res.status === 403)) {
+      const anonRes = await runFetch(false, Boolean(useCache && cachedEntry));
+      if (anonRes.ok || anonRes.status === 304) {
+        res = anonRes;
+      }
     }
 
-    const res = await fetchFn(params.url, {
-      method: "GET",
-      headers,
-      signal: controller.signal,
-      cache: "no-store",
-    });
+    if (res.status === 304 && cachedEntry) {
+      const refreshedAt = new Date().toISOString();
+      contentMarkdownCache.set(safeUrl, {
+        ...cachedEntry,
+        fetchedAt: refreshedAt,
+        expiresAtMs: Date.now() + CONTENT_CACHE_TTL_MS,
+      });
+      return {
+        configured: true,
+        found: true,
+        slug: canonicalSlug,
+        matchedSlug: canonicalSlug,
+        sourceUrl: safeUrl,
+        rawUrl: safeUrl,
+        attemptedUrl: safeUrl,
+        content: cachedEntry.content,
+        contentType: cachedEntry.contentType,
+        httpStatus: 200,
+        fetchedAt: refreshedAt,
+        cached: true,
+        error: null,
+      };
+    }
 
     const contentType = res.headers.get("content-type");
     if (!res.ok) {
-      const body = await res.text().catch(() => "");
-      const snippet = body.trim().slice(0, 140);
       return {
-        ok: false,
-        status: res.status,
+        configured: true,
+        found: false,
+        slug: canonicalSlug,
+        matchedSlug: null,
+        sourceUrl: safeUrl,
+        rawUrl: safeUrl,
+        attemptedUrl: safeUrl,
+        content: null,
         contentType,
-        text: null,
-        error: snippet || `HTTP ${res.status}`,
+        httpStatus: res.status,
+        fetchedAt: null,
+        cached: false,
+        error: `Zone01 content API returned HTTP ${res.status} (${res.statusText || "Request failed"}) for ${docLabel.toLowerCase()}.`,
       };
     }
 
     const text = await res.text();
-    return { ok: true, status: res.status, contentType, text, error: null };
+    if (!text.trim()) {
+      return {
+        configured: true,
+        found: false,
+        slug: canonicalSlug,
+        matchedSlug: null,
+        sourceUrl: safeUrl,
+        rawUrl: safeUrl,
+        attemptedUrl: safeUrl,
+        content: null,
+        contentType,
+        httpStatus: res.status,
+        fetchedAt: null,
+        cached: false,
+        error: `Zone01 returned an empty ${docLabel.toLowerCase()} document.`,
+      };
+    }
+
+    const fetchedAt = new Date().toISOString();
+    if (useCache) {
+      pruneContentCache(Date.now());
+      contentMarkdownCache.set(safeUrl, {
+        content: text,
+        contentType,
+        httpStatus: res.status,
+        etag: res.headers.get("etag"),
+        lastModified: res.headers.get("last-modified"),
+        fetchedAt,
+        expiresAtMs: Date.now() + CONTENT_CACHE_TTL_MS,
+      });
+    }
+
+    return {
+      configured: true,
+      found: true,
+      slug: canonicalSlug,
+      matchedSlug: canonicalSlug,
+      sourceUrl: safeUrl,
+      rawUrl: safeUrl,
+      attemptedUrl: safeUrl,
+      content: text,
+      contentType,
+      httpStatus: res.status,
+      fetchedAt,
+      cached: false,
+      error: null,
+    };
   } catch (err) {
-    const msg = err instanceof Error ? err.message : "Network error";
-    return { ok: false, status: 0, contentType: null, text: null, error: msg };
-  } finally {
-    clearTimeout(timer);
+    const reason =
+      err instanceof Error
+        ? err.name === "AbortError"
+          ? "Request timed out after 9 seconds."
+          : err.message
+        : "Network error while contacting Zone01 content API.";
+    return {
+      configured: true,
+      found: false,
+      slug: canonicalSlug,
+      matchedSlug: null,
+      sourceUrl: safeUrl,
+      rawUrl: safeUrl,
+      attemptedUrl: safeUrl,
+      content: null,
+      contentType: null,
+      httpStatus: null,
+      fetchedAt: null,
+      cached: false,
+      error: `Failed to fetch ${docLabel.toLowerCase()} from Zone01 Oujda: ${reason}`,
+    };
   }
 }
 
-export async function fetchZone01Readme(params: {
-  kind: SubjectKind;
+export async function fetchProjectSubject(params: {
   slug: string;
-  contentPath: string | null;
-  intraJwt: string;
+  contentPath?: string | null;
   forceRefresh?: boolean;
+  intraJwt?: string | null;
+  intraDomain?: string;
   fetchImpl?: typeof fetch;
-}): Promise<Zone01ReadmePayload> {
-  const safePath = normalizeZone01ContentPath(params.contentPath);
-  const base = {
-    configured: Boolean(safePath),
-    kind: params.kind,
+}): Promise<ProjectSubjectPayload> {
+  return fetchZone01ContentMarkdown({
     slug: params.slug,
-    path: safePath,
-    sourceUrl: safePath ? buildZone01ContentUrl(safePath) : null,
-  };
-
-  if (!safePath || !base.sourceUrl) {
-    return {
-      ...base,
-      configured: false,
-      found: false,
-      content: null,
-      fetchedAt: null,
-      cached: false,
-      error: params.kind === "audit"
-        ? "Audit README path is missing from Zone01 object attrs."
-        : "Subject README path is missing from Zone01 object attrs.",
-      status: null,
-      contentType: null,
-      authRequired: null,
-    };
-  }
-
-  const cacheKey = `${params.kind}:${safePath}`;
-  const now = Date.now();
-  const cached = memoryCache.get(cacheKey);
-  if (!params.forceRefresh && cached && cached.fetchedAtMs >= now - SUBJECT_CACHE_TTL_MS) {
-    return {
-      ...base,
-      found: true,
-      content: cached.content,
-      fetchedAt: new Date(cached.fetchedAtMs).toISOString(),
-      cached: true,
-      error: null,
-      status: 200,
-      contentType: cached.contentType,
-      authRequired: cached.authRequired,
-    };
-  }
-
-  // Try without auth first to detect whether auth is required; then retry with auth when needed.
-  const noAuth = await fetchZone01ContentOnce({
-    url: base.sourceUrl,
+    contentPath: params.contentPath,
+    label: "Subject",
+    forceRefresh: params.forceRefresh,
     intraJwt: params.intraJwt,
-    includeAuth: false,
+    intraDomain: params.intraDomain,
     fetchImpl: params.fetchImpl,
   });
+}
 
-  let chosen = noAuth;
-  let authRequired = false;
-  if (!noAuth.ok && (noAuth.status === 401 || noAuth.status === 403)) {
-    const withAuth = await fetchZone01ContentOnce({
-      url: base.sourceUrl,
-      intraJwt: params.intraJwt,
-      includeAuth: true,
-      fetchImpl: params.fetchImpl,
-    });
-    chosen = withAuth;
-    authRequired = true;
-  } else if (noAuth.ok) {
-    // Publicly accessible; still keep authRequired=false.
-    authRequired = false;
-  } else if (noAuth.status === 0) {
-    // Network/unknown; try with auth as a fallback in case of edge behavior.
-    const withAuth = await fetchZone01ContentOnce({
-      url: base.sourceUrl,
-      intraJwt: params.intraJwt,
-      includeAuth: true,
-      fetchImpl: params.fetchImpl,
-    });
-    if (withAuth.ok) {
-      chosen = withAuth;
-      authRequired = true;
-    }
-  }
-
-  if (!chosen.ok || !chosen.text) {
-    return {
-      ...base,
-      found: false,
-      content: null,
-      fetchedAt: null,
-      cached: false,
-      error: `Failed to fetch Zone01 README (${chosen.status || "network error"}): ${chosen.error || "unknown error"}`,
-      status: chosen.status || null,
-      contentType: chosen.contentType,
-      authRequired,
-    };
-  }
-
-  if (!isProbablyMarkdownPath(safePath) && !/text|markdown|json/i.test(chosen.contentType || "")) {
-    // still allow, but it's unexpected
-  }
-
-  const content = rewriteRelativeMarkdownUrls(chosen.text, base.sourceUrl);
-  const entry: CacheEntry = {
-    key: cacheKey,
-    sourceUrl: base.sourceUrl,
-    content,
-    fetchedAtMs: now,
-    contentType: chosen.contentType,
-    authRequired,
-  };
-  memoryCache.set(cacheKey, entry);
-
-  return {
-    ...base,
-    found: true,
-    content,
-    fetchedAt: new Date(now).toISOString(),
-    cached: false,
-    error: null,
-    status: chosen.status,
-    contentType: chosen.contentType,
-    authRequired,
-  };
+export async function fetchProjectsCatalogOptional(_options?: {
+  fetchImpl?: typeof fetch;
+}): Promise<ProjectsCatalogEntry[]> {
+  return [];
 }

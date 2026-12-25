@@ -39,6 +39,21 @@ export function normalizeLogin(login: string | null | undefined): string {
   return typeof login === "string" ? login.trim().toLowerCase() : "";
 }
 
+export function expandLoginCaseVariants(
+  logins: Array<string | null | undefined>
+): string[] {
+  const result = new Set<string>();
+  for (const raw of logins) {
+    if (typeof raw !== "string") continue;
+    const trimmed = raw.trim();
+    if (!trimmed) continue;
+    result.add(trimmed);
+    result.add(trimmed.toLowerCase());
+  }
+  return Array.from(result);
+}
+
+
 export function normalizeZone01Avatar(
   rawAvatar: string | null | undefined,
   baseDomain = ZONE01_BASE_URL

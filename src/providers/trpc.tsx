@@ -26,22 +26,45 @@ const trpcClient = trpc.createClient({
       fetch: async (input, init) => {
         const token = localStorage.getItem("jwt");
         const headers = new Headers(init?.headers);
-        
+
         if (token) {
           headers.set("Authorization", `Bearer ${token}`);
         }
 
         const response = await globalThis.fetch(input, {
           ...(init ?? {}),
+          credentials: "include",
           headers,
         });
 
-        // The Guard: Catch Unauthorized errors globally
-        if (response.status === 401 || response.status === 403) {
+        let isJwtAuthError = response.status === 401;
+        if (!isJwtAuthError) {
+          try {
+            const cloneText = await response.clone().text();
+            if (
+              cloneText.includes("invalid-jwt") ||
+              cloneText.includes("JWTExpired")
+            ) {
+              isJwtAuthError = true;
+            }
+          } catch {
+            // ignore clone errors
+          }
+        }
+
+        if (isJwtAuthError) {
           localStorage.removeItem("jwt");
           const path = window.location.pathname;
           if (path !== "/login" && path !== "/auth/callback") {
-            window.location.href = "/login";
+            void globalThis
+              .fetch("/api/auth/logout", { method: "POST", credentials: "include" })
+              .catch(() => {})
+              .finally(() => {
+                const next = encodeURIComponent(
+                  `${window.location.pathname}${window.location.search}`
+                );
+                window.location.assign(`/login?next=${next}`);
+              });
           }
         }
 

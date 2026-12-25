@@ -18,6 +18,7 @@ export function serveStaticFiles(app: App) {
     if (!accept.includes("text/html")) {
       return c.json({ error: "Not Found" }, 404);
     }
+    c.header("Cache-Control", "no-store, no-cache, must-revalidate");
     if (cachedIndexHtml !== null) {
       return c.html(cachedIndexHtml);
     }
@@ -30,3 +31,4 @@ export function serveStaticFiles(app: App) {
     }
   });
 }
+

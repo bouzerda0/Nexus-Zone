@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useState, useEffect } from "react";
 
 import { motion, AnimatePresence } from "framer-motion";
 import { Card, CardContent, CardHeader, CardTitle, CardDescription } from "@/components/ui/card";
@@ -6,65 +6,123 @@ import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { toast } from "sonner";
-import { Loader2, Fingerprint, AlertCircle } from "lucide-react";
+import { Loader2, Fingerprint, AlertCircle, Eye, EyeOff } from "lucide-react";
 import InteractiveBackground from "@/components/InteractiveBackground";
-import { Navigate } from "react-router";
 import { DEFAULT_AUTH_REDIRECT } from "@/lib/navigation";
+
+function getSafeNextPath(): string {
+  try {
+    const raw = new URLSearchParams(window.location.search).get("next");
+    if (!raw) return DEFAULT_AUTH_REDIRECT;
+    const candidate = raw.trim();
+    const decoded = decodeURIComponent(candidate);
+    if (
+      !candidate.startsWith("/") ||
+      candidate.startsWith("//") ||
+      candidate.includes("\\") ||
+      decoded.startsWith("//") ||
+      decoded.includes("\\") ||
+      /^[a-zA-Z][a-zA-Z0-9+.-]*:/.test(decoded) ||
+      candidate === "/login" ||
+      candidate.startsWith("/login?") ||
+      candidate.startsWith("/login/") ||
+      candidate.startsWith("/api/")
+    ) {
+      return DEFAULT_AUTH_REDIRECT;
+    }
+    return candidate;
+  } catch {
+    return DEFAULT_AUTH_REDIRECT;
+  }
+}
 
 export default function Login() {
   const [identifier, setIdentifier] = useState("");
   const [password, setPassword] = useState("");
+  const [showPassword, setShowPassword] = useState(false);
   const [errorMsg, setErrorMsg] = useState("");
   const [isPending, setIsPending] = useState(false);
 
-  // If JWT already exists, redirect to Hub
-  const hasToken = !!localStorage.getItem("jwt");
-  if (hasToken) {
-    return <Navigate to={DEFAULT_AUTH_REDIRECT} replace />;
-  }
+  // Confirm active HttpOnly session with server (handles cached/client navigations to /login).
+  useEffect(() => {
+    let cancelled = false;
+    void fetch("/api/auth/me", { credentials: "include", cache: "no-store" })
+      .then((res) => {
+        if (!cancelled && res.ok) {
+          window.location.assign(getSafeNextPath());
+        }
+      })
+      .catch(() => {
+        // Stay on login page
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, []);
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
 
-    if (!identifier || !password) {
+    const cleanIdentifier = identifier.trim();
+    if (!cleanIdentifier || !password) {
       setErrorMsg("Please fill in both fields");
       return;
     }
     setErrorMsg("");
     setIsPending(true);
 
+    const safeNext = getSafeNextPath();
+
     try {
-      const response = await fetch(
-        "https://learn.zone01oujda.ma/api/auth/signin",
-        {
-          method: "POST",
-          headers: {
-            Authorization: "Basic " + btoa(identifier + ":" + password),
-            "Content-Type": "application/json",
-          },
-          body: JSON.stringify({}),
-        }
-      );
+      const response = await fetch("/api/auth/login", {
+        method: "POST",
+        credentials: "include",
+        headers: {
+          "Content-Type": "application/json",
+        },
+        body: JSON.stringify({
+          username: cleanIdentifier,
+          password,
+          next: safeNext,
+        }),
+      });
 
-      if (!response.ok) {
-        throw new Error("Invalid credentials");
+      const data = (await response.json().catch(() => null)) as {
+        ok?: boolean;
+        error?: string;
+        token?: string;
+        next?: string;
+        login?: string;
+      } | null;
+
+      if (!response.ok || !data?.ok) {
+        throw new Error(data?.error || "Invalid credentials");
       }
 
-      // Zone 01 returns the JWT as a raw quoted string or JSON
-      const text = await response.text();
-      let token = "";
+      // Keep token only for legacy client-side Hasura queries; auth cookie is HttpOnly.
+      if (data.token) {
+        localStorage.setItem("jwt", data.token);
+      }
+
+      // Non-blocking browser password manager integration after verified login.
       try {
-        const parsed = JSON.parse(text);
-        token = typeof parsed === "string" ? parsed : parsed.jwt || parsed.token || "";
+        const win = window as unknown as {
+          PasswordCredential?: new (init: { id: string; password: string }) => Credential;
+        };
+        if (
+          typeof win.PasswordCredential === "function" &&
+          navigator.credentials &&
+          typeof navigator.credentials.store === "function"
+        ) {
+          const credential = new win.PasswordCredential({
+            id: cleanIdentifier,
+            password,
+          });
+          void navigator.credentials.store(credential).catch(() => {});
+        }
       } catch {
-        token = text.replace(/"/g, "");
+        // Unsupported or blocked by browser settings
       }
-
-      if (!token) {
-        throw new Error("No token received from server");
-      }
-
-      localStorage.setItem("jwt", token);
 
       try {
         const controller = new AbortController();
@@ -72,11 +130,14 @@ export default function Login() {
         await Promise.race([
           fetch("/api/notifications/sync-audits", {
             method: "POST",
+            credentials: "include",
             signal: controller.signal,
-            headers: {
-              Authorization: `Bearer ${token}`,
-              "x-intra-token": token,
-            },
+            headers: data.token
+              ? {
+                  Authorization: `Bearer ${data.token}`,
+                  "x-intra-token": data.token,
+                }
+              : undefined,
           }),
           new Promise<void>((resolve) => window.setTimeout(resolve, 1500)),
         ]).finally(() => window.clearTimeout(timeoutId));
@@ -85,7 +146,7 @@ export default function Login() {
       }
 
       toast.success("Login successful!");
-      window.location.replace(DEFAULT_AUTH_REDIRECT);
+      window.location.assign(safeNext);
     } catch (err: any) {
       const msg = err?.message || "Invalid credentials";
       setErrorMsg(msg);
@@ -131,6 +192,7 @@ export default function Login() {
                 <Label htmlFor="identifier" className="text-sm font-medium text-foreground/80 ml-1">Username / Email</Label>
                 <Input
                   id="identifier"
+                  name="username"
                   type="text"
                   placeholder="email or username"
                   value={identifier}
@@ -139,7 +201,10 @@ export default function Login() {
                     if (errorMsg) setErrorMsg("");
                   }}
                   disabled={isPending}
-                  autoComplete="off"
+                  autoComplete="username"
+                  autoCapitalize="none"
+                  autoCorrect="off"
+                  spellCheck={false}
                   className="rounded-xl h-11 bg-foreground/5 backdrop-blur-sm border-foreground/10 text-foreground placeholder:text-muted-foreground/50 focus-visible:ring-1 focus-visible:ring-primary/50 focus-visible:border-primary/50 transition-all"
                   required
                 />
@@ -147,20 +212,33 @@ export default function Login() {
 
               <div className="space-y-2">
                 <Label htmlFor="password" className="text-sm font-medium text-foreground/80 ml-1">Password</Label>
-                <Input
-                  id="password"
-                  type="password"
-                  placeholder="••••••••"
-                  value={password}
-                  onChange={(e) => {
-                    setPassword(e.target.value);
-                    if (errorMsg) setErrorMsg("");
-                  }}
-                  disabled={isPending}
-                  autoComplete="new-password"
-                  className="rounded-xl h-11 bg-foreground/5 backdrop-blur-sm border-foreground/10 text-foreground placeholder:text-muted-foreground/50 focus-visible:ring-1 focus-visible:ring-primary/50 focus-visible:border-primary/50 transition-all"
-                  required
-                />
+                <div className="relative">
+                  <Input
+                    id="password"
+                    name="password"
+                    type={showPassword ? "text" : "password"}
+                    placeholder="••••••••"
+                    value={password}
+                    onChange={(e) => {
+                      setPassword(e.target.value);
+                      if (errorMsg) setErrorMsg("");
+                    }}
+                    disabled={isPending}
+                    autoComplete="current-password"
+                    className="rounded-xl h-11 pr-10 bg-foreground/5 backdrop-blur-sm border-foreground/10 text-foreground placeholder:text-muted-foreground/50 focus-visible:ring-1 focus-visible:ring-primary/50 focus-visible:border-primary/50 transition-all"
+                    required
+                  />
+                  <button
+                    type="button"
+                    onClick={() => setShowPassword((prev) => !prev)}
+                    aria-label={showPassword ? "Hide password" : "Show password"}
+                    aria-pressed={showPassword}
+                    disabled={isPending}
+                    className="absolute inset-y-0 right-0 flex items-center justify-center px-3 text-muted-foreground hover:text-foreground transition-colors"
+                  >
+                    {showPassword ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
+                  </button>
+                </div>
               </div>
 
               <div className="pt-2 space-y-3">
@@ -205,3 +283,4 @@ export default function Login() {
     </div>
   );
 }
+

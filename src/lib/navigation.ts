@@ -11,16 +11,21 @@ export interface NavItem {
 export const DEFAULT_AUTH_REDIRECT = "/hub";
 
 export const NAV_ITEMS: NavItem[] = [
-  { name: "Piscine", path: "/piscine", icon: Waves, color: "#00B4D8" },
-  { name: "Projects", path: "/projects", icon: FolderGit2, color: "#6366F1" },
-  { name: "Habitat", path: "/habitat", icon: Home, color: "#FDCB6E" },
-  { name: "Spirit", path: "/spirit-arena", icon: Activity, color: "#55EFC4" },
-  { name: "Talents", path: "/Talents", icon: Users, color: "#4c1d95" },
-  { name: "Squads", path: "/squads", icon: UserPlus, color: "#EF4444" },
+  { name: "Project", path: "/projects", icon: FolderGit2, color: "#f97316" },
+  { name: "Squads", path: "/squads", icon: UserPlus, color: "#a855f7" },
+  { name: "Talents", path: "/Talents", icon: Users, color: "#3b82f6" },
+  { name: "Piscines", path: "/piscine", icon: Waves, color: "#06b6d4" },
+  { name: "Spirit", path: "/spirit-arena", icon: Activity, color: "#10b981" },
+  { name: "Habitat", path: "/habitat", icon: Home, color: "#eab308" },
 ];
 
 export function isNavItemActive(pathname: string, itemPath: string): boolean {
   const current = pathname.toLowerCase();
   const target = itemPath.toLowerCase();
-  return current === target || current.startsWith(`${target}/`);
+  if (current === target || current.startsWith(`${target}/`)) return true;
+  if (target === "/projects" && (current === "/project" || current.startsWith("/project/"))) return true;
+  if (target === "/piscine" && (current === "/piscines" || current.startsWith("/piscines/"))) return true;
+  if (target === "/spirit-arena" && (current === "/spirit" || current.startsWith("/spirit/"))) return true;
+  return false;
 }
+
