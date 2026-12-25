@@ -179,7 +179,8 @@ async function fetchProjectsDirectoryShared(
     }
   }
 
-  const promise = (async (): Promise<FetchResult<ProjectsDirectoryResponse>> => {
+  let promise!: Promise<FetchResult<ProjectsDirectoryResponse>>;
+  promise = (async (): Promise<FetchResult<ProjectsDirectoryResponse>> => {
     try {
       const qs = forceRefresh ? "?refresh=1" : "";
       const res = await fetch(`/api/projects${qs}`, {
@@ -251,7 +252,8 @@ async function fetchProjectDetailShared(
     }
   }
 
-  const promise = (async (): Promise<FetchResult<ProjectDetailPayload>> => {
+  let promise!: Promise<FetchResult<ProjectDetailPayload>>;
+  promise = (async (): Promise<FetchResult<ProjectDetailPayload>> => {
     try {
       const qs = forceRefresh ? "?refresh=1" : "";
       const res = await fetch(
