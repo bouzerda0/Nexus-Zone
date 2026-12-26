@@ -8,6 +8,8 @@ import {
 } from "./announcements.js";
 import { resetAnnouncementsMemoryStateForTesting } from "../lib/discord-announcements.js";
 
+const TEST_CHANNEL_ID = "222222222222222222";
+
 test("Announcements REST endpoints sync, respect throttle/cooldown, and return no-store headers", async () => {
   resetAnnouncementsMemoryStateForTesting();
   resetAnnouncementsRouteStateForTesting();
@@ -16,8 +18,10 @@ test("Announcements REST endpoints sync, respect throttle/cooldown, and return n
   registerAnnouncementsHttpRoutes(app);
 
   const prevToken = process.env.DISCORD_BOT_TOKEN;
+  const prevChannelId = process.env.DISCORD_CHANNEL_ID;
   const originalFetch = globalThis.fetch;
   process.env.DISCORD_BOT_TOKEN = "test-discord-bot-token";
+  process.env.DISCORD_CHANNEL_ID = TEST_CHANNEL_ID;
 
   let discordCalls = 0;
   globalThis.fetch = (async () => {
@@ -59,6 +63,7 @@ test("Announcements REST endpoints sync, respect throttle/cooldown, and return n
     assert.match(getRes1.headers.get("cache-control") ?? "", /no-store/);
     const getJson1 = (await getRes1.json()) as any;
     assert.equal(getJson1.ok, true);
+    assert.equal(getJson1.configured, true);
     assert.equal(getJson1.announcements.length, 2);
     assert.equal(getJson1.announcements[0].discordMessageId, "3002");
     assert.equal(getJson1.announcements[1].discordMessageId, "3001");
@@ -85,5 +90,53 @@ test("Announcements REST endpoints sync, respect throttle/cooldown, and return n
     } else {
       process.env.DISCORD_BOT_TOKEN = prevToken;
     }
+    if (prevChannelId === undefined) {
+      delete process.env.DISCORD_CHANNEL_ID;
+    } else {
+      process.env.DISCORD_CHANNEL_ID = prevChannelId;
+    }
+    resetAnnouncementsMemoryStateForTesting();
+  }
+});
+
+test("Announcements REST endpoint surfaces accurate 403 diagnostics without leaking the token", async () => {
+  resetAnnouncementsMemoryStateForTesting();
+  resetAnnouncementsRouteStateForTesting();
+
+  const app = new Hono<{ Bindings: HttpBindings }>();
+  registerAnnouncementsHttpRoutes(app);
+
+  const prevToken = process.env.DISCORD_BOT_TOKEN;
+  const prevChannelId = process.env.DISCORD_CHANNEL_ID;
+  const originalFetch = globalThis.fetch;
+  const testToken = "test-discord-bot-token";
+  process.env.DISCORD_BOT_TOKEN = testToken;
+  process.env.DISCORD_CHANNEL_ID = TEST_CHANNEL_ID;
+
+  globalThis.fetch = (async () =>
+    new Response(
+      JSON.stringify({ code: 50013, message: "Missing Permissions" }),
+      { status: 403, headers: { "content-type": "application/json" } }
+    )) as typeof fetch;
+
+  try {
+    const res = await app.request("/api/announcements/sync", { method: "POST" });
+    assert.equal(res.status, 200);
+    const body = (await res.json()) as any;
+    assert.match(body.syncWarning, /Read Message History/);
+    assert.equal(JSON.stringify(body).includes(testToken), false);
+  } finally {
+    globalThis.fetch = originalFetch;
+    if (prevToken === undefined) {
+      delete process.env.DISCORD_BOT_TOKEN;
+    } else {
+      process.env.DISCORD_BOT_TOKEN = prevToken;
+    }
+    if (prevChannelId === undefined) {
+      delete process.env.DISCORD_CHANNEL_ID;
+    } else {
+      process.env.DISCORD_CHANNEL_ID = prevChannelId;
+    }
+    resetAnnouncementsMemoryStateForTesting();
   }
 });

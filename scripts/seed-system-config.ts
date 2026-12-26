@@ -1,7 +1,7 @@
 import "dotenv/config";
 import postgres from "postgres";
 
-const DEFAULT_CHANNEL_ID = "1581790832657305824";
+const CHANNEL_ID_RE = /^\d{5,32}$/;
 
 function requireEnv(name: string): string {
   const value = process.env[name]?.trim();
@@ -17,8 +17,12 @@ function requireEnv(name: string): string {
 async function main(): Promise<void> {
   const databaseUrl = requireEnv("DATABASE_URL");
   const botToken = requireEnv("DISCORD_BOT_TOKEN");
-  const channelId =
-    process.env.DISCORD_CHANNEL_ID?.trim() || DEFAULT_CHANNEL_ID;
+  const channelId = requireEnv("DISCORD_CHANNEL_ID");
+  if (!CHANNEL_ID_RE.test(channelId)) {
+    throw new Error(
+      "DISCORD_CHANNEL_ID must be a valid Discord snowflake ID (5-32 digits)."
+    );
+  }
 
   const sql = postgres(databaseUrl, {
     max: 1,
@@ -62,11 +66,7 @@ async function main(): Promise<void> {
         .join(", ")}`
     );
     for (const row of rows) {
-      console.log(
-        row.key === "DISCORD_BOT_TOKEN"
-          ? `  ${row.key}: <set (${row.value.length} chars)>`
-          : `  ${row.key}: ${row.value}`
-      );
+      console.log(`  ${row.key}: <set (${row.value.length} chars)>`);
     }
   } finally {
     await sql.end({ timeout: 5 });

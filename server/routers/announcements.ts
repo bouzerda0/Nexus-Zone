@@ -66,8 +66,8 @@ export async function handleGetAnnouncements(c: Context) {
 
   const syncRes = await syncDiscordAnnouncements({ force: false });
   const listRes = await listAnnouncements();
-  const { botToken } = await resolveDiscordCredentials();
-  const configured = Boolean(botToken);
+  const { botToken, channelId } = await resolveDiscordCredentials();
+  const configured = Boolean(botToken && channelId);
 
   return c.json(
     {
@@ -103,7 +103,7 @@ export async function handlePostSyncAnnouncements(c: Context) {
 
   if (withinCooldown) {
     const listRes = await listAnnouncements();
-    const { botToken } = await resolveDiscordCredentials();
+    const { botToken, channelId } = await resolveDiscordCredentials();
     return c.json(
       {
         ok: true,
@@ -112,7 +112,7 @@ export async function handlePostSyncAnnouncements(c: Context) {
         throttled: true,
         announcements: listRes.announcements,
         lastSyncedAt: listRes.lastSyncedAt,
-        configured: Boolean(botToken),
+        configured: Boolean(botToken && channelId),
       },
       200
     );
@@ -121,8 +121,8 @@ export async function handlePostSyncAnnouncements(c: Context) {
   lastManualSyncRequestMs = nowMs;
   const syncRes = await syncDiscordAnnouncements({ force: true });
   const listRes = await listAnnouncements();
-  const { botToken } = await resolveDiscordCredentials();
-  const configured = Boolean(botToken);
+  const { botToken, channelId } = await resolveDiscordCredentials();
+  const configured = Boolean(botToken && channelId);
 
   return c.json(
     {

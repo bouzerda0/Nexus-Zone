@@ -10,10 +10,30 @@ import { env } from "./env.js";
 import { ensureStartupSchema, getDb } from "../queries/connection.js";
 import { insertAnnouncementNotificationsIdempotent } from "./audit-notifications.js";
 
-export const DEFAULT_DISCORD_CHANNEL_ID = "1581790832657305824";
 export const DISCORD_API_BASE = "https://discord.com/api/v10";
 export const ANNOUNCEMENT_SYNC_THROTTLE_MS = 60_000;
 export const DEFAULT_ANNOUNCEMENTS_LIMIT = 25;
+
+const DISCORD_SNOWFLAKE_RE = /^\d{5,32}$/;
+const DISCORD_CROSSPOSTED_FLAG = 1 << 3;
+const DISCORD_IS_CROSSPOST_FLAG = 1 << 6;
+
+/** Discord system message types that are never human/staff announcements. */
+const DISCORD_SYSTEM_MESSAGE_TYPES = new Set([
+  1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 14, 15, 16, 17, 18, 20, 22, 23, 24,
+  25, 26, 27, 28, 29, 30, 31, 32, 33,
+]);
+
+/**
+ * Trims and validates a Discord snowflake channel ID. Returns null for empty,
+ * padded-only, or obviously malformed non-numeric values.
+ */
+export function normalizeDiscordChannelId(
+  raw: string | null | undefined
+): string | null {
+  const trimmed = (raw ?? "").trim();
+  return DISCORD_SNOWFLAKE_RE.test(trimmed) ? trimmed : null;
+}
 
 export interface AnnouncementDto {
   id: number;
@@ -55,12 +75,21 @@ export interface DiscordRawMessage {
   type?: number | null;
   content?: string | null;
   timestamp?: string | null;
+  guild_id?: string | null;
+  channel_id?: string | null;
   webhook_id?: string | null;
+  flags?: number | null;
+  message_reference?: {
+    message_id?: string | null;
+    channel_id?: string | null;
+    guild_id?: string | null;
+  } | null;
   author?: {
     id?: string | null;
     username?: string | null;
     global_name?: string | null;
     avatar?: string | null;
+    bot?: boolean | null;
   } | null;
   attachments?: DiscordRawAttachment[] | null;
   embeds?: DiscordRawEmbed[] | null;
@@ -85,6 +114,9 @@ const memoryAnnouncements = new Map<string, AnnouncementDto>();
 let memoryLastSyncedAtMs = 0;
 let rateLimitedUntilMs = 0;
 let inFlightSyncPromise: Promise<SyncDiscordAnnouncementsResult> | null = null;
+let activeBotToken: string | null = null;
+let activeChannelId: string | null = null;
+let lastSuccessfulSyncChannelId: string | null = null;
 
 export function resetAnnouncementsMemoryStateForTesting(): void {
   memoryNextId = 1;
@@ -92,7 +124,38 @@ export function resetAnnouncementsMemoryStateForTesting(): void {
   memoryLastSyncedAtMs = 0;
   rateLimitedUntilMs = 0;
   inFlightSyncPromise = null;
+  activeBotToken = null;
+  activeChannelId = null;
+  lastSuccessfulSyncChannelId = null;
   systemConfigCache = null;
+}
+
+/**
+ * Clears stale caches/cooldowns when the configured channel or bot token
+ * changes so switching to a followed channel takes effect immediately.
+ */
+function applyCredentialChange(botToken: string, channelId: string): void {
+  const channelChanged =
+    activeChannelId !== null && activeChannelId !== channelId;
+  const tokenChanged = activeBotToken !== null && activeBotToken !== botToken;
+  if (!channelChanged && !tokenChanged) {
+    activeBotToken = botToken;
+    activeChannelId = channelId;
+    return;
+  }
+
+  if (channelChanged) {
+    // Do not keep serving the old channel's cached announcements.
+    memoryAnnouncements.clear();
+    memoryNextId = 1;
+    memoryLastSyncedAtMs = 0;
+    inFlightSyncPromise = null;
+    lastSuccessfulSyncChannelId = null;
+  }
+  rateLimitedUntilMs = 0;
+  systemConfigCache = null;
+  activeBotToken = botToken;
+  activeChannelId = channelId;
 }
 
 function hasRealDatabase(): boolean {
@@ -107,6 +170,7 @@ const DISCORD_CONFIG_KEYS = ["DISCORD_BOT_TOKEN", "DISCORD_CHANNEL_ID"] as const
 const SYSTEM_CONFIG_CACHE_TTL_MS = 60_000;
 
 interface SystemConfigCacheEntry {
+  cacheKey: string;
   values: Map<string, string>;
   expiresAt: number;
 }
@@ -124,7 +188,12 @@ async function loadSystemConfig(keys: readonly string[]): Promise<Map<string, st
   if (keys.length === 0) return values;
 
   const now = Date.now();
-  if (systemConfigCache && systemConfigCache.expiresAt > now) {
+  const cacheKey = [...keys].sort().join(",");
+  if (
+    systemConfigCache &&
+    systemConfigCache.cacheKey === cacheKey &&
+    systemConfigCache.expiresAt > now
+  ) {
     for (const key of keys) {
       const cached = systemConfigCache.values.get(key);
       if (cached) values.set(key, cached);
@@ -148,6 +217,7 @@ async function loadSystemConfig(keys: readonly string[]): Promise<Map<string, st
     }
 
     systemConfigCache = {
+      cacheKey,
       values: new Map(values),
       expiresAt: now + SYSTEM_CONFIG_CACHE_TTL_MS,
     };
@@ -165,59 +235,69 @@ export interface DiscordCredentials {
   botToken: string;
   channelId: string;
   botTokenSource: "override" | "env" | "system_config" | "missing";
-  channelIdSource: "override" | "env" | "system_config" | "default";
+  channelIdSource: "override" | "env" | "system_config" | "missing";
 }
 
 /**
- * Resolves Discord credentials with explicit overrides first, then the
- * `system_config` table in PostgreSQL, then host environment variables, and
- * finally the default announcements channel. This lets production read
- * credentials from the database without Vercel dashboard access, while DB
- * values take precedence over stale env vars.
+ * Resolves Discord credentials with explicit overrides first, then host
+ * environment variables (Vercel/.env), then the `system_config` table in
+ * PostgreSQL as a fallback. Host env values take precedence so updating
+ * DISCORD_CHANNEL_ID in Vercel immediately switches to the followed channel
+ * even if an older ID was stored in the database. No hardcoded channel ID
+ * fallback is used.
  */
 export async function resolveDiscordCredentials(overrides?: {
   botTokenOverride?: string;
   channelIdOverride?: string;
 }): Promise<DiscordCredentials> {
-  const envBotToken = process.env.DISCORD_BOT_TOKEN?.trim() ?? "";
-  const envChannelId = process.env.DISCORD_CHANNEL_ID?.trim() ?? "";
   const hasBotTokenOverride = overrides?.botTokenOverride !== undefined;
   const overrideBotToken = overrides?.botTokenOverride?.trim() ?? "";
-  const overrideChannelId = overrides?.channelIdOverride?.trim() ?? "";
+  const overrideChannelId = normalizeDiscordChannelId(
+    overrides?.channelIdOverride
+  );
+  const envBotToken = process.env.DISCORD_BOT_TOKEN?.trim() ?? "";
+  const envChannelId = normalizeDiscordChannelId(process.env.DISCORD_CHANNEL_ID);
 
-  const stored =
-    !hasBotTokenOverride || !overrideChannelId
-      ? await loadSystemConfig(DISCORD_CONFIG_KEYS)
-      : new Map<string, string>();
+  const needsStoredConfig =
+    !hasBotTokenOverride &&
+    ((!overrideBotToken && !envBotToken) ||
+      (!overrideChannelId && !envChannelId));
+  const stored = needsStoredConfig
+    ? await loadSystemConfig(DISCORD_CONFIG_KEYS)
+    : new Map<string, string>();
 
-  const storedToken = stored.get("DISCORD_BOT_TOKEN") ?? "";
-  const storedChannelId = stored.get("DISCORD_CHANNEL_ID") ?? "";
+  const storedToken = stored.get("DISCORD_BOT_TOKEN")?.trim() ?? "";
+  const storedChannelId = normalizeDiscordChannelId(
+    stored.get("DISCORD_CHANNEL_ID")
+  );
 
   let botToken = "";
   let botTokenSource: DiscordCredentials["botTokenSource"] = "missing";
   if (hasBotTokenOverride) {
     botToken = overrideBotToken;
     botTokenSource = overrideBotToken ? "override" : "missing";
-  } else if (storedToken) {
-    botToken = storedToken;
-    botTokenSource = "system_config";
   } else if (envBotToken) {
     botToken = envBotToken;
     botTokenSource = "env";
+  } else if (storedToken) {
+    botToken = storedToken;
+    botTokenSource = "system_config";
   }
 
-  let channelId = DEFAULT_DISCORD_CHANNEL_ID;
-  let channelIdSource: DiscordCredentials["channelIdSource"] = "default";
+  let channelId = "";
+  let channelIdSource: DiscordCredentials["channelIdSource"] = "missing";
   if (overrideChannelId) {
     channelId = overrideChannelId;
     channelIdSource = "override";
-  } else if (storedChannelId) {
-    channelId = storedChannelId;
-    channelIdSource = "system_config";
   } else if (envChannelId) {
     channelId = envChannelId;
     channelIdSource = "env";
+  } else if (storedChannelId) {
+    channelId = storedChannelId;
+    channelIdSource = "system_config";
   }
+
+  applyCredentialChange(botToken, channelId);
 
   return {
     botToken,
@@ -248,7 +328,7 @@ export function normalizeDiscordAuthorName(
   rawName: string | null | undefined
 ): string {
   const trimmed = (rawName ?? "").trim();
-  if (!trimmed) return "Zone01 Announcements";
+  if (!trimmed || /^webhook$/i.test(trimmed)) return "Zone01 Announcements";
 
   // Remove trailing webhook badges like "[Webhook]" or "(Webhook)"
   let cleaned = trimmed
@@ -265,6 +345,23 @@ export function normalizeDiscordAuthorName(
   }
 
   return cleaned || "Zone01 Announcements";
+}
+
+/**
+ * Detects legitimate announcements delivered by Discord's channel Follow
+ * feature (webhook messages with `author.bot === true` and a `webhook_id`) or
+ * flagged as crossposts. These MUST NOT be dropped by a generic `author.bot`
+ * filter — that is how followed announcements arrive in the target room.
+ */
+export function isFollowedOrCrosspostedDiscordMessage(
+  raw: DiscordRawMessage | null | undefined
+): boolean {
+  if (!raw) return false;
+  if (typeof raw.webhook_id === "string" && raw.webhook_id.trim()) return true;
+  const flags = typeof raw.flags === "number" ? raw.flags : 0;
+  return (
+    (flags & (DISCORD_CROSSPOSTED_FLAG | DISCORD_IS_CROSSPOST_FLAG)) !== 0
+  );
 }
 
 export function buildDiscordAvatarUrl(
@@ -311,6 +408,19 @@ export function normalizeDiscordMessage(
   raw: DiscordRawMessage | null | undefined
 ): NormalizedAnnouncementInput | null {
   if (!raw || typeof raw.id !== "string" || !/^\d+$/.test(raw.id.trim())) {
+    return null;
+  }
+
+  const followedCrosspost = isFollowedOrCrosspostedDiscordMessage(raw);
+
+  // Skip Discord system noise (pin notices, joins, boosts, follow adds, etc.).
+  // Normal messages, followed-channel webhook crossposts, and replies all use
+  // type 0 (or 19 for replies) and are accepted regardless of `author.bot`.
+  if (
+    !followedCrosspost &&
+    typeof raw.type === "number" &&
+    DISCORD_SYSTEM_MESSAGE_TYPES.has(raw.type)
+  ) {
     return null;
   }
 
@@ -380,7 +490,9 @@ export function normalizeDiscordMessage(
     return null;
   }
 
-  const rawAuthor = raw.author?.global_name || raw.author?.username;
+  const rawAuthor = followedCrosspost
+    ? raw.author?.username || raw.author?.global_name
+    : raw.author?.global_name || raw.author?.username;
   const authorName = normalizeDiscordAuthorName(rawAuthor);
   const authorAvatar = buildDiscordAvatarUrl(raw.author);
 
@@ -400,16 +512,35 @@ export function normalizeDiscordMessage(
   };
 }
 
+/**
+ * Produces readable fallback text from embeds (title/description) or
+ * attachment names when the message has no plain `content` — common for rich
+ * announcements and crossposts delivered via followed channels.
+ */
+export function extractDiscordAnnouncementFallbackText(
+  item: NormalizedAnnouncementInput
+): string {
+  if (item.content) return item.content;
+
+  const embedText = item.embeds
+    .map((e) => [e.title, e.description].filter(Boolean).join(" — "))
+    .filter(Boolean)
+    .join(" · ");
+  if (embedText) return embedText;
+
+  if (item.attachments.length > 0) {
+    return item.attachments
+      .map((att) => `Shared ${att.filename}`)
+      .join(", ");
+  }
+
+  return "New campus announcement posted.";
+}
+
 export function formatAnnouncementNotificationPreview(
   item: NormalizedAnnouncementInput
 ): string {
-  const rawText =
-    item.content ||
-    item.embeds.find((e) => e.title || e.description)?.title ||
-    item.embeds.find((e) => e.description)?.description ||
-    (item.attachments.length > 0
-      ? `Shared ${item.attachments[0].filename}`
-      : "New campus announcement posted.");
+  const rawText = extractDiscordAnnouncementFallbackText(item);
 
   const singleLine = rawText
     .replace(/```[\s\S]*?```/g, " [code] ")
@@ -420,6 +551,20 @@ export function formatAnnouncementNotificationPreview(
   const clipped =
     singleLine.length > 140 ? `${singleLine.slice(0, 137)}...` : singleLine;
   return `${item.authorName}: ${clipped}`;
+}
+
+async function readDiscordErrorBody(
+  res: Response
+): Promise<{ code?: number; retry_after?: number } | null> {
+  try {
+    const body = (await res.json()) as unknown;
+    if (body && typeof body === "object") {
+      return body as { code?: number; retry_after?: number };
+    }
+  } catch {
+    // Ignore non-JSON error bodies
+  }
+  return null;
 }
 
 export async function fetchDiscordChannelMessages(params: {
@@ -436,12 +581,20 @@ export async function fetchDiscordChannelMessages(params: {
       error: string;
     }
 > {
-  const cleanChannelId = params.channelId.trim();
-  if (!/^\d{5,32}$/.test(cleanChannelId)) {
+  const cleanChannelId = normalizeDiscordChannelId(params.channelId);
+  if (!cleanChannelId) {
     return {
       ok: false,
       rateLimited: false,
-      error: "Invalid Discord channel ID.",
+      error: "Invalid Discord channel ID (expected a numeric snowflake).",
+    };
+  }
+  const botToken = params.botToken?.trim() ?? "";
+  if (!botToken) {
+    return {
+      ok: false,
+      rateLimited: false,
+      error: "Discord bot token is not configured.",
     };
   }
 
@@ -457,24 +610,23 @@ export async function fetchDiscordChannelMessages(params: {
       method: "GET",
       signal: controller.signal,
       headers: {
-        Authorization: `Bot ${params.botToken}`,
+        Authorization: `Bot ${botToken}`,
         "User-Agent": "NexusZone/1.0",
       },
     });
 
     if (res.status === 429) {
-      let retryAfterSec = Number(res.headers.get("retry-after") || "0");
-      try {
-        const body = (await res.json()) as { retry_after?: number };
-        if (typeof body?.retry_after === "number" && body.retry_after > 0) {
-          retryAfterSec = body.retry_after;
-        }
-      } catch {
-        // Ignore parse failures on rate-limit body
-      }
+      const body = await readDiscordErrorBody(res);
+      const retryAfterHeader = Number(res.headers.get("retry-after") || "0");
+      const retryAfterSec =
+        typeof body?.retry_after === "number" && body.retry_after > 0
+          ? body.retry_after
+          : Number.isFinite(retryAfterHeader) && retryAfterHeader > 0
+          ? retryAfterHeader
+          : 60;
       const retryAfterMs = Math.max(
         5_000,
-        Math.ceil((Number.isFinite(retryAfterSec) && retryAfterSec > 0 ? retryAfterSec : 60) * 1000)
+        Math.ceil(retryAfterSec * 1000)
       );
       return {
         ok: false,
@@ -484,11 +636,42 @@ export async function fetchDiscordChannelMessages(params: {
       };
     }
 
-    if (res.status === 401 || res.status === 403) {
+    if (res.status === 401) {
       return {
         ok: false,
         rateLimited: false,
-        error: "Discord bot token lacks permission to read this channel.",
+        error: "Discord bot token is invalid or revoked (401).",
+      };
+    }
+
+    if (res.status === 403) {
+      const body = await readDiscordErrorBody(res);
+      const code = typeof body?.code === "number" ? body.code : null;
+      return {
+        ok: false,
+        rateLimited: false,
+        error:
+          code === 50001
+            ? "Discord bot lacks access to this channel (View Channel permission or bot not in the server)."
+            : code === 50013
+            ? "Discord bot lacks Read Message History permission on this channel."
+            : "Discord bot lacks permission to read this channel (403).",
+      };
+    }
+
+    if (res.status === 404) {
+      return {
+        ok: false,
+        rateLimited: false,
+        error: "Discord channel ID not found (wrong ID or deleted channel).",
+      };
+    }
+
+    if (res.status >= 500) {
+      return {
+        ok: false,
+        rateLimited: false,
+        error: `Discord API is temporarily unavailable (HTTP ${res.status}).`,
       };
     }
 
@@ -514,11 +697,14 @@ export async function fetchDiscordChannelMessages(params: {
       messages: payload as DiscordRawMessage[],
     };
   } catch (err) {
+    // Never surface raw fetch errors (which may include request headers/URLs).
+    const timedOut = err instanceof Error && err.name === "AbortError";
     return {
       ok: false,
       rateLimited: false,
-      error:
-        err instanceof Error ? err.message : "Unable to reach Discord API.",
+      error: timedOut
+        ? "Discord API request timed out."
+        : "Unable to reach Discord API.",
     };
   } finally {
     clearTimeout(timer);
@@ -643,7 +829,17 @@ export async function syncDiscordAnnouncements(options?: {
 
   const run = async (): Promise<SyncDiscordAnnouncementsResult> => {
     const nowMs = options?.nowMs ?? Date.now();
-    const lastSyncMs = await getLastSyncedAtMs();
+    const { botToken, channelId } = await resolveDiscordCredentials({
+      botTokenOverride: options?.botTokenOverride,
+      channelIdOverride: options?.channelIdOverride,
+    });
+
+    // When the configured channel changes, bypass any previous 60s throttle so
+    // the new followed channel is fetched right away.
+    const channelSwitched =
+      lastSuccessfulSyncChannelId !== null &&
+      lastSuccessfulSyncChannelId !== channelId;
+    const lastSyncMs = channelSwitched ? 0 : await getLastSyncedAtMs();
     const lastSyncedAtIso =
       lastSyncMs > 0 ? new Date(lastSyncMs).toISOString() : null;
 
@@ -676,17 +872,27 @@ export async function syncDiscordAnnouncements(options?: {
       };
     }
 
-    const { botToken, channelId } = await resolveDiscordCredentials({
-      botTokenOverride: options?.botTokenOverride,
-      channelIdOverride: options?.channelIdOverride,
-    });
-
     if (!botToken) {
       return {
         ok: true,
         throttled: false,
         skipped: true,
         reason: "missing_bot_token",
+        error: "Discord bot token is not configured; set DISCORD_BOT_TOKEN.",
+        syncedCount: 0,
+        newlyInsertedCount: 0,
+        lastSyncedAt: lastSyncedAtIso,
+      };
+    }
+
+    if (!channelId) {
+      return {
+        ok: true,
+        throttled: false,
+        skipped: true,
+        reason: "missing_channel_id",
+        error:
+          "Discord channel ID is missing or invalid; set DISCORD_CHANNEL_ID to the linked/followed announcements channel.",
         syncedCount: 0,
         newlyInsertedCount: 0,
         lastSyncedAt: lastSyncedAtIso,
@@ -724,6 +930,7 @@ export async function syncDiscordAnnouncements(options?: {
 
     const newlyInserted = await upsertNormalizedAnnouncements(normalized);
     await setLastSyncedAtMs(nowMs);
+    lastSuccessfulSyncChannelId = channelId;
 
     if (newlyInserted.length > 0) {
       await insertAnnouncementNotificationsIdempotent(
