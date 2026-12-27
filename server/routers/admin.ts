@@ -21,11 +21,19 @@ import {
 } from "../../db/schema.js";
 import { eq, desc, sql, count, ilike, or, gte } from "drizzle-orm";
 import { TRPCError } from "@trpc/server";
-import * as cookie from "cookie";
-import { SignJWT } from "jose";
-import { Session } from "../../contracts/constants.js";
-import { getSessionCookieOptions } from "../lib/cookies.js";
-import { env } from "../lib/env.js";
+import { env, getAdminEmails } from "../lib/env.js";
+import {
+  NEXUS_SESSION_COOKIE_NAME,
+  signNexusSessionCookie,
+} from "../lib/auth-helpers.js";
+import { saveUserIntraToken } from "../lib/audit-notifications.js";
+import {
+  cleanCookieToken,
+  getSessionCookieOptionsForRequest,
+  isJwtExpired,
+  serializeSessionCookie,
+} from "../lib/session.js";
+import { invalidateUserContextCache } from "../context.js";
 
 // ─── Admin Router ─────────────────────────────────────────────────
 // All procedures use `adminQuery` which enforces:
@@ -41,8 +49,16 @@ export const adminRouter = createRouter({
       const db = getDb();
       let authenticatedUser = null;
 
+      const cleanIdentifier = input.identifier.trim();
+      if (!cleanIdentifier || !input.password) {
+        throw new TRPCError({
+          code: "BAD_REQUEST",
+          message: "Username and password are required",
+        });
+      }
+
       // Guest demo login bypass is disallowed for admin console
-      if (input.identifier === "guest@demo.com" && input.password === "guest123") {
+      if (cleanIdentifier === "guest@demo.com" && input.password === "guest123") {
         throw new TRPCError({
           code: "UNAUTHORIZED",
           message: "Guest user is not authorized as admin",
@@ -51,8 +67,9 @@ export const adminRouter = createRouter({
 
       // Dev-only login bypass for seeded users (useful for testing admin console)
       let isDevBypass = false;
+      let jwt = "";
       if (process.env.NODE_ENV !== "production" && input.password === "testpassword123") {
-        const [localUser] = await db.select().from(users).where(eq(users.login, input.identifier));
+        const [localUser] = await db.select().from(users).where(eq(users.login, cleanIdentifier));
         if (localUser) {
           authenticatedUser = localUser;
           isDevBypass = true;
@@ -60,7 +77,13 @@ export const adminRouter = createRouter({
       }
 
       if (!isDevBypass) {
-        const domain = process.env.VITE_INTRA_DOMAIN || process.env.INTRA_DOMAIN;
+        const domain = (
+          process.env.INTRA_DOMAIN ||
+          process.env.VITE_INTRA_DOMAIN ||
+          env.intraDomain
+        )
+          .trim()
+          .replace(/\/$/, "");
         if (!domain) {
           console.error("Auth Error: INTRA_DOMAIN or VITE_INTRA_DOMAIN is missing in environment variables");
           throw new TRPCError({
@@ -70,7 +93,7 @@ export const adminRouter = createRouter({
         }
 
         const targetUrl = `${domain}/api/auth/signin`;
-        const encodedCredentials = Buffer.from(`${input.identifier}:${input.password}`, "utf-8").toString("base64");
+        const encodedCredentials = Buffer.from(`${cleanIdentifier}:${input.password}`, "utf-8").toString("base64");
 
         let signinRes: Response;
         try {
@@ -98,15 +121,17 @@ export const adminRouter = createRouter({
           });
         }
 
-        let jwt = "";
         try {
-          const text = await signinRes.text();
+          const text = (await signinRes.text()).trim();
+          let candidate = text;
           if (text.startsWith("{")) {
-            const json = JSON.parse(text);
-            jwt = json.jwt || json.token || text;
-          } else {
-            jwt = text.replace(/"/g, "");
+            const json = JSON.parse(text) as { jwt?: unknown; token?: unknown; access_token?: unknown };
+            const extracted = json.jwt ?? json.token ?? json.access_token;
+            if (typeof extracted === "string") {
+              candidate = extracted;
+            }
           }
+          jwt = cleanCookieToken(candidate);
         } catch {
           throw new TRPCError({
             code: "INTERNAL_SERVER_ERROR",
@@ -114,8 +139,15 @@ export const adminRouter = createRouter({
           });
         }
 
+        if (!jwt || isJwtExpired(jwt)) {
+          throw new TRPCError({
+            code: "UNAUTHORIZED",
+            message: "Received invalid or expired Intra token",
+          });
+        }
+
         // Fetch GraphQL profile
-        const gqlRes = await fetch(`${env.intraDomain}/api/graphql-engine/v1/graphql`, {
+        const gqlRes = await fetch(`${domain}/api/graphql-engine/v1/graphql`, {
           method: "POST",
           headers: {
             "Authorization": `Bearer ${jwt}`,
@@ -165,7 +197,13 @@ export const adminRouter = createRouter({
         const avatarHash = rawAvatar 
           ? (rawAvatar.includes("avatars/") ? rawAvatar.split("avatars/").pop() : rawAvatar.replace(/^\/(git\/avatars\/)?/, "")) 
           : null;
-        const avatarUrl = avatarHash ? `https://learn.zone01oujda.ma/git/avatars/${avatarHash}` : null;
+        const avatarUrl = avatarHash ? `${domain}/git/avatars/${avatarHash}` : null;
+
+        const resolvedIntraEmail = (
+          (typeof intraUser.email === "string" ? intraUser.email : "") ||
+          (typeof parsedAttrs?.email === "string" ? parsedAttrs.email : "") ||
+          (typeof parsedAttrs?.mail === "string" ? parsedAttrs.mail : "")
+        ).trim();
 
         // Upsert user
         const [localUser] = await db.select().from(users).where(eq(users.intraId, intraUser.id));
@@ -173,7 +211,7 @@ export const adminRouter = createRouter({
         if (localUser) {
           const updateData = {
             login: intraUser.login,
-            email: intraUser.email || localUser.email,
+            email: resolvedIntraEmail || localUser.email,
             avatarUrl: avatarUrl,
             lastSignInAt: new Date(),
           };
@@ -183,7 +221,7 @@ export const adminRouter = createRouter({
           const [insertResult] = await db.insert(users).values({
             intraId: intraUser.id,
             login: intraUser.login,
-            email: intraUser.email || "no-email@local",
+            email: resolvedIntraEmail || "no-email@local",
             avatarUrl: avatarUrl,
           }).returning();
           authenticatedUser = insertResult;
@@ -197,13 +235,23 @@ export const adminRouter = createRouter({
         });
       }
 
+      const adminEmails = getAdminEmails();
+      const userEmail = authenticatedUser.email?.trim().toLowerCase() ?? "";
+
       console.log("DEBUG ADMIN AUTH:", {
-        adminEmails: env.adminEmails,
-        userEmail: authenticatedUser.email,
-        isIncluded: authenticatedUser.email ? env.adminEmails.includes(authenticatedUser.email.toLowerCase()) : false
+        adminEmailsCount: adminEmails.length,
+        hasUserEmail: Boolean(userEmail),
+        isIncluded: userEmail ? adminEmails.includes(userEmail) : false,
       });
 
-      if (!authenticatedUser.email || !env.adminEmails.includes(authenticatedUser.email.toLowerCase())) {
+      if (adminEmails.length === 0) {
+        throw new TRPCError({
+          code: "FORBIDDEN",
+          message: "Admin access is not configured. Set ADMIN_EMAILS in your environment.",
+        });
+      }
+
+      if (!userEmail || !adminEmails.includes(userEmail)) {
         throw new TRPCError({
           code: "UNAUTHORIZED",
           message: "Unauthorized: Access denied.",
@@ -216,26 +264,37 @@ export const adminRouter = createRouter({
         authenticatedUser.role = "admin";
       }
 
-      // Generate session token
-      const sessionToken = await new SignJWT({ userId: authenticatedUser.id })
-        .setProtectedHeader({ alg: "HS256" })
-        .setIssuedAt()
-        .setExpirationTime("30d")
-        .sign(new TextEncoder().encode(env.jwtSecret));
+      // Persist sealed Intra token (best effort) and clear stale context cache entry
+      if (jwt) {
+        try {
+          await saveUserIntraToken({
+            login: authenticatedUser.login,
+            intraId: authenticatedUser.intraId,
+            intraJwt: jwt,
+          });
+        } catch {
+          // Non-fatal when DB is unavailable
+        }
+      }
+      invalidateUserContextCache(authenticatedUser.login);
 
-      const opts = getSessionCookieOptions(ctx.req.headers);
+      // Issue the standard HttpOnly nexus_session cookie (partitioned on HTTPS for iframe previews)
+      const sessionToken = await signNexusSessionCookie({
+        login: authenticatedUser.login,
+        email: userEmail,
+        intraId: authenticatedUser.intraId,
+      });
+      const cookieOpts = getSessionCookieOptionsForRequest(
+        ctx.req.headers,
+        12 * 60 * 60,
+        ctx.req.url
+      );
       ctx.resHeaders.append(
         "set-cookie",
-        cookie.serialize(Session.cookieName, sessionToken, {
-          httpOnly: opts.httpOnly,
-          path: opts.path,
-          sameSite: opts.sameSite?.toLowerCase() as "lax" | "none",
-          secure: opts.secure,
-          maxAge: 30 * 24 * 60 * 60, // 30 days
-        })
+        serializeSessionCookie(NEXUS_SESSION_COOKIE_NAME, sessionToken, cookieOpts)
       );
 
-      return { success: true, user: authenticatedUser };
+      return { success: true, user: authenticatedUser, token: jwt || undefined };
     }),
 
   // ── Development Bypass ──────────────────────────────────────────

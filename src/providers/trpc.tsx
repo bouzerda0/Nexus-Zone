@@ -64,9 +64,20 @@ async function trpcFetch(
     }
   }
 
-  if (isJwtAuthError) {
+  const requestUrl =
+    typeof input === "string"
+      ? input
+      : input instanceof URL
+      ? input.href
+      : input.url;
+  const isAdminProcedure =
+    requestUrl.includes("/api/trpc/admin.") ||
+    requestUrl.includes("/api/trpc/admin%2E");
+  const path = window.location.pathname;
+  const isOnAdminPage = path === "/admin" || path.startsWith("/admin/");
+
+  if (isJwtAuthError && !isAdminProcedure && !isOnAdminPage) {
     localStorage.removeItem("jwt");
-    const path = window.location.pathname;
     if (path !== "/login" && path !== "/auth/callback") {
       void globalThis
         .fetch("/api/auth/logout", { method: "POST", credentials: "include" })

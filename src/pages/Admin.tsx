@@ -22,7 +22,7 @@ const PLATFORM_DOMAIN = "learn.zone01oujda.ma";
 
 // ─── GraphQL Fetcher ──────────────────────────────────────────────
 async function gqlFetch<T = unknown>(query: string, variables?: Record<string, unknown>): Promise<T> {
-  const token = localStorage.getItem("auth_token");
+  const token = localStorage.getItem("jwt") || localStorage.getItem("auth_token");
   const headers: Record<string, string> = { "Content-Type": "application/json" };
   if (token && token !== "demo-fake-token") {
     headers["Authorization"] = `Bearer ${token}`;
@@ -138,9 +138,16 @@ function useAdminAuth() {
   const adminLoginMutation = trpc.admin.login.useMutation();
 
   const login = async (user: string, pass: string): Promise<{ success: boolean; message?: string }> => {
+    const cleanUser = user.trim();
+    if (!cleanUser || !pass) {
+      return { success: false, message: "Please enter both username and password" };
+    }
     try {
-      const res = await adminLoginMutation.mutateAsync({ identifier: user, password: pass });
+      const res = await adminLoginMutation.mutateAsync({ identifier: cleanUser, password: pass });
       if (res.success) {
+        if (res.token) {
+          localStorage.setItem("jwt", res.token);
+        }
         sessionStorage.setItem(ADMIN_SESSION_KEY, "true");
         setIsAdmin(true);
         return { success: true };
@@ -154,6 +161,7 @@ function useAdminAuth() {
   const logout = () => {
     sessionStorage.removeItem(ADMIN_SESSION_KEY);
     setIsAdmin(false);
+    void fetch("/api/auth/logout", { method: "POST", credentials: "include" }).catch(() => {});
   };
 
   return { isAdmin, isPending: adminLoginMutation.isPending, login, logout };
@@ -343,6 +351,19 @@ const AdminErrorState = ({ error }: { error: any }) => {
       <p className="text-slate-500 dark:text-slate-400 text-sm mb-6">
         {((error as Error)?.message || (error as { message?: string })?.message) || "You do not have the required database admin role."}
       </p>
+      <button
+        type="button"
+        onClick={() => {
+          sessionStorage.removeItem(ADMIN_SESSION_KEY);
+          void fetch("/api/auth/logout", { method: "POST", credentials: "include" })
+            .catch(() => {})
+            .finally(() => window.location.reload());
+        }}
+        className="px-4 py-2 mb-3 bg-slate-200 hover:bg-slate-300 dark:bg-slate-800 dark:hover:bg-slate-700 text-slate-800 dark:text-slate-100 rounded-xl text-sm font-semibold transition-all flex items-center justify-center gap-2 cursor-pointer w-full"
+      >
+        <LogOut className="w-4 h-4" />
+        Back to Admin Login
+      </button>
       {import.meta.env.DEV && (
         <button
           onClick={() => makeMeAdminMut.mutate()}
@@ -462,9 +483,16 @@ function AdminLogin({ onLogin, isPending }: { onLogin: (u: string, p: string) =>
 
           <form onSubmit={handleSubmit} className="space-y-4">
             <div>
-              <label className="text-xs font-medium text-slate-600 dark:text-slate-400 block mb-1.5">Username</label>
+              <label htmlFor="admin-username" className="text-xs font-medium text-slate-600 dark:text-slate-400 block mb-1.5">Username</label>
               <input
+                id="admin-username"
+                name="username"
                 type="text"
+                autoComplete="username"
+                autoCapitalize="none"
+                autoCorrect="off"
+                spellCheck={false}
+                required
                 value={username}
                 onChange={(e) => { setUsername(e.target.value); setError(""); }}
                 disabled={isPending}
@@ -473,10 +501,14 @@ function AdminLogin({ onLogin, isPending }: { onLogin: (u: string, p: string) =>
               />
             </div>
             <div>
-              <label className="text-xs font-medium text-slate-600 dark:text-slate-400 block mb-1.5">Password</label>
+              <label htmlFor="admin-password" className="text-xs font-medium text-slate-600 dark:text-slate-400 block mb-1.5">Password</label>
               <div className="relative">
                 <input
+                  id="admin-password"
+                  name="password"
                   type={showPw ? "text" : "password"}
+                  autoComplete="current-password"
+                  required
                   value={password}
                   onChange={(e) => { setPassword(e.target.value); setError(""); }}
                   disabled={isPending}
@@ -487,6 +519,7 @@ function AdminLogin({ onLogin, isPending }: { onLogin: (u: string, p: string) =>
                   type="button"
                   onClick={() => setShowPw(!showPw)}
                   disabled={isPending}
+                  aria-label={showPw ? "Hide password" : "Show password"}
                   className="absolute right-3 top-1/2 -translate-y-1/2 text-slate-400 hover:text-slate-600 transition-colors disabled:opacity-50"
                 >
                   {showPw ? <EyeOff size={15} /> : <Eye size={15} />}
@@ -497,10 +530,11 @@ function AdminLogin({ onLogin, isPending }: { onLogin: (u: string, p: string) =>
             <AnimatePresence>
               {error && (
                 <motion.p
+                  role="alert"
                   initial={{ opacity: 0, y: -4 }}
                   animate={{ opacity: 1, y: 0 }}
                   exit={{ opacity: 0 }}
-                  className="text-xs text-red-500 text-center font-medium"
+                  className="flex items-center justify-center gap-2 px-3 py-2.5 rounded-xl bg-red-500/10 border border-red-500/20 text-xs text-red-500 text-center font-medium leading-snug"
                 >
                   {error}
                 </motion.p>

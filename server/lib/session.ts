@@ -298,8 +298,11 @@ export function validateSafeNextPath(
     return fallback;
   }
 
-  // Prevent redirect loops back to login or auth endpoints.
+  // Prevent redirect loops back to login, admin, or auth endpoints.
   if (candidate === "/login" || candidate.startsWith("/login?") || candidate.startsWith("/login/")) {
+    return fallback;
+  }
+  if (candidate === "/admin" || candidate.startsWith("/admin?") || candidate.startsWith("/admin/")) {
     return fallback;
   }
   if (candidate.startsWith("/api/")) {

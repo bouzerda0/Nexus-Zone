@@ -22,13 +22,24 @@ export type TrpcContext = {
 const USER_CTX_CACHE_TTL_MS = 30_000;
 const userCtxCache = new Map<string, { user: User; expiresAt: number }>();
 
-function buildFallbackUser(userId: number | string, login: unknown): User {
+export function invalidateUserContextCache(login: string): void {
+  const key = login.trim().toLowerCase();
+  if (!key) return;
+  userCtxCache.delete(`login:${key}`);
+}
+
+function buildFallbackUser(
+  userId: number | string,
+  login: unknown,
+  email?: string,
+): User {
   const numId = Number(userId);
   const safeId = Number.isFinite(numId) ? numId : 0;
   return {
     id: safeId > 0 ? -safeId : -1,
     intraId: safeId,
     login: String(login || "user"),
+    email: email ? email.trim().toLowerCase() : null,
     role: "user",
     createdAt: new Date(),
     updatedAt: new Date(),
@@ -43,6 +54,7 @@ export async function createContext(
 
   try {
     const authHeader = opts.req.headers.get("authorization");
+    const cookieToken = readSessionTokenFromCookieHeader(opts.req.headers.get("cookie"));
     let token = "";
     let fromBearer = false;
 
@@ -51,7 +63,7 @@ export async function createContext(
       fromBearer = Boolean(token);
     }
     if (!token) {
-      token = readSessionTokenFromCookieHeader(opts.req.headers.get("cookie"));
+      token = cookieToken;
     }
 
     if (!token) {
@@ -83,14 +95,14 @@ export async function createContext(
               setTimeout(() => reject(new Error("Database connection timeout")), 2000)
             ),
           ]);
-          const resolved = user ?? buildFallbackUser(0, verified.login);
+          const resolved = user ?? buildFallbackUser(verified.intraId ?? 0, verified.login, verified.email);
           userCtxCache.set(cacheKey, {
             user: resolved,
             expiresAt: Date.now() + USER_CTX_CACHE_TTL_MS,
           });
           ctx.user = resolved;
         } catch {
-          ctx.user = buildFallbackUser(0, verified.login);
+          ctx.user = buildFallbackUser(verified.intraId ?? 0, verified.login, verified.email);
         }
       }
       try {
@@ -163,6 +175,17 @@ export async function createContext(
       }
     } else {
       ctx.user = buildFallbackUser(0, login);
+    }
+
+    // If Bearer Intra JWT lacked a DB-backed email, enrich from a verified HttpOnly nexus_session cookie.
+    if (fromBearer && cookieToken && (!ctx.user?.email || ctx.user.id <= 0)) {
+      const verifiedCookie = await verifyNexusSessionCookie(cookieToken);
+      if (verifiedCookie?.email && ctx.user) {
+        ctx.user = {
+          ...ctx.user,
+          email: ctx.user.email || verifiedCookie.email,
+        };
+      }
     }
   } catch (err) {
     console.error("Context auth error:", err);

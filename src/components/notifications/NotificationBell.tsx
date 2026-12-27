@@ -17,6 +17,14 @@ import {
   formatShortDeadline,
   type AuditNotificationMetadataClient,
 } from "@/lib/audit-details";
+import {
+  NOTIFICATION_PERMISSION_EVENT,
+  readBrowserNotificationPermission,
+  requestBrowserNotificationPermission,
+  sanitizeNotificationPath,
+  showBrowserNotification,
+  type BrowserNotificationPermission,
+} from "@/lib/browser-notifications";
 
 interface NotificationItem {
   id: number;
@@ -89,11 +97,20 @@ function sanitizeInternalLink(rawLink: string | null | undefined): string | null
   return trimmed;
 }
 
-function readNotificationPermission(): NotificationPermission | "unsupported" {
-  if (typeof window === "undefined" || !("Notification" in window)) {
-    return "unsupported";
+function resolveItemTargetLink(item: NotificationItem): string | null {
+  if (item.type === "audit_assigned") {
+    const metaAuditId = item.metadata?.auditId;
+    if (typeof metaAuditId === "number" && Number.isSafeInteger(metaAuditId) && metaAuditId > 0) {
+      return `/audits/${metaAuditId}`;
+    }
+    if (item.externalId?.startsWith("audit-")) {
+      const parsedId = item.externalId.slice("audit-".length).trim();
+      if (/^\d+$/.test(parsedId)) {
+        return `/audits/${parsedId}`;
+      }
+    }
   }
-  return window.Notification.permission;
+  return sanitizeInternalLink(item.link);
 }
 
 export default function NotificationBell() {
@@ -105,8 +122,8 @@ export default function NotificationBell() {
   const [isLoading, setIsLoading] = useState(false);
   const [isSyncing, setIsSyncing] = useState(false);
   const [isMarkingAll, setIsMarkingAll] = useState(false);
-  const [permission, setPermission] = useState<NotificationPermission | "unsupported">(
-    () => readNotificationPermission()
+  const [permission, setPermission] = useState<BrowserNotificationPermission>(
+    () => readBrowserNotificationPermission()
   );
   const [copiedNotifId, setCopiedNotifId] = useState<number | null>(null);
 
@@ -136,20 +153,13 @@ export default function NotificationBell() {
       toast.info(item.title, {
         description: item.message,
       });
-      if (
-        typeof window !== "undefined" &&
-        "Notification" in window &&
-        window.Notification.permission === "granted"
-      ) {
-        try {
-          new window.Notification(item.title, {
-            body: item.message,
-            tag: item.externalId || `nexus-notif-${item.id}`,
-          });
-        } catch {
-          // Ignore browsers that block direct Notification construction
-        }
-      }
+      const targetUrl = sanitizeNotificationPath(resolveItemTargetLink(item));
+      void showBrowserNotification({
+        title: item.title,
+        body: item.message,
+        tag: item.externalId || `nexus-notif-${item.id}`,
+        url: targetUrl,
+      });
     }
   }, []);
 
@@ -204,12 +214,28 @@ export default function NotificationBell() {
   );
 
   useEffect(() => {
+    const handlePermissionChange = (event: Event) => {
+      const nextPerm = (event as CustomEvent<BrowserNotificationPermission>).detail;
+      if (nextPerm) {
+        setPermission(nextPerm);
+      }
+    };
+
+    window.addEventListener(NOTIFICATION_PERMISSION_EVENT, handlePermissionChange);
+    return () => {
+      window.removeEventListener(NOTIFICATION_PERMISSION_EVENT, handlePermissionChange);
+    };
+  }, []);
+
+  useEffect(() => {
     let intervalId: number | null = null;
+
+    const shouldPollInBackground = () => readBrowserNotificationPermission() === "granted";
 
     const startInterval = () => {
       if (intervalId !== null) return;
       intervalId = window.setInterval(() => {
-        if (document.visibilityState === "visible") {
+        if (document.visibilityState === "visible" || shouldPollInBackground()) {
           void fetchNotifications({ silent: true });
         }
       }, POLL_INTERVAL_MS);
@@ -232,6 +258,8 @@ export default function NotificationBell() {
       if (document.visibilityState === "visible") {
         refreshIfStale();
         startInterval();
+      } else if (shouldPollInBackground()) {
+        startInterval();
       } else {
         stopInterval();
       }
@@ -246,6 +274,8 @@ export default function NotificationBell() {
     if (document.visibilityState === "visible") {
       void fetchNotifications();
       startInterval();
+    } else if (shouldPollInBackground()) {
+      startInterval();
     }
 
     document.addEventListener("visibilitychange", handleVisibilityChange);
@@ -256,7 +286,7 @@ export default function NotificationBell() {
       window.removeEventListener("focus", handleFocus);
       activeAbortRef.current?.abort();
     };
-  }, [fetchNotifications]);
+  }, [fetchNotifications, permission]);
 
   useEffect(() => {
     if (!isOpen) return;
@@ -415,21 +445,7 @@ export default function NotificationBell() {
       }
     }
 
-    let targetLink: string | null = null;
-    if (item.type === "audit_assigned") {
-      const metaAuditId = item.metadata?.auditId;
-      if (typeof metaAuditId === "number" && Number.isSafeInteger(metaAuditId) && metaAuditId > 0) {
-        targetLink = `/audits/${metaAuditId}`;
-      } else if (item.externalId?.startsWith("audit-")) {
-        const parsedId = item.externalId.slice("audit-".length).trim();
-        if (/^\d+$/.test(parsedId)) {
-          targetLink = `/audits/${parsedId}`;
-        }
-      }
-    }
-    if (!targetLink) {
-      targetLink = sanitizeInternalLink(item.link);
-    }
+    const targetLink = resolveItemTargetLink(item);
 
     setIsOpen(false);
     if (targetLink) {
@@ -438,17 +454,18 @@ export default function NotificationBell() {
   };
 
   const handleEnableDesktopAlerts = async () => {
-    if (typeof window === "undefined" || !("Notification" in window)) return;
-    try {
-      const nextPerm = await window.Notification.requestPermission();
-      setPermission(nextPerm);
-      if (nextPerm === "granted") {
-        toast.success("Desktop audit alerts enabled.");
-      } else if (nextPerm === "denied") {
-        toast.info("Desktop notifications were blocked in browser settings.");
-      }
-    } catch {
-      // Ignore permission prompt failures
+    const nextPerm = await requestBrowserNotificationPermission();
+    setPermission(nextPerm);
+    if (nextPerm === "granted") {
+      toast.success("Desktop audit alerts enabled.");
+      void showBrowserNotification({
+        title: "Nexus notifications enabled",
+        body: "You'll get alerts for new audits and announcements even in another tab.",
+        tag: "nexus-notifications-enabled",
+        url: "/hub",
+      });
+    } else if (nextPerm === "denied") {
+      toast.info("Desktop notifications were blocked in browser settings.");
     }
   };
 

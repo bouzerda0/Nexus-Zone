@@ -50,11 +50,23 @@ export function verifyBearerSecret(
 
 export async function signNexusSessionCookie(params: {
   login: string;
+  email?: string | null;
+  intraId?: number | null;
 }): Promise<string> {
   const cleanLogin = params.login.trim();
+  const cleanEmail =
+    typeof params.email === "string" && params.email.trim()
+      ? params.email.trim().toLowerCase()
+      : undefined;
+  const cleanIntraId =
+    typeof params.intraId === "number" && Number.isFinite(params.intraId) && params.intraId > 0
+      ? params.intraId
+      : undefined;
   return new SignJWT({
     login: cleanLogin,
     scope: "nexus-session",
+    ...(cleanEmail ? { email: cleanEmail } : {}),
+    ...(cleanIntraId ? { intraId: cleanIntraId } : {}),
   })
     .setProtectedHeader({ alg: "HS256" })
     .setSubject(cleanLogin)
@@ -65,7 +77,7 @@ export async function signNexusSessionCookie(params: {
 
 export async function verifyNexusSessionCookie(
   signedToken: string | undefined
-): Promise<{ login: string } | null> {
+): Promise<{ login: string; email?: string; intraId?: number } | null> {
   if (!signedToken) return null;
   try {
     const { payload } = await jwtVerify(signedToken, getSessionSigningKey(), {
@@ -74,7 +86,15 @@ export async function verifyNexusSessionCookie(
     if (payload.scope !== "nexus-session") return null;
     const login = typeof payload.login === "string" ? payload.login.trim() : "";
     if (!login) return null;
-    return { login };
+    const email =
+      typeof payload.email === "string" && payload.email.trim()
+        ? payload.email.trim().toLowerCase()
+        : undefined;
+    const intraId =
+      typeof payload.intraId === "number" && Number.isFinite(payload.intraId) && payload.intraId > 0
+        ? payload.intraId
+        : undefined;
+    return { login, email, intraId };
   } catch {
     return null;
   }

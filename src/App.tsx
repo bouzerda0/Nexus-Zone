@@ -5,6 +5,7 @@ import { LOGIN_PATH } from "@/const";
 import { DEFAULT_AUTH_REDIRECT } from "@/lib/navigation";
 import InteractiveBackground from "@/components/InteractiveBackground";
 import Header from "@/components/Header";
+import NotificationPermissionPrompt from "@/components/notifications/NotificationPermissionPrompt";
 import Login from "@/pages/Login";
 import NotFound from "@/pages/NotFound";
 
@@ -57,7 +58,8 @@ function ProtectedRoute({ children }: { children: React.ReactNode }) {
 
 export default function App() {
   return (
-    <Routes>
+    <>
+      <Routes>
       <Route path="/login" element={<Login />} />
       <Route
         path="/auth/callback"
@@ -298,6 +300,8 @@ export default function App() {
       />
       <Route path="/" element={<Navigate to={DEFAULT_AUTH_REDIRECT} replace />} />
       <Route path="*" element={<NotFound />} />
-    </Routes>
+      </Routes>
+      <NotificationPermissionPrompt />
+    </>
   );
 }

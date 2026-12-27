@@ -26,6 +26,9 @@ function getSafeNextPath(): string {
       candidate === "/login" ||
       candidate.startsWith("/login?") ||
       candidate.startsWith("/login/") ||
+      candidate === "/admin" ||
+      candidate.startsWith("/admin?") ||
+      candidate.startsWith("/admin/") ||
       candidate.startsWith("/api/")
     ) {
       return DEFAULT_AUTH_REDIRECT;
