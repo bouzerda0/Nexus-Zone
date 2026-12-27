@@ -1,5 +1,6 @@
 import { createRouter, authedQuery } from "../middleware.js";
 import { getDb } from "../queries/connection.js";
+import { publicUserColumns } from "../lib/public-user.js";
 import { users } from "../../db/schema.js";
 import { asc } from "drizzle-orm";
 import { z } from "zod";
@@ -16,9 +17,7 @@ export const TalentsRouter = createRouter({
 
       const allUsers = await db
         .select({
-          id: users.id,
-          login: users.login,
-          avatarUrl: users.avatarUrl,
+          ...publicUserColumns,
           bio: users.bio,
           skills: users.skills,
           githubUrl: users.githubUrl,
@@ -29,10 +28,10 @@ export const TalentsRouter = createRouter({
         .from(users)
         .orderBy(asc(users.id));
 
-      const mappedUsers = allUsers.map((u) => {
-        const createdIso = u.createdAt instanceof Date
-          ? u.createdAt.toISOString()
-          : (typeof u.createdAt === "string" ? u.createdAt : "");
+      const mappedUsers = allUsers.map(({ createdAt, ...u }) => {
+        const createdIso = createdAt instanceof Date
+          ? createdAt.toISOString()
+          : (typeof createdAt === "string" ? createdAt : "");
         const classified = classifyTalentCohort(createdIso, u.cohort);
 
         return {

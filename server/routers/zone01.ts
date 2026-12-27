@@ -3,6 +3,7 @@ import { TRPCError } from "@trpc/server";
 import { createRouter, authedQuery } from "../middleware.js";
 import { env } from "../lib/env.js";
 import { getDb } from "../queries/connection.js";
+import { publicUserColumns } from "../lib/public-user.js";
 import { users } from "../../db/schema.js";
 import { eq } from "drizzle-orm";
 import { saveUserIntraToken } from "../lib/audit-notifications.js";
@@ -56,6 +57,21 @@ const PROFILE_AND_XP_QUERY = `
   }
 `;
 
+const profileColumns = {
+  ...publicUserColumns,
+  bio: users.bio,
+  githubUrl: users.githubUrl,
+  linkedinUrl: users.linkedinUrl,
+  discordUsername: users.discordUsername,
+  portfolioUrl: users.portfolioUrl,
+  skills: users.skills,
+  cohort: users.cohort,
+  level: users.level,
+  totalXp: users.totalXp,
+  skillsData: users.skillsData,
+  projectsData: users.projectsData,
+};
+
 export const zone01Router = createRouter({
   getProfile: authedQuery
     .input(z.object({ id: z.number().optional(), login: z.string().optional() }))
@@ -64,11 +80,11 @@ export const zone01Router = createRouter({
       let user;
 
       if (input.id) {
-        [user] = await db.select().from(users).where(eq(users.id, input.id));
+        [user] = await db.select(profileColumns).from(users).where(eq(users.id, input.id));
       } else if (input.login) {
-        [user] = await db.select().from(users).where(eq(users.login, input.login));
+        [user] = await db.select(profileColumns).from(users).where(eq(users.login, input.login));
       } else {
-        [user] = await db.select().from(users).where(eq(users.id, ctx.user.id));
+        [user] = await db.select(profileColumns).from(users).where(eq(users.id, ctx.user.id));
       }
 
       if (!user) {

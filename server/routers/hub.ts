@@ -2,6 +2,7 @@ import { Hono, type Context } from "hono";
 import type { HttpBindings } from "@hono/node-server";
 import { createRouter, authedQuery } from "../middleware.js";
 import { getDb } from "../queries/connection.js";
+import { publicUserColumns } from "../lib/public-user.js";
 import { forumPosts, users, arenaMatches, transitPosts, eatsOrderSessions, forumPolls, forumPollOptions, forumPollVotes } from "../../db/schema.js";
 import { eq, desc, inArray, or } from "drizzle-orm";
 import { fetchSquadAuditHubFromIntra } from "../lib/squad-audit-hub.js";
@@ -126,7 +127,7 @@ export const hubRouter = createRouter({
     const pollPostIds = topFeed.filter(i => i.feedType === "FORUM" && i.type === "poll").map(i => i.id);
     const [feedUsers, polls] = await Promise.all([
       finalUserIds.length > 0
-        ? db.select().from(users).where(inArray(users.id, finalUserIds))
+        ? db.select(publicUserColumns).from(users).where(inArray(users.id, finalUserIds))
         : Promise.resolve([]),
       pollPostIds.length > 0
         ? db.select().from(forumPolls).where(inArray(forumPolls.postId, pollPostIds))

@@ -2,6 +2,7 @@ import { z } from "zod";
 import { TRPCError } from "@trpc/server";
 import { createRouter, authedQuery, rateLimitedAuthedMutation } from "../middleware.js";
 import { getDb } from "../queries/connection.js";
+import { publicUserColumns } from "../lib/public-user.js";
 import { habitatPosts, habitatRequests, habitatListings, habitatBookings, habitatProfiles, users } from "../../db/schema.js";
 import { eq, and, desc, inArray, lte, lt, type SQL } from "drizzle-orm";
 
@@ -39,7 +40,7 @@ export const habitatRouter = createRouter({
       const postUserIds = [...new Set(posts.map((p) => p.userId))];
 
       const postUsers = postUserIds.length > 0
-        ? await db.select().from(users).where(inArray(users.id, postUserIds))
+        ? await db.select(publicUserColumns).from(users).where(inArray(users.id, postUserIds))
         : [];
 
       // Fetch all requests for these posts
@@ -50,7 +51,7 @@ export const habitatRouter = createRouter({
       // Fetch users for all requests
       const requestUserIds = [...new Set(allRequests.map((r) => r.userId))];
       const requestUsers = requestUserIds.length > 0
-        ? await db.select().from(users).where(inArray(users.id, requestUserIds))
+        ? await db.select(publicUserColumns).from(users).where(inArray(users.id, requestUserIds))
         : [];
 
       // Build lookup maps
@@ -89,12 +90,12 @@ export const habitatRouter = createRouter({
       const [post] = await db.select().from(habitatPosts).where(eq(habitatPosts.id, input.id));
       if (!post) throw new Error("Post not found");
 
-      const [postUser] = await db.select().from(users).where(eq(users.id, post.userId));
+      const [postUser] = await db.select(publicUserColumns).from(users).where(eq(users.id, post.userId));
 
       const requests = await db.select().from(habitatRequests).where(eq(habitatRequests.postId, post.id));
       const requestUserIds = [...new Set(requests.map((r) => r.userId))];
       const reqUsers = requestUserIds.length > 0
-        ? await db.select().from(users).where(inArray(users.id, requestUserIds))
+        ? await db.select(publicUserColumns).from(users).where(inArray(users.id, requestUserIds))
         : [];
       const userMap = new Map(reqUsers.map((u) => [u.id, u]));
 
@@ -319,7 +320,7 @@ export const habitatRouter = createRouter({
 
       // Fetch hosts
       const hosts = hostIds.length > 0
-        ? await db.select().from(users).where(inArray(users.id, hostIds))
+        ? await db.select(publicUserColumns).from(users).where(inArray(users.id, hostIds))
         : [];
       const hostMap = new Map(hosts.map((u) => [u.id, u]));
 
@@ -331,7 +332,7 @@ export const habitatRouter = createRouter({
       // Fetch users for all bookings (bookers)
       const bookerIds = [...new Set(allBookings.map((b) => b.userId))];
       const bookers = bookerIds.length > 0
-        ? await db.select({ id: users.id, login: users.login, avatarUrl: users.avatarUrl }).from(users).where(inArray(users.id, bookerIds))
+        ? await db.select(publicUserColumns).from(users).where(inArray(users.id, bookerIds))
         : [];
       const bookerMap = new Map(bookers.map((u) => [u.id, u]));
 
@@ -532,7 +533,7 @@ export const habitatRouter = createRouter({
 
       const userIds = [...new Set(profiles.map((p) => p.userId))];
       const profileUsers = userIds.length > 0
-        ? await db.select().from(users).where(inArray(users.id, userIds))
+        ? await db.select(publicUserColumns).from(users).where(inArray(users.id, userIds))
         : [];
       const userMap = new Map(profileUsers.map((u) => [u.id, u]));
 

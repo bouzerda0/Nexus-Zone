@@ -2,6 +2,7 @@ import { z } from "zod";
 import { TRPCError } from "@trpc/server";
 import { createRouter, authedQuery, rateLimitedAuthedMutation } from "../middleware.js";
 import { getDb } from "../queries/connection.js";
+import { publicUserColumns } from "../lib/public-user.js";
 import { transitPosts, transitBookings, users } from "../../db/schema.js";
 import { eq, and, desc, sql, inArray, lt } from "drizzle-orm";
 
@@ -45,7 +46,7 @@ export const transitRouter = createRouter({
         const postUserIds = [...new Set(posts.map(p => p.userId))];
 
         const postUsers = postUserIds.length > 0 
-          ? await db.select().from(users).where(inArray(users.id, postUserIds))
+          ? await db.select(publicUserColumns).from(users).where(inArray(users.id, postUserIds))
           : [];
 
         const allBookings = postIds.length > 0
@@ -54,7 +55,7 @@ export const transitRouter = createRouter({
 
         const bookingUserIds = [...new Set(allBookings.map(b => b.userId))];
         const bookingUsers = bookingUserIds.length > 0
-          ? await db.select().from(users).where(inArray(users.id, bookingUserIds))
+          ? await db.select(publicUserColumns).from(users).where(inArray(users.id, bookingUserIds))
           : [];
 
         const userMap = new Map(postUsers.concat(bookingUsers).map(u => [u.id, u]));
@@ -95,12 +96,12 @@ export const transitRouter = createRouter({
       const [post] = await db.select().from(transitPosts).where(eq(transitPosts.id, input.id));
       if (!post) throw new Error("Post not found");
 
-      const [postUser] = await db.select().from(users).where(eq(users.id, post.userId));
+      const [postUser] = await db.select(publicUserColumns).from(users).where(eq(users.id, post.userId));
 
       const bookings = await db.select().from(transitBookings).where(eq(transitBookings.postId, post.id));
       const bookingUserIds = [...new Set(bookings.map((b) => b.userId))];
       const bUsers = bookingUserIds.length > 0
-        ? await db.select().from(users).where(inArray(users.id, bookingUserIds))
+        ? await db.select(publicUserColumns).from(users).where(inArray(users.id, bookingUserIds))
         : [];
       const userMap = new Map(bUsers.map((u) => [u.id, u]));
 

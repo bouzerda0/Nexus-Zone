@@ -2,6 +2,7 @@ import { z } from "zod";
 import { TRPCError } from "@trpc/server";
 import { createRouter, authedQuery, rateLimitedAuthedMutation } from "../middleware.js";
 import { getDb } from "../queries/connection.js";
+import { publicUserColumns } from "../lib/public-user.js";
 import {
   forumPosts,
   forumComments,
@@ -47,7 +48,7 @@ export const forumRouter = createRouter({
       const postUserIds = [...new Set(posts.map((p) => p.userId))];
 
       const postUsers = postUserIds.length > 0
-        ? await db.select().from(users).where(inArray(users.id, postUserIds))
+        ? await db.select(publicUserColumns).from(users).where(inArray(users.id, postUserIds))
         : [];
 
       const comments = postIds.length > 0
@@ -56,7 +57,7 @@ export const forumRouter = createRouter({
 
       const commentUserIds = [...new Set(comments.map((c) => c.userId))];
       const commentUsers = commentUserIds.length > 0
-        ? await db.select().from(users).where(inArray(users.id, commentUserIds))
+        ? await db.select(publicUserColumns).from(users).where(inArray(users.id, commentUserIds))
         : [];
 
       const polls = postIds.length > 0
@@ -129,12 +130,12 @@ export const forumRouter = createRouter({
       const [post] = await db.select().from(forumPosts).where(eq(forumPosts.id, input.id));
       if (!post) throw new Error("Post not found");
 
-      const [postUser] = await db.select().from(users).where(eq(users.id, post.userId));
+      const [postUser] = await db.select(publicUserColumns).from(users).where(eq(users.id, post.userId));
 
       const comments = await db.select().from(forumComments).where(eq(forumComments.postId, post.id));
       const commentUserIds = [...new Set(comments.map((c) => c.userId))];
       const commentUsers = commentUserIds.length > 0
-        ? await db.select().from(users).where(inArray(users.id, commentUserIds))
+        ? await db.select(publicUserColumns).from(users).where(inArray(users.id, commentUserIds))
         : [];
 
       const [postPoll] = await db.select().from(forumPolls).where(eq(forumPolls.postId, post.id));
@@ -262,7 +263,7 @@ export const forumRouter = createRouter({
 
       let commentUser = null;
       if (comment) {
-        const [u] = await db.select().from(users).where(eq(users.id, comment.userId));
+        const [u] = await db.select(publicUserColumns).from(users).where(eq(users.id, comment.userId));
         commentUser = u;
       }
 

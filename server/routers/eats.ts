@@ -2,6 +2,7 @@ import { z } from "zod";
 import { TRPCError } from "@trpc/server";
 import { createRouter, authedQuery } from "../middleware.js";
 import { getDb } from "../queries/connection.js";
+import { publicUserColumns } from "../lib/public-user.js";
 import { eatsOrderSessions, eatsOrderItems, users } from "../../db/schema.js";
 import { eq, desc, sql, inArray, or } from "drizzle-orm";
 
@@ -68,7 +69,7 @@ export const eatsRouter = createRouter({
       const hostIds = [...new Set(sessions.map((s) => s.hostId))];
 
       const hosts = hostIds.length > 0
-        ? await db.select().from(users).where(inArray(users.id, hostIds))
+        ? await db.select(publicUserColumns).from(users).where(inArray(users.id, hostIds))
         : [];
       const hostMap = new Map(hosts.map((u) => [u.id, u]));
 
@@ -182,7 +183,7 @@ export const eatsRouter = createRouter({
         }
 
         const [host] = await db
-          .select()
+          .select(publicUserColumns)
           .from(users)
           .where(eq(users.id, session.hostId));
 
@@ -194,7 +195,7 @@ export const eatsRouter = createRouter({
 
         const itemUserIds = [...new Set(items.map((i) => i.userId))];
         const itemUsers = itemUserIds.length > 0
-          ? await db.select().from(users).where(inArray(users.id, itemUserIds))
+          ? await db.select(publicUserColumns).from(users).where(inArray(users.id, itemUserIds))
           : [];
         const userMap = new Map(itemUsers.map((u) => [u.id, u]));
 

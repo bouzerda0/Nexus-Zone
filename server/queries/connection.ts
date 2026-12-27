@@ -301,6 +301,10 @@ export function getDb(): DbInstance {
   return instance;
 }
 
+export function setDbForTesting(db: DbInstance | undefined): void {
+  instance = db;
+}
+
 export async function ensureStartupSchema(): Promise<void> {
   if (startupSchemaDone) return;
   getDb();

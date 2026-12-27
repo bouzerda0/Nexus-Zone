@@ -1,6 +1,7 @@
 import { z } from "zod";
 import { createRouter, authedQuery } from "../middleware.js";
 import { getDb } from "../queries/connection.js";
+import { publicUserColumns } from "../lib/public-user.js";
 import { prayerTimesCache, arenaMatches, arenaMatchPlayers, users } from "../../db/schema.js";
 import { eq, and, sql, inArray, asc } from "drizzle-orm";
 import { TRPCError } from "@trpc/server";
@@ -99,12 +100,12 @@ export const spiritRouter = createRouter({
 
     if (!match) return null;
 
-    const [matchUser] = await db.select().from(users).where(eq(users.id, match.userId));
+    const [matchUser] = await db.select(publicUserColumns).from(users).where(eq(users.id, match.userId));
 
     const players = await db.select().from(arenaMatchPlayers).where(eq(arenaMatchPlayers.matchId, match.id));
     const playerUserIds = [...new Set(players.map((p) => p.userId))];
     const pUsers = playerUserIds.length > 0
-      ? await db.select().from(users).where(inArray(users.id, playerUserIds))
+      ? await db.select(publicUserColumns).from(users).where(inArray(users.id, playerUserIds))
       : [];
     const userMap = new Map(pUsers.map((u) => [u.id, u]));
 
@@ -153,7 +154,7 @@ export const spiritRouter = createRouter({
     const matchUserIds = [...new Set(activeMatches.map(m => m.userId))];
 
     const matchUsers = matchUserIds.length > 0
-      ? await db.select().from(users).where(inArray(users.id, matchUserIds))
+      ? await db.select(publicUserColumns).from(users).where(inArray(users.id, matchUserIds))
       : [];
 
     const allPlayers = matchIds.length > 0
@@ -162,7 +163,7 @@ export const spiritRouter = createRouter({
 
     const playerUserIds = [...new Set(allPlayers.map((p) => p.userId))];
     const playerUsers = playerUserIds.length > 0
-      ? await db.select().from(users).where(inArray(users.id, playerUserIds))
+      ? await db.select(publicUserColumns).from(users).where(inArray(users.id, playerUserIds))
       : [];
 
     const userMap = new Map(matchUsers.concat(playerUsers).map((u) => [u.id, u]));
