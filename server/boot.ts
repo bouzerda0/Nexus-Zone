@@ -2,7 +2,6 @@ import fs from "node:fs";
 import path from "node:path";
 import type { Server as HttpServer } from "node:http";
 import { Hono } from "hono";
-import { SignJWT } from "jose";
 import { eq } from "drizzle-orm";
 import { getDb } from "./queries/connection.js";
 import { users } from "../db/schema.js";
@@ -14,7 +13,7 @@ import { fetchRequestHandler } from "@trpc/server/adapters/fetch";
 import { appRouter } from "./router.js";
 import { createContext } from "./context.js";
 import { env } from "./lib/env.js";
-import { checkDatabaseHealth } from "./lib/auth-helpers.js";
+import { checkDatabaseHealth, signNexusSessionCookie } from "./lib/auth-helpers.js";
 import { saveUserIntraToken } from "./lib/audit-notifications.js";
 import { recordLogin } from "./lib/analytics.js";
 import { recordError } from "./lib/admin-log.js";
@@ -208,15 +207,11 @@ app.get("/api/auth/callback", async (c) => {
     }
     await recordLogin(localUser.login, "oauth", c.req.header("user-agent"));
 
-    const token = await new SignJWT({
-      userId: localUser.id,
+    const token = await signNexusSessionCookie({
       login: localUser.login,
-      scope: "nexus-session",
-    })
-      .setProtectedHeader({ alg: "HS256" })
-      .setIssuedAt()
-      .setExpirationTime("7d")
-      .sign(new TextEncoder().encode(env.jwtSecret));
+      intraId: localUser.intraId,
+      expiresIn: "7d",
+    });
 
     const cookieOpts = getSessionCookieOptionsForRequest(
       c.req.raw.headers,

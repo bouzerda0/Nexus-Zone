@@ -22,6 +22,12 @@ async function isAdminRequest(ctx: TrpcContext): Promise<boolean> {
 const requireAuth = t.middleware(async (opts) => {
   const { ctx, next, path } = opts;
 
+  if (!ctx.user && ctx.authUnavailable) {
+    throw new TRPCError({
+      code: "SERVICE_UNAVAILABLE",
+      message: "Zone01 is not responding. Try again in a moment.",
+    });
+  }
   if (!ctx.user) {
     throw new TRPCError({
       code: "UNAUTHORIZED",

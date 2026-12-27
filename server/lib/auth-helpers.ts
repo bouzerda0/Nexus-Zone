@@ -52,6 +52,7 @@ export async function signNexusSessionCookie(params: {
   login: string;
   email?: string | null;
   intraId?: number | null;
+  expiresIn?: string;
 }): Promise<string> {
   const cleanLogin = params.login.trim();
   const cleanEmail =
@@ -71,7 +72,7 @@ export async function signNexusSessionCookie(params: {
     .setProtectedHeader({ alg: "HS256" })
     .setSubject(cleanLogin)
     .setIssuedAt()
-    .setExpirationTime("12h")
+    .setExpirationTime(params.expiresIn ?? "12h")
     .sign(getSessionSigningKey());
 }
 
@@ -138,7 +139,10 @@ export async function verifyAdminSessionCookie(
 
 const VERIFIED_JWT_CACHE_TTL_MS = 60_000;
 const VERIFIED_JWT_CACHE_MAX_ENTRIES = 500;
-const verifiedJwtCache = new Map<string, { login: string; expiresAtMs: number }>();
+const verifiedJwtCache = new Map<
+  string,
+  { login: string; intraId: number | null; expiresAtMs: number }
+>();
 
 function pruneVerifiedJwtCache(nowMs: number): void {
   if (verifiedJwtCache.size < VERIFIED_JWT_CACHE_MAX_ENTRIES) return;
@@ -154,70 +158,85 @@ function pruneVerifiedJwtCache(nowMs: number): void {
   }
 }
 
-export async function verifyZone01IntraJwt(
-  authorizationHeader: string | undefined,
-  options?: { fetchImpl?: typeof fetch }
-): Promise<{ login: string } | null> {
-  if (!authorizationHeader) return null;
-  const match = authorizationHeader.match(/^Bearer\s+(.+)$/i);
-  const token = match?.[1]?.trim();
-  if (!token) return null;
+export type Zone01TokenCheck =
+  | { status: "valid"; login: string; intraId: number | null }
+  | { status: "invalid" }
+  | { status: "unavailable" };
 
-  const now = Date.now();
-  const expSeconds = decodeJwtExpSeconds(token);
-  const tokenExpMs = expSeconds !== null ? expSeconds * 1000 : null;
-  if (tokenExpMs !== null && tokenExpMs <= now) {
-    return null;
-  }
+const pendingChecks = new Map<string, Promise<Zone01TokenCheck>>();
 
-  const tokenHash = crypto.createHash("sha256").update(token).digest("hex");
-  const cached = verifiedJwtCache.get(tokenHash);
-  if (cached && cached.expiresAtMs > now && !options?.fetchImpl) {
-    return { login: cached.login };
-  }
-
-  const fetchFn = options?.fetchImpl ?? globalThis.fetch;
+async function askZone01(token: string, fetchFn: typeof fetch): Promise<Zone01TokenCheck> {
   const intraBase = (process.env.INTRA_DOMAIN || env.intraDomain).replace(/\/$/, "");
-
   try {
-    const controller = new AbortController();
-    const timer = setTimeout(() => controller.abort(), 5000);
-    const gqlRes = await fetchFn(`${intraBase}/api/graphql-engine/v1/graphql`, {
+    const res = await fetchFn(`${intraBase}/api/graphql-engine/v1/graphql`, {
       method: "POST",
-      signal: controller.signal,
+      signal: AbortSignal.timeout(5000),
       headers: {
         "content-type": "application/json",
         authorization: `Bearer ${token}`,
       },
-      body: JSON.stringify({
-        query: "{ user { id login } }",
-      }),
-    }).finally(() => clearTimeout(timer));
-
-    if (!gqlRes.ok) return null;
-    const json = (await gqlRes.json()) as {
+      body: JSON.stringify({ query: "{ user { id login } }" }),
+    });
+    if (res.status >= 500 || res.status === 429) return { status: "unavailable" };
+    if (!res.ok) return { status: "invalid" };
+    const json = (await res.json()) as {
       data?: { user?: Array<{ id?: number; login?: string }> };
       errors?: unknown[];
     };
-    if (json.errors?.length) return null;
-
-    const userRow = json.data?.user?.[0];
-    const login = typeof userRow?.login === "string" ? userRow.login.trim() : "";
-    if (!login) return null;
-
-    if (!options?.fetchImpl) {
-      pruneVerifiedJwtCache(now);
-      const maxCacheUntil = now + VERIFIED_JWT_CACHE_TTL_MS;
-      const expiresAtMs =
-        tokenExpMs !== null ? Math.min(maxCacheUntil, tokenExpMs) : maxCacheUntil;
-      if (expiresAtMs > now) {
-        verifiedJwtCache.set(tokenHash, { login, expiresAtMs });
-      }
-    }
-    return { login };
+    const user = json.errors?.length ? undefined : json.data?.user?.[0];
+    const login = typeof user?.login === "string" ? user.login.trim() : "";
+    if (!login) return { status: "invalid" };
+    return { status: "valid", login, intraId: typeof user?.id === "number" ? user.id : null };
   } catch {
-    return null;
+    return { status: "unavailable" };
   }
+}
+
+/**
+ * Asks Zone01 who a token belongs to; claims inside the token are never trusted.
+ * "unavailable" means Zone01 could not answer, so the token is neither accepted
+ * nor rejected.
+ */
+export async function checkZone01Token(
+  token: string,
+  fetchImpl?: typeof fetch
+): Promise<Zone01TokenCheck> {
+  const now = Date.now();
+  const expSeconds = decodeJwtExpSeconds(token);
+  const tokenExpMs = expSeconds !== null ? expSeconds * 1000 : Infinity;
+  if (tokenExpMs <= now) return { status: "invalid" };
+  if (fetchImpl) return askZone01(token, fetchImpl);
+
+  const key = crypto.createHash("sha256").update(token).digest("hex");
+  const cached = verifiedJwtCache.get(key);
+  if (cached && cached.expiresAtMs > now) {
+    return { status: "valid", login: cached.login, intraId: cached.intraId };
+  }
+
+  const pending = pendingChecks.get(key);
+  if (pending) return pending;
+  const check = askZone01(token, globalThis.fetch).finally(() => pendingChecks.delete(key));
+  pendingChecks.set(key, check);
+  const result = await check;
+  if (result.status === "valid") {
+    pruneVerifiedJwtCache(now);
+    verifiedJwtCache.set(key, {
+      login: result.login,
+      intraId: result.intraId,
+      expiresAtMs: Math.min(now + VERIFIED_JWT_CACHE_TTL_MS, tokenExpMs),
+    });
+  }
+  return result;
+}
+
+export async function verifyZone01IntraJwt(
+  authorizationHeader: string | undefined,
+  options?: { fetchImpl?: typeof fetch }
+): Promise<{ login: string } | null> {
+  const token = authorizationHeader?.match(/^Bearer\s+(.+)$/i)?.[1]?.trim();
+  if (!token) return null;
+  const result = await checkZone01Token(token, options?.fetchImpl);
+  return result.status === "valid" ? { login: result.login } : null;
 }
 
 export async function verifyNexusBearerAuth(

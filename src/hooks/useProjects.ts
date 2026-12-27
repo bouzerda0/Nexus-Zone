@@ -179,7 +179,7 @@ async function fetchProjectsDirectoryShared(
     }
   }
 
-  const promise = (async (): Promise<FetchResult<ProjectsDirectoryResponse>> => {
+  const load = async (): Promise<FetchResult<ProjectsDirectoryResponse>> => {
     try {
       const qs = forceRefresh ? "?refresh=1" : "";
       const res = await fetch(`/api/projects${qs}`, {
@@ -227,7 +227,8 @@ async function fetchProjectsDirectoryShared(
         directoryInFlight = null;
       }
     }
-  })();
+  };
+  const promise = load();
 
   if (!forceRefresh) {
     directoryInFlight = { scopeKey, promise };
@@ -251,7 +252,7 @@ async function fetchProjectDetailShared(
     }
   }
 
-  const promise = (async (): Promise<FetchResult<ProjectDetailPayload>> => {
+  const load = async (): Promise<FetchResult<ProjectDetailPayload>> => {
     try {
       const qs = forceRefresh ? "?refresh=1" : "";
       const res = await fetch(
@@ -301,7 +302,8 @@ async function fetchProjectDetailShared(
         detailInFlight.delete(key);
       }
     }
-  })();
+  };
+  const promise = load();
 
   if (!forceRefresh) {
     detailInFlight.set(key, { scopeKey, promise });

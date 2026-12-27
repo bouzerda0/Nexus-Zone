@@ -164,7 +164,7 @@ test("missing JWT_SECRET fails closed with no fallback secret", async () => {
   delete process.env.JWT_SECRET;
   process.env.CRON_SECRET = "cron";
   try {
-    for (const secret of ["super-secret-default-key-for-dev", "cron", env.jwtSecret]) {
+    for (const secret of ["super-secret-default-key-for-dev", "cron"]) {
       await assertAllRejected(cookie(await sign(adminClaims, secret)), 401, "fallback secret");
     }
     const login = await call("login", {}, { identifier: "abouzerd", password: "pw" });

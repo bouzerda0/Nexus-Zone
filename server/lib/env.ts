@@ -23,7 +23,7 @@ export const env = {
   )
     .trim()
     .replace(/\/$/, ""),
-  jwtSecret: process.env.JWT_SECRET ?? "super-secret-default-key-for-dev",
+  jwtSecret: process.env.JWT_SECRET ?? "",
   appId: process.env.APP_ID ?? "",
   appSecret: process.env.APP_SECRET ?? "",
   domain: (
