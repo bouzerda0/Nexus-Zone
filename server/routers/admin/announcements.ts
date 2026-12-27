@@ -91,7 +91,17 @@ export const announcementsAdminRouter = createRouter({
     }),
 
   setHidden: adminQuery
-    .input(z.object({ discordMessageId: z.string().regex(/^\d{5,32}$/), hidden: z.boolean() }))
+    .input(
+      z.object({
+        discordMessageId: z
+          .string()
+          .trim()
+          .min(1)
+          .max(64)
+          .regex(/^[\w.:-]+$/),
+        hidden: z.boolean(),
+      })
+    )
     .mutation(async ({ input, ctx }) => {
       await getDb().transaction(async (tx) => {
         if (input.hidden) {

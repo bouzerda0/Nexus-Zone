@@ -40,7 +40,8 @@ function extractRawBearerOrIntraHeader(c: Context): string | null {
 
 async function resolveProjectAuth(
   c: Context,
-  deps?: ProjectsRouteDeps
+  deps?: ProjectsRouteDeps,
+  options?: { allowCookieFallback?: boolean }
 ): Promise<{ login: string; intraJwt: string | null; isAdmin: boolean } | null> {
   const authHeader = c.req.header("authorization");
   const rawToken = extractRawBearerOrIntraHeader(c);
@@ -49,11 +50,14 @@ async function resolveProjectAuth(
   let authUser: { login: string } | null = null;
   let intraJwt: string | null = null;
 
+  let authHeaderAccepted = false;
   if (authHeader) {
     authUser = deps?.verifyAuth
       ? await deps.verifyAuth(authHeader)
       : await verifyNexusBearerAuth(authHeader);
-  } else if (rawCookie) {
+    authHeaderAccepted = Boolean(authUser);
+  }
+  if (!authUser && rawCookie && (!authHeader || options?.allowCookieFallback)) {
     const cookieUser = await verifyNexusSessionCookie(rawCookie);
     if (cookieUser) {
       authUser = cookieUser;
@@ -74,14 +78,17 @@ async function resolveProjectAuth(
     return null;
   }
 
+  const usableHeaderToken =
+    c.req.header("x-intra-token")?.trim() || (authHeaderAccepted ? rawToken : null);
+
   if (!intraJwt) {
     if (
-      rawToken &&
-      (looksLikeZone01IntraJwt(rawToken) ||
+      usableHeaderToken &&
+      (looksLikeZone01IntraJwt(usableHeaderToken) ||
         deps?.fetchProjectsDirectory ||
         deps?.fetchProjectDetail)
     ) {
-      intraJwt = rawToken;
+      intraJwt = usableHeaderToken;
     } else if (!deps?.fetchProjectsDirectory && !deps?.fetchProjectDetail) {
       try {
         const db = getDb();
@@ -212,7 +219,7 @@ export function registerProjectsHttpRoutes(
 
   app.get("/api/projects", async (c) => {
     applyNoStoreHeaders(c);
-    const auth = await resolveProjectAuth(c, deps);
+    const auth = await resolveProjectAuth(c, deps, { allowCookieFallback: true });
     if (!auth || !auth.intraJwt) {
       return c.json({ ok: false, error: "Zone01 authentication required." }, 401);
     }
@@ -247,7 +254,7 @@ export function registerProjectsHttpRoutes(
       return c.json({ ok: false, error: "Invalid project slug." }, 400);
     }
 
-    const auth = await resolveProjectAuth(c, deps);
+    const auth = await resolveProjectAuth(c, deps, { allowCookieFallback: true });
     if (!auth || !auth.intraJwt) {
       return c.json({ ok: false, error: "Zone01 authentication required." }, 401);
     }

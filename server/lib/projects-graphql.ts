@@ -13,6 +13,7 @@ import {
   buildSlugCandidates,
   classifyProjectStatusBucket,
   compactProjectKey,
+  deriveAuditContentPathCandidates,
   deriveProgrammeFromPath,
   formatProjectTitle,
   normalizeProjectSlug,
@@ -45,6 +46,7 @@ const PUBLIC_PROFILE_CACHE_MAX_ENTRIES = 1000;
 
 interface CachedProjectCatalogItem {
   objectId: number;
+  objectIds: number[];
   slug: string;
   rawName: string;
   title: string;
@@ -189,16 +191,18 @@ function buildProjectIlikePattern(slugOrName: string): string {
 function matchesProjectObjectOrPath(params: {
   targetCompactKey: string;
   targetObjectId: number | null;
+  targetObjectIds?: number[];
   objectId?: number | null;
   objectName?: string | null;
   path?: string | null;
 }): boolean {
-  if (
-    params.targetObjectId !== null &&
-    typeof params.objectId === "number" &&
-    params.objectId === params.targetObjectId
-  ) {
-    return true;
+  if (typeof params.objectId === "number") {
+    if (params.targetObjectId !== null && params.objectId === params.targetObjectId) {
+      return true;
+    }
+    if (params.targetObjectIds && params.targetObjectIds.includes(params.objectId)) {
+      return true;
+    }
   }
   if (params.objectName && compactProjectKey(params.objectName) === params.targetCompactKey) {
     return true;
@@ -275,6 +279,39 @@ function hasNonEmptySubjectAttr(attrs: Record<string, unknown> | null): boolean 
   return typeof attrs?.subject === "string" && attrs.subject.trim().length > 0;
 }
 
+function findValidationWithForm(attrs: Record<string, unknown> | null): {
+  primaryValidation: Record<string, unknown> | null;
+  auditPath: string | null;
+} {
+  const validations = Array.isArray(attrs?.validations) ? attrs.validations : [];
+  let firstObj: Record<string, unknown> | null = null;
+  let formValidation: Record<string, unknown> | null = null;
+  let auditPath: string | null = null;
+
+  for (const entry of validations) {
+    if (!entry || typeof entry !== "object" || Array.isArray(entry)) continue;
+    const obj = entry as Record<string, unknown>;
+    if (!firstObj) firstObj = obj;
+    if (!auditPath && typeof obj.form === "string" && obj.form.trim().length > 0) {
+      auditPath = obj.form.trim();
+      formValidation = obj;
+    }
+  }
+
+  if (!auditPath && typeof attrs?.audit === "string" && attrs.audit.trim().length > 0) {
+    auditPath = attrs.audit.trim();
+  }
+
+  return {
+    primaryValidation: formValidation ?? firstObj,
+    auditPath,
+  };
+}
+
+function hasNonEmptyAuditAttr(attrs: Record<string, unknown> | null): boolean {
+  return findValidationWithForm(attrs).auditPath !== null;
+}
+
 export function extractProjectAttrsMetadata(
   attrs: Record<string, unknown> | null
 ): ProjectAttrsMetadata {
@@ -291,19 +328,10 @@ export function extractProjectAttrsMetadata(
       ? attrs.requiredAuditRatio
       : null;
 
-  const validations = Array.isArray(attrs?.validations) ? attrs.validations : [];
-  const firstValidation =
-    validations[0] && typeof validations[0] === "object" && !Array.isArray(validations[0])
-      ? (validations[0] as Record<string, unknown>)
-      : null;
-
-  const auditPath =
-    typeof firstValidation?.form === "string" && firstValidation.form.trim().length > 0
-      ? firstValidation.form.trim()
-      : null;
+  const { primaryValidation, auditPath } = findValidationWithForm(attrs);
   const auditDelaySeconds =
-    typeof firstValidation?.delay === "number" && Number.isFinite(firstValidation.delay)
-      ? firstValidation.delay
+    typeof primaryValidation?.delay === "number" && Number.isFinite(primaryValidation.delay)
+      ? primaryValidation.delay
       : null;
 
   const toStringList = (val: unknown): string[] =>
@@ -319,8 +347,8 @@ export function extractProjectAttrsMetadata(
     auditPath,
     requiredAuditRatio,
     auditDelaySeconds,
-    preQuestions: toStringList(firstValidation?.preQuestions),
-    postQuestions: toStringList(firstValidation?.postQuestions),
+    preQuestions: toStringList(primaryValidation?.preQuestions),
+    postQuestions: toStringList(primaryValidation?.postQuestions),
   };
 }
 
@@ -328,17 +356,24 @@ export function extractProjectAttrsMetadata(
  * Zone01 Hasura frequently contains duplicate `object` rows for the same project
  * (e.g. legacy row `id: 3364` without `attrs.subject` alongside `id: 101104` with
  * the full subject and validations). Always prefer rows with a non-empty string
- * `attrs.subject`, tie-breaking by highest numeric `id`.
+ * `attrs.subject` (and audit form path), tie-breaking by highest numeric `id`.
  */
 export function pickAuthoritativeProjectObject<
   T extends { id?: number | null; name?: string | null; attrs?: unknown }
 >(candidates: T[]): T | null {
   if (candidates.length === 0) return null;
   const sorted = [...candidates].sort((a, b) => {
-    const aHasSubject = hasNonEmptySubjectAttr(parseAttrsObject(a.attrs));
-    const bHasSubject = hasNonEmptySubjectAttr(parseAttrsObject(b.attrs));
+    const aAttrs = parseAttrsObject(a.attrs);
+    const bAttrs = parseAttrsObject(b.attrs);
+    const aHasSubject = hasNonEmptySubjectAttr(aAttrs);
+    const bHasSubject = hasNonEmptySubjectAttr(bAttrs);
     if (aHasSubject !== bHasSubject) {
       return aHasSubject ? -1 : 1;
+    }
+    const aHasAudit = hasNonEmptyAuditAttr(aAttrs);
+    const bHasAudit = hasNonEmptyAuditAttr(bAttrs);
+    if (aHasAudit !== bHasAudit) {
+      return aHasAudit ? -1 : 1;
     }
     return (Number(b.id) || 0) - (Number(a.id) || 0);
   });
@@ -453,7 +488,7 @@ async function fetchPublicProfilesByLogins(params: {
     }
   `;
 
-  const pvRes = await runIntraGql<{
+  const pvRes = await runIntraGqlSafe<{
     user_public_view?: Array<{
       login?: string | null;
       firstName?: string | null;
@@ -503,7 +538,7 @@ async function fetchPublicProfilesByLogins(params: {
     }
   `;
 
-  const euRes = await runIntraGql<{
+  const euRes = await runIntraGqlSafe<{
     event_user?: Array<{
       userLogin?: string | null;
       userName?: string | null;
@@ -1148,8 +1183,16 @@ export async function fetchProjectsDirectoryFromIntra(params: {
         const objectId = Number(obj.id);
         const compactName = compactProjectKey(rawName);
         const attrs = parseAttrsObject(obj.attrs);
+        const objectIds = Array.from(
+          new Set(
+            candidates
+              .map((c) => Number(c.id))
+              .filter((id) => Number.isFinite(id) && id > 0)
+          )
+        );
         const item: CachedProjectCatalogItem = {
           objectId,
+          objectIds: objectIds.length > 0 ? objectIds : [objectId],
           slug,
           rawName,
           title: formatProjectTitle(rawName),
@@ -1174,16 +1217,42 @@ export async function fetchProjectsDirectoryFromIntra(params: {
     }
 
     for (const item of catalogList) {
-      const prog =
-        progressByObjectId.get(item.objectId) ??
-        (item.compactName ? progressByCompactKey.get(item.compactName) : undefined);
-      const grp =
-        groupByObjectId.get(item.objectId) ??
-        (item.compactName ? groupByCompactKey.get(item.compactName) : undefined);
-      const xpEarned =
-        xpByObjectId.get(item.objectId) ??
-        (item.compactName ? xpByCompactKey.get(item.compactName) : undefined) ??
-        0;
+      let prog = progressByObjectId.get(item.objectId);
+      for (const altId of item.objectIds) {
+        const candidateProg = progressByObjectId.get(altId);
+        if (!candidateProg) continue;
+        const curTs = prog?.updatedAt ? Date.parse(prog.updatedAt) : -1;
+        const candTs = candidateProg.updatedAt ? Date.parse(candidateProg.updatedAt) : -1;
+        if (!prog || candTs >= curTs) prog = candidateProg;
+      }
+      if (!prog && item.compactName) {
+        prog = progressByCompactKey.get(item.compactName);
+      }
+
+      let grp = groupByObjectId.get(item.objectId);
+      for (const altId of item.objectIds) {
+        const candidateGrp = groupByObjectId.get(altId);
+        if (!candidateGrp) continue;
+        if (!grp || candidateGrp.pendingAuditCount > grp.pendingAuditCount) {
+          grp = candidateGrp;
+        }
+      }
+      if (!grp && item.compactName) {
+        grp = groupByCompactKey.get(item.compactName);
+      }
+
+      let xpEarned = 0;
+      let foundXpById = false;
+      for (const altId of item.objectIds) {
+        const val = xpByObjectId.get(altId);
+        if (typeof val === "number") {
+          xpEarned += val;
+          foundXpById = true;
+        }
+      }
+      if (!foundXpById && item.compactName) {
+        xpEarned = xpByCompactKey.get(item.compactName) ?? 0;
+      }
 
       const pathHint = grp?.path || prog?.path || null;
       const programme = pathHint ? deriveProgrammeFromPath(pathHint) : item.programme;
@@ -1317,6 +1386,7 @@ export async function fetchProjectDetailFromIntra(params: {
       }>;
     } | null = null;
     let objectId: number | null = null;
+    let objectIds: number[] = [];
     let title = formatProjectTitle(params.slug);
     let metadata: ProjectAttrsMetadata = {
       language: null,
@@ -1351,6 +1421,8 @@ export async function fetchProjectDetailFromIntra(params: {
       myLogin = meRow?.login?.trim() || "";
       myId = typeof meRow?.id === "number" ? meRow.id : null;
       objectId = cachedHit.objectId;
+      objectIds =
+        cachedHit.objectIds.length > 0 ? cachedHit.objectIds : [cachedHit.objectId];
       title = cachedHit.title;
       metadata = cachedHit.metadata;
       defaultProg = cachedHit.programme;
@@ -1472,6 +1544,16 @@ export async function fetchProjectDetailFromIntra(params: {
 
       matchedObject = pickAuthoritativeProjectObject(matchingObjects);
       objectId = matchedObject?.id ? Number(matchedObject.id) : null;
+      objectIds = Array.from(
+        new Set(
+          matchingObjects
+            .map((obj) => Number(obj.id))
+            .filter((id) => Number.isFinite(id) && id > 0)
+        )
+      );
+      if (objectId !== null && !objectIds.includes(objectId)) {
+        objectIds.unshift(objectId);
+      }
       title = matchedObject?.name
         ? formatProjectTitle(matchedObject.name)
         : formatProjectTitle(params.slug);
@@ -1489,6 +1571,40 @@ export async function fetchProjectDetailFromIntra(params: {
       };
     }
 
+    const auditPathCandidates = deriveAuditContentPathCandidates(
+      metadata.subjectPath,
+      metadata.auditPath
+    );
+    const hasExplicitAuditPath = Boolean(metadata.auditPath);
+
+    const resolveAuditDocument = async () => {
+      if (auditPathCandidates.length === 0) {
+        return { payload: null, resolvedPath: metadata.auditPath };
+      }
+      let firstFailure: Awaited<ReturnType<typeof fetchZone01ContentMarkdown>> | null = null;
+      for (const candidatePath of auditPathCandidates) {
+        const res = await fetchZone01ContentMarkdown({
+          slug: params.slug,
+          contentPath: candidatePath,
+          label: "Audit",
+          forceRefresh: params.forceRefreshSubject,
+          intraJwt: token,
+          intraDomain: baseDomain,
+          fetchImpl: params.fetchImpl,
+        });
+        if (res.found && res.content) {
+          return { payload: res, resolvedPath: candidatePath };
+        }
+        if (!firstFailure) {
+          firstFailure = res;
+        }
+      }
+      return {
+        payload: hasExplicitAuditPath ? firstFailure : null,
+        resolvedPath: metadata.auditPath,
+      };
+    };
+
     const contentPromises = Promise.all([
       fetchZone01ContentMarkdown({
         slug: params.slug,
@@ -1499,17 +1615,7 @@ export async function fetchProjectDetailFromIntra(params: {
         intraDomain: baseDomain,
         fetchImpl: params.fetchImpl,
       }),
-      metadata.auditPath
-        ? fetchZone01ContentMarkdown({
-            slug: params.slug,
-            contentPath: metadata.auditPath,
-            label: "Audit",
-            forceRefresh: params.forceRefreshSubject,
-            intraJwt: token,
-            intraDomain: baseDomain,
-            fetchImpl: params.fetchImpl,
-          })
-        : Promise.resolve(null),
+      resolveAuditDocument(),
     ]);
 
     interface DetailRaw {
@@ -1562,11 +1668,12 @@ export async function fetchProjectDetailFromIntra(params: {
       }>;
     }
 
-    const detailDataQuery = objectId
+    const hasObjectIds = objectIds.length > 0;
+    const detailDataQuery = hasObjectIds
       ? `
-      query ProjectDetailStudentAndPeers($objectId: Int!, $login: String!) {
+      query ProjectDetailStudentAndPeers($objectIds: [Int!]!, $login: String!) {
         attempts: progress(
-          where: { objectId: { _eq: $objectId }, userLogin: { _eq: $login } }
+          where: { objectId: { _in: $objectIds }, userLogin: { _eq: $login } }
           order_by: { updatedAt: desc }
           limit: 50
         ) {
@@ -1578,7 +1685,7 @@ export async function fetchProjectDetailFromIntra(params: {
           updatedAt
         }
         myGroup: group(
-          where: { objectId: { _eq: $objectId }, members: { userLogin: { _eq: $login } } }
+          where: { objectId: { _in: $objectIds }, members: { userLogin: { _eq: $login } } }
           order_by: { createdAt: desc }
           limit: 10
         ) {
@@ -1601,14 +1708,14 @@ export async function fetchProjectDetailFromIntra(params: {
           }
         }
         xpTx: transaction(
-          where: { type: { _eq: "xp" }, objectId: { _eq: $objectId } }
+          where: { type: { _eq: "xp" }, objectId: { _in: $objectIds } }
           limit: 50
         ) {
           amount
           userId
         }
         completedProgress: progress(
-          where: { objectId: { _eq: $objectId }, isDone: { _eq: true }, grade: { _gte: 1 } }
+          where: { objectId: { _in: $objectIds }, isDone: { _eq: true }, grade: { _gte: 1 } }
           order_by: { updatedAt: desc }
           limit: 30
         ) {
@@ -1617,7 +1724,7 @@ export async function fetchProjectDetailFromIntra(params: {
           updatedAt
         }
         workingProgress: progress(
-          where: { objectId: { _eq: $objectId }, isDone: { _eq: false } }
+          where: { objectId: { _in: $objectIds }, isDone: { _eq: false } }
           order_by: { updatedAt: desc }
           limit: 30
         ) {
@@ -1626,7 +1733,7 @@ export async function fetchProjectDetailFromIntra(params: {
           updatedAt
         }
         activePeerGroups: group(
-          where: { objectId: { _eq: $objectId } }
+          where: { objectId: { _in: $objectIds } }
           order_by: { createdAt: desc }
           limit: 40
         ) {
@@ -1641,11 +1748,11 @@ export async function fetchProjectDetailFromIntra(params: {
     `
       : null;
 
-    const latestProgressPeersQuery = objectId
+    const latestProgressPeersQuery = hasObjectIds
       ? `
-      query ProjectDetailLatestProgressById($objectId: Int!) {
+      query ProjectDetailLatestProgressById($objectIds: [Int!]!) {
         latest_progress(
-          where: { objectId: { _eq: $objectId } }
+          where: { objectId: { _in: $objectIds } }
           order_by: { updatedAt: desc }
           limit: 80
         ) {
@@ -1684,14 +1791,14 @@ export async function fetchProjectDetailFromIntra(params: {
       }
     `;
 
-    const [[subject, audit], detailRes, latestProgressRes] = await Promise.all([
+    const [[subject, auditResult], detailRes, latestProgressRes] = await Promise.all([
       contentPromises,
       detailDataQuery
         ? runIntraGqlSafe<DetailRaw>({
             endpoint,
             intraJwt: token,
             query: detailDataQuery,
-            variables: { objectId, login: myLogin },
+            variables: { objectIds, login: myLogin },
             fetchImpl: params.fetchImpl,
             signal: params.signal,
           })
@@ -1711,7 +1818,7 @@ export async function fetchProjectDetailFromIntra(params: {
         endpoint,
         intraJwt: token,
         query: latestProgressPeersQuery,
-        variables: objectId ? { objectId } : { pattern: ilikePattern },
+        variables: hasObjectIds ? { objectIds } : { pattern: ilikePattern },
         fetchImpl: params.fetchImpl,
         signal: params.signal,
         timeoutMs: 6000,
@@ -1720,7 +1827,7 @@ export async function fetchProjectDetailFromIntra(params: {
 
     let raw: DetailRaw = detailRes.data ?? {};
 
-    const needsSplitFallback = !detailRes.data || detailRes.errors.length > 0 || !objectId;
+    const needsSplitFallback = !detailRes.data || detailRes.errors.length > 0 || !hasObjectIds;
     if (needsSplitFallback) {
       const [
         attemptsFallbackRes,
@@ -1746,11 +1853,11 @@ export async function fetchProjectDetailFromIntra(params: {
             }>({
               endpoint,
               intraJwt: token,
-              query: objectId
+              query: hasObjectIds
                 ? `
-                  query ProjectAttemptsById($objectId: Int!, $login: String!) {
+                  query ProjectAttemptsById($objectIds: [Int!]!, $login: String!) {
                     progress(
-                      where: { objectId: { _eq: $objectId }, userLogin: { _eq: $login } }
+                      where: { objectId: { _in: $objectIds }, userLogin: { _eq: $login } }
                       order_by: { updatedAt: desc }
                       limit: 50
                     ) {
@@ -1782,7 +1889,7 @@ export async function fetchProjectDetailFromIntra(params: {
                     }
                   }
                 `,
-              variables: objectId ? { objectId, login: myLogin } : { pattern: ilikePattern, login: myLogin },
+              variables: hasObjectIds ? { objectIds, login: myLogin } : { pattern: ilikePattern, login: myLogin },
               fetchImpl: params.fetchImpl,
               signal: params.signal,
               timeoutMs: 5000,
@@ -1802,11 +1909,11 @@ export async function fetchProjectDetailFromIntra(params: {
             }>({
               endpoint,
               intraJwt: token,
-              query: objectId
+              query: hasObjectIds
                 ? `
-                  query ProjectMyGroupById($objectId: Int!, $login: String!) {
+                  query ProjectMyGroupById($objectIds: [Int!]!, $login: String!) {
                     group(
-                      where: { objectId: { _eq: $objectId }, members: { userLogin: { _eq: $login } } }
+                      where: { objectId: { _in: $objectIds }, members: { userLogin: { _eq: $login } } }
                       order_by: { createdAt: desc }
                       limit: 10
                     ) {
@@ -1837,7 +1944,7 @@ export async function fetchProjectDetailFromIntra(params: {
                     }
                   }
                 `,
-              variables: objectId ? { objectId, login: myLogin } : { pattern: ilikePattern, login: myLogin },
+              variables: hasObjectIds ? { objectIds, login: myLogin } : { pattern: ilikePattern, login: myLogin },
               fetchImpl: params.fetchImpl,
               signal: params.signal,
               timeoutMs: 5000,
@@ -1855,10 +1962,10 @@ export async function fetchProjectDetailFromIntra(params: {
             }>({
               endpoint,
               intraJwt: token,
-              query: objectId
+              query: hasObjectIds
                 ? `
-                  query ProjectXpById($objectId: Int!) {
-                    transaction(where: { type: { _eq: "xp" }, objectId: { _eq: $objectId } }, limit: 50) {
+                  query ProjectXpById($objectIds: [Int!]!) {
+                    transaction(where: { type: { _eq: "xp" }, objectId: { _in: $objectIds } }, limit: 50) {
                       amount
                       userId
                       objectId
@@ -1878,7 +1985,7 @@ export async function fetchProjectDetailFromIntra(params: {
                     }
                   }
                 `,
-              variables: objectId ? { objectId } : { pattern: ilikePattern },
+              variables: hasObjectIds ? { objectIds } : { pattern: ilikePattern },
               fetchImpl: params.fetchImpl,
               signal: params.signal,
               timeoutMs: 5000,
@@ -1897,11 +2004,11 @@ export async function fetchProjectDetailFromIntra(params: {
             }>({
               endpoint,
               intraJwt: token,
-              query: objectId
+              query: hasObjectIds
                 ? `
-                  query ProjectPeerProgressById($objectId: Int!) {
+                  query ProjectPeerProgressById($objectIds: [Int!]!) {
                     progress(
-                      where: { objectId: { _eq: $objectId } }
+                      where: { objectId: { _in: $objectIds } }
                       order_by: { updatedAt: desc }
                       limit: 120
                     ) {
@@ -1931,7 +2038,7 @@ export async function fetchProjectDetailFromIntra(params: {
                     }
                   }
                 `,
-              variables: objectId ? { objectId } : { pattern: ilikePattern },
+              variables: hasObjectIds ? { objectIds } : { pattern: ilikePattern },
               fetchImpl: params.fetchImpl,
               signal: params.signal,
               timeoutMs: 5000,
@@ -1950,11 +2057,11 @@ export async function fetchProjectDetailFromIntra(params: {
             }>({
               endpoint,
               intraJwt: token,
-              query: objectId
+              query: hasObjectIds
                 ? `
-                  query ProjectPeerGroupsById($objectId: Int!) {
+                  query ProjectPeerGroupsById($objectIds: [Int!]!) {
                     group(
-                      where: { objectId: { _eq: $objectId } }
+                      where: { objectId: { _in: $objectIds } }
                       order_by: { createdAt: desc }
                       limit: 80
                     ) {
@@ -1983,7 +2090,7 @@ export async function fetchProjectDetailFromIntra(params: {
                     }
                   }
                 `,
-              variables: objectId ? { objectId } : { pattern: ilikePattern },
+              variables: hasObjectIds ? { objectIds } : { pattern: ilikePattern },
               fetchImpl: params.fetchImpl,
               signal: params.signal,
               timeoutMs: 5000,
@@ -1995,6 +2102,7 @@ export async function fetchProjectDetailFromIntra(params: {
         matchesProjectObjectOrPath({
           targetCompactKey: compactTarget,
           targetObjectId: objectId,
+          targetObjectIds: objectIds,
           objectId: row.objectId,
           objectName: row.object?.name,
           path: row.path,
@@ -2004,6 +2112,7 @@ export async function fetchProjectDetailFromIntra(params: {
         matchesProjectObjectOrPath({
           targetCompactKey: compactTarget,
           targetObjectId: objectId,
+          targetObjectIds: objectIds,
           objectId: grp.object?.id,
           objectName: grp.object?.name,
           path: grp.path,
@@ -2013,6 +2122,7 @@ export async function fetchProjectDetailFromIntra(params: {
         matchesProjectObjectOrPath({
           targetCompactKey: compactTarget,
           targetObjectId: objectId,
+          targetObjectIds: objectIds,
           objectId: tx.objectId ?? tx.object?.id,
           objectName: tx.object?.name,
           path: tx.path,
@@ -2022,6 +2132,7 @@ export async function fetchProjectDetailFromIntra(params: {
         matchesProjectObjectOrPath({
           targetCompactKey: compactTarget,
           targetObjectId: objectId,
+          targetObjectIds: objectIds,
           objectId: (row as { objectId?: number | null }).objectId ?? row.object?.id,
           objectName: row.object?.name,
           path: row.path,
@@ -2031,6 +2142,7 @@ export async function fetchProjectDetailFromIntra(params: {
         matchesProjectObjectOrPath({
           targetCompactKey: compactTarget,
           targetObjectId: objectId,
+          targetObjectIds: objectIds,
           objectId: grp.object?.id,
           objectName: grp.object?.name,
           path: grp.path,
@@ -2126,6 +2238,7 @@ export async function fetchProjectDetailFromIntra(params: {
       const matches = matchesProjectObjectOrPath({
         targetCompactKey: compactTarget,
         targetObjectId: objectId,
+        targetObjectIds: objectIds,
         objectId: lp.objectId ?? lp.object?.id,
         objectName: lp.object?.name,
         path: lp.path,
@@ -2336,6 +2449,12 @@ export async function fetchProjectDetailFromIntra(params: {
         };
       });
 
+    const audit = auditResult.payload;
+    const responseMetadata: ProjectAttrsMetadata =
+      auditResult.resolvedPath !== metadata.auditPath
+        ? { ...metadata, auditPath: auditResult.resolvedPath }
+        : metadata;
+
     return {
       ok: true,
       data: {
@@ -2349,7 +2468,7 @@ export async function fetchProjectDetailFromIntra(params: {
         hasStartedOrSubmitted,
         finalGrade,
         xpEarned,
-        metadata,
+        metadata: responseMetadata,
         group: activeGroup
           ? {
               id: Number(activeGroup.id) || 0,

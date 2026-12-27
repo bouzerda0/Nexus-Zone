@@ -682,6 +682,51 @@ export function buildSafeZone01ContentUrl(
   }
 }
 
+/**
+ * Builds ordered, traversal-safe `/api/content/...` audit README candidates
+ * from an explicit `attrs.validations[].form` / `attrs.audit` path and sibling
+ * paths derived from the project's `attrs.subject` directory (same content image).
+ */
+export function deriveAuditContentPathCandidates(
+  subjectPath: string | null | undefined,
+  explicitAuditPath: string | null | undefined
+): string[] {
+  const candidates: string[] = [];
+  const addIfSafe = (raw: string | null | undefined) => {
+    if (typeof raw !== "string") return;
+    const trimmed = raw.trim();
+    if (!trimmed) return;
+    if (!buildSafeZone01ContentUrl(trimmed)) return;
+    if (!candidates.includes(trimmed)) {
+      candidates.push(trimmed);
+    }
+  };
+
+  addIfSafe(explicitAuditPath);
+
+  if (typeof subjectPath === "string") {
+    const cleanSubject = subjectPath.trim().split(/[?#]/)[0];
+    if (cleanSubject && buildSafeZone01ContentUrl(cleanSubject)) {
+      const hasFileExt = /\/[^/]+\.[a-z0-9]+$/i.test(cleanSubject);
+      const baseDir = hasFileExt
+        ? cleanSubject.slice(0, cleanSubject.lastIndexOf("/"))
+        : cleanSubject.replace(/\/+$/, "");
+
+      const normalizedDir = baseDir.replace(/\/+$/, "");
+      if (
+        normalizedDir.startsWith("/api/content/") &&
+        normalizedDir.length > "/api/content/".length &&
+        !/\/audit$/i.test(normalizedDir)
+      ) {
+        addIfSafe(`${normalizedDir}/audit/README.md`);
+        addIfSafe(`${normalizedDir}/audit/readme.md`);
+      }
+    }
+  }
+
+  return candidates;
+}
+
 export function resolveZone01RelativeUrl(
   target: string | undefined,
   baseRawUrl: string | null
@@ -793,5 +838,21 @@ export function extractMarkdownHeadingSections(markdown: string): MarkdownHeadin
   }
 
   return sections;
+}
+
+/**
+ * Removes a single leading Markdown H1 title (ATX `# Title` or Setext `Title\n===`)
+ * and immediately following blank lines so the Audit view shows content only.
+ */
+export function stripLeadingMarkdownTitle(markdown: string): string {
+  if (!markdown) return "";
+  const normalized = markdown.replace(/\r\n/g, "\n").replace(/^\uFEFF/, "");
+  const trimmedStart = normalized.replace(/^\n+/, "");
+  const match = trimmedStart.match(
+    /^[ \t]*#[ \t]+[^\n]*(?:\n|$)|^[ \t]*[^\n]+\n[ \t]*=+[ \t]*(?:\n|$)/
+  );
+  if (!match) return markdown;
+  const remainder = trimmedStart.slice(match[0].length).replace(/^\n+/, "");
+  return remainder.trim() ? remainder : trimmedStart.trim();
 }
 

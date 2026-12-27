@@ -273,3 +273,34 @@ test("missing admin tables report the pending migration", async () => {
   assert.equal(res.status, 412);
   assert.match(await res.text(), /db:migrate:admin/);
 });
+
+test("announcements.setHidden accepts valid stored message IDs and rejects invalid ones", async () => {
+  const headers = await adminHeaders();
+  for (const [discordMessageId, expected] of [
+    ["1324567890123456789", "1324567890123456789"],
+    ["3001", "3001"],
+    ["legacy_msg-01", "legacy_msg-01"],
+    ["  3002  ", "3002"],
+    ["1".repeat(64), "1".repeat(64)],
+  ] as const) {
+    inserted = [];
+    const hide = await call("announcements.setHidden", headers, { discordMessageId, hidden: true });
+    assert.equal(hide.status, 200, discordMessageId);
+    assert.equal(audits()[0]?.action, "announcement.hide");
+    assert.equal(audits()[0]?.targetId, expected);
+    assert.equal(inserted[0]?.discordMessageId, expected);
+
+    const show = await call("announcements.setHidden", headers, { discordMessageId, hidden: false });
+    assert.equal(show.status, 200, discordMessageId);
+    assert.equal(audits()[1]?.action, "announcement.show");
+    assert.equal(audits()[1]?.targetId, expected);
+  }
+
+  writes = [];
+  for (const discordMessageId of ["", "   ", "1".repeat(65), "bad id", "<script>"]) {
+    const res = await call("announcements.setHidden", headers, { discordMessageId, hidden: true });
+    assert.equal(res.status, 400, discordMessageId);
+  }
+  assert.deepEqual(writes, []);
+});
+

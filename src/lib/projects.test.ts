@@ -18,9 +18,11 @@ import {
   validateProjectsUrlTemplate,
   ZONE01_CONTENT_ORIGIN,
   buildSafeZone01ContentUrl,
+  deriveAuditContentPathCandidates,
   extractMarkdownHeadingSections,
   formatAuditDelay,
   resolveZone01RelativeUrl,
+  stripLeadingMarkdownTitle,
   type ProjectSummaryItem,
 } from "./projects";
 
@@ -281,3 +283,60 @@ test("extractMarkdownHeadingSections slices h2 and h3 sections cleanly while ign
   assert.equal(sections[2].rawMarkdown, "## Bonus\nExtra credit.");
 });
 
+test("deriveAuditContentPathCandidates preserves explicit path and safely derives sibling audit/README.md fallbacks", () => {
+  assert.deepEqual(
+    deriveAuditContentPathCandidates(
+      "/api/content/root/01-edu_module/content/real-time-forum/README.md",
+      "/api/content/root/01-edu_module/content/real-time-forum/audit/README.md"
+    ),
+    [
+      "/api/content/root/01-edu_module/content/real-time-forum/audit/README.md",
+      "/api/content/root/01-edu_module/content/real-time-forum/audit/readme.md",
+    ]
+  );
+
+  assert.deepEqual(
+    deriveAuditContentPathCandidates(
+      "/api/content/root/01-edu_module/content/ascii-art/README.md?v=1",
+      null
+    ),
+    [
+      "/api/content/root/01-edu_module/content/ascii-art/audit/README.md",
+      "/api/content/root/01-edu_module/content/ascii-art/audit/readme.md",
+    ]
+  );
+
+  assert.deepEqual(
+    deriveAuditContentPathCandidates(
+      "/api/content/root/01-edu_module/content/ascii-art",
+      "https://evil.example.com/audit/README.md"
+    ),
+    [
+      "/api/content/root/01-edu_module/content/ascii-art/audit/README.md",
+      "/api/content/root/01-edu_module/content/ascii-art/audit/readme.md",
+    ]
+  );
+
+  assert.deepEqual(
+    deriveAuditContentPathCandidates("/api/content/../../etc/passwd", null),
+    []
+  );
+  assert.deepEqual(deriveAuditContentPathCandidates(null, null), []);
+});
+
+test("stripLeadingMarkdownTitle removes only a leading H1 title and preserves body headings", () => {
+  assert.equal(
+    stripLeadingMarkdownTitle("# Real-Time Forum Audit\n\n#### Functional\n\n- [ ] Works\n"),
+    "#### Functional\n\n- [ ] Works\n"
+  );
+  assert.equal(
+    stripLeadingMarkdownTitle("Audit Title\n===========\n\nBody text."),
+    "Body text."
+  );
+  assert.equal(
+    stripLeadingMarkdownTitle("#### Functional\n\n- [ ] Check"),
+    "#### Functional\n\n- [ ] Check"
+  );
+  assert.equal(stripLeadingMarkdownTitle("# Only Title"), "# Only Title");
+  assert.equal(stripLeadingMarkdownTitle(""), "");
+});

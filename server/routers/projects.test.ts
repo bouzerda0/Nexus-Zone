@@ -361,3 +361,430 @@ test("fetchZone01ContentMarkdown caches responses, supports 304 revalidation, an
 
   resetProjectsSourceStateForTesting();
 });
+
+test("extractProjectAttrsMetadata and pickAuthoritativeProjectObject handle later validations and attrs.audit", () => {
+  const withoutAudit = {
+    id: 200000,
+    name: "groupie-tracker",
+    attrs: {
+      subject: "/api/content/root/01-edu_module/content/groupie-tracker/README.md",
+    },
+  };
+  const withAudit = {
+    id: 150000,
+    name: "groupie-tracker",
+    attrs: {
+      subject: "/api/content/root/01-edu_module/content/groupie-tracker/README.md",
+      validations: [
+        { delay: 3600 },
+        {
+          form: "/api/content/root/01-edu_module/content/groupie-tracker/audit/README.md",
+          delay: 5400,
+          preQuestions: ["Ready for audit?"],
+          postQuestions: ["Final notes?"],
+        },
+      ],
+    },
+  };
+
+  assert.equal(pickAuthoritativeProjectObject([withoutAudit, withAudit])?.id, 150000);
+  const meta = extractProjectAttrsMetadata(withAudit.attrs);
+  assert.equal(
+    meta.auditPath,
+    "/api/content/root/01-edu_module/content/groupie-tracker/audit/README.md"
+  );
+  assert.equal(meta.auditDelaySeconds, 5400);
+  assert.deepEqual(meta.preQuestions, ["Ready for audit?"]);
+  assert.deepEqual(meta.postQuestions, ["Final notes?"]);
+
+  const attrsAuditMeta = extractProjectAttrsMetadata({
+    subject: "/api/content/root/01-edu_module/content/lem-in/README.md",
+    audit: "/api/content/root/01-edu_module/content/lem-in/audit/README.md",
+  });
+  assert.equal(
+    attrsAuditMeta.auditPath,
+    "/api/content/root/01-edu_module/content/lem-in/audit/README.md"
+  );
+});
+
+test("fetchProjectDetailFromIntra falls back to sibling audit/README.md from same Zone01 content source when auditPath is missing", async () => {
+  const seenUrls: string[] = [];
+  const mockFetch: typeof fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
+    const url = typeof input === "string" ? input : input.toString();
+    seenUrls.push(url);
+
+    if (url.endsWith("/content/fallback-audit-proj/audit/README.md")) {
+      return new Response("# Audit\n\nVerify all functional checks.", {
+        status: 200,
+        headers: { "content-type": "text/plain; charset=utf-8" },
+      });
+    }
+    if (
+      url.endsWith("/content/fallback-audit-proj/README.md") ||
+      url.endsWith("/content/no-audit-proj/README.md")
+    ) {
+      return new Response("# Project\n\nSubject body.", {
+        status: 200,
+        headers: { "content-type": "text/plain; charset=utf-8" },
+      });
+    }
+    if (url.endsWith("/content/broken-audit-proj/audit/README.md")) {
+      return new Response("# Recovered Audit\n\nFound via sibling path.", {
+        status: 200,
+        headers: { "content-type": "text/plain; charset=utf-8" },
+      });
+    }
+    if (url.endsWith("/content/broken-audit-proj/README.md")) {
+      return new Response("# Broken Audit Proj\n\nSubject body.", {
+        status: 200,
+        headers: { "content-type": "text/plain; charset=utf-8" },
+      });
+    }
+    if (url.includes("/api/content/")) {
+      return new Response("Not Found", { status: 404, statusText: "Not Found" });
+    }
+
+    const bodyText = typeof init?.body === "string" ? init.body : "";
+    if (bodyText.includes("ProjectTargetedObjectLookup")) {
+      const isNoAudit = bodyText.includes("no%audit%proj");
+      const isBrokenAudit = bodyText.includes("broken%audit%proj");
+      const slug = isNoAudit
+        ? "no-audit-proj"
+        : isBrokenAudit
+          ? "broken-audit-proj"
+          : "fallback-audit-proj";
+      return new Response(
+        JSON.stringify({
+          data: {
+            me: [{ id: 7, login: "abouzerd" }],
+            projects: [
+              {
+                id: isNoAudit ? 9002 : isBrokenAudit ? 9003 : 9001,
+                name: slug,
+                type: "project",
+                attrs: {
+                  subject: `/api/content/root/01-edu_module/content/${slug}/README.md`,
+                  ...(isBrokenAudit
+                    ? {
+                        validations: [
+                          {
+                            form: `/api/content/root/01-edu_module/content/${slug}/missing-audit.md`,
+                          },
+                        ],
+                      }
+                    : {}),
+                },
+              },
+            ],
+          },
+        }),
+        { status: 200 }
+      );
+    }
+
+    return new Response(JSON.stringify({ data: {} }), { status: 200 });
+  }) as typeof fetch;
+
+  const foundAudit = await fetchProjectDetailFromIntra({
+    slug: "fallback-audit-proj",
+    intraJwt: "fake.intra.jwt",
+    canManageConfig: false,
+    fetchImpl: mockFetch,
+  });
+  assert.equal(foundAudit.ok, true);
+  if (foundAudit.ok) {
+    assert.equal(foundAudit.data.audit?.found, true);
+    assert.match(foundAudit.data.audit?.content ?? "", /Verify all functional checks/);
+    assert.equal(
+      foundAudit.data.metadata?.auditPath,
+      "/api/content/root/01-edu_module/content/fallback-audit-proj/audit/README.md"
+    );
+  }
+
+  const missingAudit = await fetchProjectDetailFromIntra({
+    slug: "no-audit-proj",
+    intraJwt: "fake.intra.jwt",
+    canManageConfig: false,
+    fetchImpl: mockFetch,
+  });
+  assert.equal(missingAudit.ok, true);
+  if (missingAudit.ok) {
+    assert.equal(missingAudit.data.subject.found, true);
+    assert.equal(missingAudit.data.audit, null);
+    assert.equal(missingAudit.data.metadata?.auditPath, null);
+  }
+
+  const recoveredAudit = await fetchProjectDetailFromIntra({
+    slug: "broken-audit-proj",
+    intraJwt: "fake.intra.jwt",
+    canManageConfig: false,
+    fetchImpl: mockFetch,
+  });
+  assert.equal(recoveredAudit.ok, true);
+  if (recoveredAudit.ok) {
+    assert.equal(recoveredAudit.data.audit?.found, true);
+    assert.match(recoveredAudit.data.audit?.content ?? "", /Found via sibling path/);
+    assert.equal(
+      recoveredAudit.data.metadata?.auditPath,
+      "/api/content/root/01-edu_module/content/broken-audit-proj/audit/README.md"
+    );
+  }
+
+  assert.equal(
+    seenUrls.some((u) => u.includes("github")),
+    false
+  );
+});
+
+test("fetchProjectDetailFromIntra preserves peers and auditors when profile enrichment fails", async () => {
+  const mockFetch: typeof fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
+    const url = typeof input === "string" ? input : input.toString();
+    if (url.includes("/api/content/")) {
+      return new Response("# Forum\n\nSubject.", {
+        status: 200,
+        headers: { "content-type": "text/plain; charset=utf-8" },
+      });
+    }
+
+    const bodyText = typeof init?.body === "string" ? init.body : "";
+    if (bodyText.includes("ProjectTargetedObjectLookup")) {
+      return new Response(
+        JSON.stringify({
+          data: {
+            me: [{ id: 10, login: "abouzerd" }],
+            projects: [
+              {
+                id: 500,
+                name: "peers-test-proj",
+                type: "project",
+                attrs: {
+                  subject: "/api/content/root/01-edu_module/content/peers-test-proj/README.md",
+                },
+              },
+            ],
+          },
+        }),
+        { status: 200 }
+      );
+    }
+
+    if (bodyText.includes("ProjectDetailStudentAndPeers")) {
+      return new Response(
+        JSON.stringify({
+          data: {
+            attempts: [{ id: 1, grade: null, isDone: false, updatedAt: "2026-12-20T00:00:00Z" }],
+            myGroup: [
+              {
+                id: 77,
+                captainLogin: "abouzerd",
+                status: "audit",
+                members: [{ userLogin: "abouzerd", accepted: true }],
+                audits: [
+                  {
+                    id: 901,
+                    auditorLogin: "auditor1",
+                    grade: null,
+                    createdAt: "2026-12-21T00:00:00Z",
+                    endAt: "2026-12-30T00:00:00Z",
+                  },
+                ],
+              },
+            ],
+            xpTx: [],
+            completedProgress: [
+              { userLogin: "peer_done", grade: 1.2, updatedAt: "2026-12-18T00:00:00Z" },
+            ],
+            workingProgress: [
+              { userLogin: "peer_wip", grade: null, updatedAt: "2026-12-22T00:00:00Z" },
+            ],
+            activePeerGroups: [],
+          },
+        }),
+        { status: 200 }
+      );
+    }
+
+    if (bodyText.includes("ProjectPeerPublicView") || bodyText.includes("ProjectPeerEventUsers")) {
+      return new Response("Internal Server Error", { status: 500 });
+    }
+
+    return new Response(JSON.stringify({ data: {} }), { status: 200 });
+  }) as typeof fetch;
+
+  const res = await fetchProjectDetailFromIntra({
+    slug: "peers-test-proj",
+    intraJwt: "fake.intra.jwt",
+    canManageConfig: false,
+    fetchImpl: mockFetch,
+  });
+
+  assert.equal(res.ok, true);
+  if (res.ok) {
+    assert.equal(res.data.auditors.length, 1);
+    assert.equal(res.data.auditors[0].auditorLogin, "auditor1");
+    assert.equal(res.data.peers.completed.length, 1);
+    assert.equal(res.data.peers.completed[0].login, "peer_done");
+    assert.equal(res.data.peers.working.length, 1);
+    assert.equal(res.data.peers.working[0].login, "peer_wip");
+  }
+});
+
+test("student project read route falls back to valid session cookie while /api/projects/config rejects invalid Bearer", async () => {
+  const payloadB64 = Buffer.from(
+    JSON.stringify({ sub: "42", login: "studentuser", exp: Math.floor(Date.now() / 1000) + 3600 })
+  ).toString("base64url");
+  const validCookieJwt = `eyJhbGciOiJIUzI1NiJ9.${payloadB64}.sig`;
+
+  const app = new Hono<{ Bindings: HttpBindings }>();
+  registerProjectsHttpRoutes(app, {
+    verifyAuth: async (header) => {
+      if (header === `Bearer ${validCookieJwt}`) return { login: "studentuser" };
+      return null;
+    },
+    checkAdmin: async () => false,
+    fetchProjectsDirectory: async ({ intraJwt, knownLogin }) => ({
+      ok: true,
+      data: {
+        ok: true,
+        login: knownLogin ?? "",
+        programmes: [],
+        projects: [],
+        sourceConfigured: true,
+        canManageConfig: false,
+        fetchedAt: intraJwt,
+      },
+    }),
+  });
+
+  const projectsRes = await app.request("/api/projects", {
+    headers: {
+      authorization: "Bearer stale-token",
+      cookie: `nexus_session=${validCookieJwt}`,
+    },
+  });
+  assert.equal(projectsRes.status, 200);
+  const projectsBody = (await projectsRes.json()) as { login: string; fetchedAt: string };
+  assert.equal(projectsBody.login, "studentuser");
+  assert.equal(projectsBody.fetchedAt, validCookieJwt);
+
+  const configRes = await app.request("/api/projects/config", {
+    headers: {
+      authorization: "Bearer stale-token",
+      cookie: `nexus_session=${validCookieJwt}`,
+    },
+  });
+  assert.equal(configRes.status, 401);
+});
+
+test("fetchProjectDetailFromIntra queries all duplicate objectIds via _in so real group, auditors, and peers are returned", async () => {
+  const seenObjectIdsVars: number[][] = [];
+  const mockFetch: typeof fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
+    const url = typeof input === "string" ? input : input.toString();
+    if (url.includes("/api/content/")) {
+      return new Response("# 0 Shell\n\nBuild a Unix shell.", {
+        status: 200,
+        headers: { "content-type": "text/plain; charset=utf-8" },
+      });
+    }
+
+    const parsed = typeof init?.body === "string" ? JSON.parse(init.body) : {};
+    const query = String(parsed.query || "");
+    const variables = (parsed.variables || {}) as Record<string, unknown>;
+
+    if (query.includes("ProjectTargetedObjectLookup")) {
+      return new Response(
+        JSON.stringify({
+          data: {
+            me: [{ id: 7, login: "abouzerd" }],
+            projects: [
+              { id: 3364, name: "0-shell", type: "project", attrs: null },
+              {
+                id: 101104,
+                name: "0-shell",
+                type: "project",
+                attrs: {
+                  subject: "/api/content/root/01-edu_module/content/0-shell/README.md",
+                  validations: [
+                    { form: "/api/content/root/01-edu_module/content/0-shell/audit/README.md" },
+                  ],
+                },
+              },
+            ],
+          },
+        }),
+        { status: 200 }
+      );
+    }
+
+    if (query.includes("ProjectDetailStudentAndPeers")) {
+      assert.ok(query.includes("_in: $objectIds"));
+      const ids = Array.isArray(variables.objectIds) ? (variables.objectIds as number[]) : [];
+      seenObjectIdsVars.push(ids);
+      const hasLegacy3364 = ids.includes(3364);
+      return new Response(
+        JSON.stringify({
+          data: {
+            attempts: [],
+            myGroup: hasLegacy3364
+              ? [
+                  {
+                    id: 555,
+                    captainLogin: "abouzerd",
+                    status: "setup",
+                    members: [
+                      { userLogin: "msarar", accepted: true },
+                      { userLogin: "abouzerd", accepted: true },
+                    ],
+                    audits: [],
+                  },
+                ]
+              : [],
+            xpTx: [],
+            completedProgress: hasLegacy3364
+              ? [{ userLogin: "melgamous", grade: 1.2, updatedAt: "2026-08-21T00:00:00Z" }]
+              : [],
+            workingProgress: hasLegacy3364
+              ? [{ userLogin: "mbenboua", grade: null, updatedAt: "2026-08-20T00:00:00Z" }]
+              : [],
+            activePeerGroups: hasLegacy3364
+              ? [{ status: "setup", captainLogin: "herrabba", members: [{ userLogin: "herrabba" }] }]
+              : [],
+          },
+        }),
+        { status: 200 }
+      );
+    }
+
+    if (query.includes("ProjectDetailLatestProgressById")) {
+      assert.ok(query.includes("_in: $objectIds"));
+      return new Response(JSON.stringify({ data: { latest_progress: [] } }), { status: 200 });
+    }
+
+    if (query.includes("ProjectPeerPublicView")) {
+      return new Response(JSON.stringify({ data: { user_public_view: [] } }), { status: 200 });
+    }
+
+    return new Response(JSON.stringify({ data: {} }), { status: 200 });
+  }) as typeof fetch;
+
+  const res = await fetchProjectDetailFromIntra({
+    slug: "0-shell",
+    intraJwt: "fake.intra.jwt",
+    canManageConfig: false,
+    fetchImpl: mockFetch,
+  });
+
+  assert.equal(res.ok, true);
+  assert.equal(seenObjectIdsVars.length, 1);
+  assert.deepEqual([...seenObjectIdsVars[0]].sort((a, b) => a - b), [3364, 101104]);
+  if (res.ok) {
+    assert.equal(res.data.hasStartedOrSubmitted, true);
+    assert.equal(res.data.group?.captainLogin, "abouzerd");
+    assert.equal(res.data.group?.members.length, 2);
+    assert.equal(res.data.peers.completed.length, 1);
+    assert.equal(res.data.peers.working.length, 2);
+  }
+});
+
+
+

@@ -21,9 +21,11 @@ import { ProjectSubjectSkeleton } from "@/components/projects/ProjectsSkeletons"
 import { useProjectDetail } from "@/hooks/useProjects";
 import { resolveProjectDetailViewState } from "@/lib/projects-view-state";
 import {
+  formatAuditDelay,
   formatCountdownShort,
   formatProjectGrade,
   formatProjectXp,
+  stripLeadingMarkdownTitle,
 } from "@/lib/projects";
 
 type DetailTab = "subject" | "submission" | "peers";
@@ -117,12 +119,44 @@ function ProjectDetailView({ slug }: { slug: string | undefined }) {
     );
   }
 
+  const canShowSubmissionTab =
+    data.hasStartedOrSubmitted || data.auditors.length > 0;
   const effectiveTab: DetailTab =
-    activeTab === "submission" && !data.hasStartedOrSubmitted ? "subject" : activeTab;
-  const hasAuditDoc = Boolean(data.audit && data.metadata?.auditPath);
-  const activeDoc = docView === "audit" && hasAuditDoc ? data.audit! : data.subject;
-  const activeLabel = docView === "audit" && hasAuditDoc ? "Audit" : "Subject";
+    activeTab === "submission" && !canShowSubmissionTab ? "subject" : activeTab;
+  const hasAuditContent = Boolean(data.audit?.found && data.audit?.content);
+  const hasAuditDoc = Boolean(data.audit && (hasAuditContent || data.metadata?.auditPath));
+  const isAuditView = docView === "audit" && hasAuditDoc;
+  const activeDoc = isAuditView ? data.audit! : data.subject;
+  const activeLabel = isAuditView ? "Audit" : "Subject";
   const activeRawUrl = activeDoc.sourceUrl || activeDoc.rawUrl || null;
+  const displayedDocContent =
+    activeDoc.content && isAuditView
+      ? stripLeadingMarkdownTitle(activeDoc.content)
+      : activeDoc.content;
+
+  const auditMetadata = data.metadata ?? null;
+  const auditMetaSpecCount = auditMetadata
+    ? [
+        auditMetadata.requiredAuditRatio !== null,
+        auditMetadata.auditDelaySeconds !== null,
+        Boolean(auditMetadata.language),
+      ].filter(Boolean).length
+    : 0;
+  const hasAuditMetaSpecs = auditMetaSpecCount > 0;
+  const auditMetaGridCols =
+    auditMetaSpecCount === 1
+      ? "grid-cols-1"
+      : auditMetaSpecCount === 2
+        ? "grid-cols-1 sm:grid-cols-2"
+        : "grid-cols-1 sm:grid-cols-3";
+  const preQuestions = auditMetadata?.preQuestions ?? [];
+  const postQuestions = auditMetadata?.postQuestions ?? [];
+  const hasAuditorInfoSection = Boolean(
+    hasAuditMetaSpecs ||
+      preQuestions.length > 0 ||
+      postQuestions.length > 0 ||
+      data.auditors.length > 0
+  );
 
   return (
     <main className="max-w-5xl mx-auto px-4 md:px-6 py-8 space-y-6">
@@ -137,9 +171,9 @@ function ProjectDetailView({ slug }: { slug: string | undefined }) {
         </Link>
 
         <div className="flex flex-wrap items-center gap-2">
-          {effectiveTab === "subject" && activeDoc.found && activeDoc.content && (
+          {effectiveTab === "subject" && activeDoc.found && displayedDocContent && (
             <CopyButton
-              value={activeDoc.content}
+              value={displayedDocContent}
               label={`Copy ${activeLabel}`}
               text={`Copy ${activeLabel}`}
               size="sm"
@@ -226,7 +260,7 @@ function ProjectDetailView({ slug }: { slug: string | undefined }) {
           <span>Subject</span>
         </button>
 
-        {data.hasStartedOrSubmitted && (
+        {canShowSubmissionTab && (
           <button
             type="button"
             role="tab"
@@ -263,11 +297,11 @@ function ProjectDetailView({ slug }: { slug: string | undefined }) {
 
       {/* Tab Panel 1: Subject & Audit */}
       {effectiveTab === "subject" && (
-        <section className="space-y-4">
+        <section className="space-y-6">
             {/* Subject / Audit Document Card */}
             <div className="rounded-2xl border border-slate-200/80 dark:border-white/[0.08] bg-white/85 dark:bg-[#0B1120]/85 p-5 md:p-8">
               <div className="flex flex-wrap items-center justify-between gap-3 pb-4 mb-5 border-b border-slate-200/70 dark:border-white/[0.06]">
-                <div className="flex items-center gap-2">
+                <div className="flex items-center gap-2.5">
                   {hasAuditDoc ? (
                     <div
                       role="tablist"
@@ -311,13 +345,13 @@ function ProjectDetailView({ slug }: { slug: string | undefined }) {
                   )}
                 </div>
 
-                {activeDoc.found && activeDoc.content && (
+                {activeDoc.found && displayedDocContent && (
                   <div className="flex items-center gap-2 text-xs text-slate-500 dark:text-slate-400">
                     <span className="font-mono tabular-nums">
                       Fresh fetch · {formatShortTimestamp(activeDoc.fetchedAt)}
                     </span>
                     <CopyButton
-                      value={activeDoc.content}
+                      value={displayedDocContent}
                       label={`Copy ${activeLabel}`}
                       text={`Copy ${activeLabel}`}
                     />
@@ -325,11 +359,11 @@ function ProjectDetailView({ slug }: { slug: string | undefined }) {
                 )}
               </div>
 
-              {isRefreshing && (!activeDoc.found || !activeDoc.content) ? (
+              {isRefreshing && (!activeDoc.found || !displayedDocContent) ? (
                 <ProjectSubjectSkeleton embedded />
-              ) : activeDoc.found && activeDoc.content ? (
+              ) : activeDoc.found && displayedDocContent ? (
                 <ProjectMarkdownViewer
-                  content={activeDoc.content}
+                  content={displayedDocContent}
                   rawUrl={activeDoc.rawUrl}
                 />
               ) : (
@@ -381,11 +415,157 @@ function ProjectDetailView({ slug }: { slug: string | undefined }) {
                 </div>
               )}
             </div>
+
+            {/* Auditor Information (shown only in Audit view) */}
+            {isAuditView && hasAuditorInfoSection && (
+              <div
+                id="project-auditor-info"
+                className="rounded-2xl border border-slate-200/80 dark:border-white/[0.08] bg-white/85 dark:bg-[#0B1120]/85 p-5 md:p-6 space-y-5"
+              >
+                <div className="flex items-center justify-between gap-3">
+                  <h2 className="text-sm font-semibold text-slate-900 dark:text-white">
+                    Auditor Information
+                  </h2>
+                  {data.auditors.length > 0 && (
+                    <span className="text-xs font-mono tabular-nums text-slate-500 dark:text-slate-400">
+                      {data.auditors.length} assigned
+                    </span>
+                  )}
+                </div>
+
+                {hasAuditMetaSpecs && auditMetadata && (
+                  <div className={`grid ${auditMetaGridCols} gap-px rounded-xl overflow-hidden border border-slate-200/80 dark:border-white/[0.08] bg-slate-200/80 dark:bg-white/[0.08]`}>
+                    {auditMetadata.requiredAuditRatio !== null && (
+                      <div className="bg-white/90 dark:bg-[#0B1120]/90 px-4 py-3">
+                        <div className="text-xs text-slate-500 dark:text-slate-400">
+                          Required Audit Ratio
+                        </div>
+                        <div className="text-sm font-semibold font-mono tabular-nums text-slate-900 dark:text-white mt-0.5">
+                          {auditMetadata.requiredAuditRatio}
+                        </div>
+                      </div>
+                    )}
+                    {auditMetadata.auditDelaySeconds !== null && (
+                      <div className="bg-white/90 dark:bg-[#0B1120]/90 px-4 py-3">
+                        <div className="text-xs text-slate-500 dark:text-slate-400">
+                          Audit Delay
+                        </div>
+                        <div className="text-sm font-semibold font-mono tabular-nums text-slate-900 dark:text-white mt-0.5">
+                          {formatAuditDelay(auditMetadata.auditDelaySeconds)}
+                        </div>
+                      </div>
+                    )}
+                    {auditMetadata.language && (
+                      <div className="bg-white/90 dark:bg-[#0B1120]/90 px-4 py-3">
+                        <div className="text-xs text-slate-500 dark:text-slate-400">
+                          Language
+                        </div>
+                        <div className="text-sm font-semibold text-slate-900 dark:text-white mt-0.5">
+                          {auditMetadata.language}
+                        </div>
+                      </div>
+                    )}
+                  </div>
+                )}
+
+                {preQuestions.length > 0 && (
+                  <div className="space-y-2">
+                    <h3 className="text-xs font-semibold text-slate-700 dark:text-slate-200">
+                      Pre-Audit Questions
+                    </h3>
+                    <ul className="pl-5 list-disc space-y-1 text-xs text-slate-600 dark:text-slate-300 leading-relaxed m-0">
+                      {preQuestions.map((q, idx) => (
+                        <li key={`pre-${idx}`}>{q}</li>
+                      ))}
+                    </ul>
+                  </div>
+                )}
+
+                {postQuestions.length > 0 && (
+                  <div className="space-y-2">
+                    <h3 className="text-xs font-semibold text-slate-700 dark:text-slate-200">
+                      Post-Audit Questions
+                    </h3>
+                    <ul className="pl-5 list-disc space-y-1 text-xs text-slate-600 dark:text-slate-300 leading-relaxed m-0">
+                      {postQuestions.map((q, idx) => (
+                        <li key={`post-${idx}`}>{q}</li>
+                      ))}
+                    </ul>
+                  </div>
+                )}
+
+                {data.auditors.length > 0 && (
+                  <div className="space-y-3 pt-1">
+                    <h3 className="text-xs font-semibold text-slate-700 dark:text-slate-200">
+                      Assigned Auditors
+                    </h3>
+                    <ul className="divide-y divide-slate-200/70 dark:divide-white/[0.06] m-0 p-0 list-none">
+                      {data.auditors.map((auditor) => {
+                        const countdown =
+                          auditor.verdict === "pending"
+                            ? formatCountdownShort(auditor.endAt, nowMs)
+                            : null;
+                        return (
+                          <li
+                            key={`audit-view-${auditor.auditId}-${auditor.auditorLogin}`}
+                            className="py-2.5 first:pt-0 last:pb-0 flex items-center justify-between gap-3"
+                          >
+                            <Link
+                              to={`/profile/${encodeURIComponent(auditor.auditorLogin)}`}
+                              className="flex items-center gap-3 min-w-0 group no-underline"
+                            >
+                              <Avatar className="w-8 h-8 border border-slate-200 dark:border-white/10 shrink-0">
+                                <AvatarImage
+                                  src={auditor.avatarUrl ?? undefined}
+                                  alt={auditor.auditorLogin}
+                                />
+                                <AvatarFallback className="text-xs font-semibold bg-indigo-600 text-white">
+                                  {auditor.auditorLogin.slice(0, 2).toUpperCase()}
+                                </AvatarFallback>
+                              </Avatar>
+                              <div className="min-w-0">
+                                <div className="text-sm font-medium text-slate-900 dark:text-white group-hover:text-indigo-500 transition-colors truncate">
+                                  {auditor.displayName || `@${auditor.auditorLogin}`}
+                                </div>
+                                <div className="text-xs text-slate-500 dark:text-slate-400 font-mono truncate">
+                                  @{auditor.auditorLogin} · {formatShortTimestamp(auditor.createdAt)}
+                                </div>
+                              </div>
+                            </Link>
+
+                            <div className="text-right shrink-0">
+                              {auditor.verdict === "passed" && (
+                                <span className="inline-flex items-center gap-1 text-xs font-medium text-emerald-600 dark:text-emerald-400 font-mono tabular-nums">
+                                  <CheckCircle2 size={13} aria-hidden="true" />
+                                  <span>Pass · {formatProjectGrade(auditor.grade)}</span>
+                                </span>
+                              )}
+                              {auditor.verdict === "failed" && (
+                                <span className="inline-flex items-center gap-1 text-xs font-medium text-rose-600 dark:text-rose-400 font-mono tabular-nums">
+                                  <AlertTriangle size={13} aria-hidden="true" />
+                                  <span>Fail · {formatProjectGrade(auditor.grade)}</span>
+                                </span>
+                              )}
+                              {auditor.verdict === "pending" && (
+                                <span className="inline-flex items-center gap-1 text-xs font-medium text-amber-600 dark:text-amber-400 font-mono tabular-nums">
+                                  <Clock size={13} aria-hidden="true" />
+                                  <span>{countdown || "Pending"}</span>
+                                </span>
+                              )}
+                            </div>
+                          </li>
+                        );
+                      })}
+                    </ul>
+                  </div>
+                )}
+              </div>
+            )}
         </section>
       )}
 
       {/* Tab Panel 2: Submission & Auditors */}
-      {effectiveTab === "submission" && data.hasStartedOrSubmitted && (
+      {effectiveTab === "submission" && canShowSubmissionTab && (
         <section className="space-y-6">
           {/* Summary Bar */}
           <div className="grid grid-cols-2 sm:grid-cols-4 gap-px rounded-xl overflow-hidden border border-slate-200/80 dark:border-white/[0.08] bg-slate-200/80 dark:bg-white/[0.08]">

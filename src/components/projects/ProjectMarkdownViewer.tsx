@@ -313,16 +313,66 @@ export function ProjectMarkdownViewer({
           </div>
         );
       },
+      h4: ({ children }: { children?: ReactNode }) => (
+        <h4 className="text-[15px] font-semibold text-slate-900 dark:text-white mt-6 mb-2 pb-1 border-b border-slate-200/60 dark:border-white/[0.06]">
+          {children}
+        </h4>
+      ),
+      h5: ({ children }: { children?: ReactNode }) => (
+        <h5 className="text-sm font-semibold text-slate-800 dark:text-slate-100 mt-4 mb-1.5">
+          {children}
+        </h5>
+      ),
+      h6: ({ children }: { children?: ReactNode }) => (
+        <h6 className="text-xs font-semibold uppercase tracking-wide text-slate-500 dark:text-slate-400 mt-3 mb-1">
+          {children}
+        </h6>
+      ),
       p: ({ children }: { children?: ReactNode }) => (
         <p className="text-[15px] leading-[1.7] text-slate-700 dark:text-slate-300 my-3">
           {children}
         </p>
       ),
-      ul: ({ children }: { children?: ReactNode }) => (
-        <ul className="my-3 pl-5 list-disc space-y-1.5 text-[15px] leading-[1.65] text-slate-700 dark:text-slate-300">
-          {children}
-        </ul>
-      ),
+      ul: ({ className, children }: { className?: string; children?: ReactNode }) => {
+        const isTaskList = Boolean(className?.includes("contains-task-list"));
+        return (
+          <ul
+            className={
+              isTaskList
+                ? "my-3 pl-1 list-none space-y-2 text-[15px] leading-[1.65] text-slate-700 dark:text-slate-300"
+                : "my-3 pl-5 list-disc space-y-1.5 text-[15px] leading-[1.65] text-slate-700 dark:text-slate-300"
+            }
+          >
+            {children}
+          </ul>
+        );
+      },
+      li: ({ className, children }: { className?: string; children?: ReactNode }) => {
+        const isTaskItem = Boolean(className?.includes("task-list-item"));
+        return (
+          <li className={isTaskItem ? "flex items-start gap-2.5 list-none" : undefined}>
+            {children}
+          </li>
+        );
+      },
+      input: ({
+        type,
+        checked,
+        disabled,
+      }: {
+        type?: string;
+        checked?: boolean;
+        disabled?: boolean;
+      }) =>
+        type === "checkbox" ? (
+          <input
+            type="checkbox"
+            checked={Boolean(checked)}
+            disabled={disabled ?? true}
+            readOnly
+            className="mt-1.5 h-3.5 w-3.5 shrink-0 rounded border-slate-300 dark:border-white/20 accent-orange-500"
+          />
+        ) : null,
       ol: ({ children }: { children?: ReactNode }) => (
         <ol className="my-3 pl-5 list-decimal space-y-1.5 text-[15px] leading-[1.65] text-slate-700 dark:text-slate-300">
           {children}
