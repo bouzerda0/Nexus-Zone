@@ -16,6 +16,10 @@ import { createContext } from "./context.js";
 import { env } from "./lib/env.js";
 import { checkDatabaseHealth } from "./lib/auth-helpers.js";
 import { saveUserIntraToken } from "./lib/audit-notifications.js";
+import { recordLogin } from "./lib/analytics.js";
+import { recordError } from "./lib/admin-log.js";
+import { isLoginSuspended, isUserSuspended } from "./lib/app-status.js";
+import { registerAppHttpRoutes } from "./routers/app.js";
 import { registerAnnouncementsHttpRoutes } from "./routers/announcements.js";
 import { registerPiscineWarmupRoutes } from "./routers/piscineWarmup.js";
 import { registerNotificationsHttpRoutes } from "./routers/notifications.js";
@@ -199,6 +203,11 @@ app.get("/api/auth/callback", async (c) => {
       // Non-fatal: OAuth access token may not always be a GraphQL JWT
     }
 
+    if (await isUserSuspended(localUser.id)) {
+      return c.redirect(`${env.domain}/login?error=suspended`);
+    }
+    await recordLogin(localUser.login, "oauth", c.req.header("user-agent"));
+
     const token = await new SignJWT({
       userId: localUser.id,
       login: localUser.login,
@@ -251,7 +260,16 @@ app.use("/api/*", corsPolicy);
 app.use("/health", corsPolicy);
 
 app.use(bodyLimit({ maxSize: 50 * 1024 * 1024 }));
+
+app.onError(async (err, c) => {
+  console.error("[api] Unhandled error:", err.message);
+  await recordError(`${c.req.method} ${c.req.routePath}`, err);
+  return c.json({ error: "Internal Server Error" }, 500);
+});
+
 app.get("/api/hello", (c) => c.json({ hello: "world", ts: Date.now() }));
+
+registerAppHttpRoutes(app);
 
 // ─── Session Auth Endpoints (HttpOnly nexus_session cookie) ───────────
 app.post("/api/auth/login", async (c) => {
@@ -368,6 +386,10 @@ app.post("/api/auth/login", async (c) => {
   } catch {
     // Non-fatal when DB is unavailable in dev/preview.
   }
+  if (await isLoginSuspended(resolvedLogin)) {
+    return c.json({ error: "This account is suspended" }, 403);
+  }
+  await recordLogin(resolvedLogin, "password", c.req.header("user-agent"));
 
   const maxAge = getJwtRemainingMaxAgeSeconds(token);
   const cookieOpts = getSessionCookieOptionsForRequest(
@@ -460,12 +482,20 @@ registerProjectsHttpRoutes(app);
 registerPiscineOutcomesHttpRoutes(app);
 
 app.use("/api/trpc/*", async (c) => {
-  return fetchRequestHandler({
+  const errorWrites: Promise<void>[] = [];
+  const response = await fetchRequestHandler({
     endpoint: "/api/trpc",
     req: c.req.raw,
     router: appRouter,
     createContext,
+    onError: ({ error, path }) => {
+      if (error.code === "INTERNAL_SERVER_ERROR") {
+        errorWrites.push(recordError(`trpc ${path ?? "unknown"}`, error));
+      }
+    },
   });
+  await Promise.all(errorWrites);
+  return response;
 });
 app.all("/api/*", (c) => c.json({ error: "Not Found" }, 404));
 

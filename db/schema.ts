@@ -14,6 +14,8 @@ import {
   jsonb,
   real,
   primaryKey,
+  bigserial,
+  date,
 } from "drizzle-orm/pg-core";
 
 // ─── Enums ───────────────────────────────────────────────────────────
@@ -645,3 +647,115 @@ export const piscineSnapshotState = pgTable("piscine_snapshot_state", {
 
 export type PiscineSnapshotStateRecord = typeof piscineSnapshotState.$inferSelect;
 export type InsertPiscineSnapshotStateRecord = typeof piscineSnapshotState.$inferInsert;
+
+// ─── Module 14: Admin Command Center (analytics, audit, operations) ───
+
+export const pageViews = pgTable(
+  "page_views",
+  {
+    id: bigserial("id", { mode: "number" }).primaryKey(),
+    visitorHash: varchar("visitor_hash", { length: 32 }).notNull(),
+    userId: integer("user_id").references(() => users.id, { onDelete: "set null" }),
+    path: varchar("path", { length: 160 }).notNull(),
+    module: varchar("module", { length: 32 }).notNull(),
+    referrer: varchar("referrer", { length: 120 }),
+    device: varchar("device", { length: 16 }).notNull(),
+    browser: varchar("browser", { length: 24 }).notNull(),
+    os: varchar("os", { length: 24 }).notNull(),
+    createdAt: timestamp("created_at", { withTimezone: true }).defaultNow().notNull(),
+  },
+  (table) => [
+    index("page_views_created_at_idx").on(table.createdAt),
+    index("page_views_user_created_idx").on(table.userId, table.createdAt),
+  ]
+);
+
+/** Daily totals kept after raw page views are pruned; module "all" is the site total. */
+export const analyticsDaily = pgTable(
+  "analytics_daily",
+  {
+    day: date("day").notNull(),
+    module: varchar("module", { length: 32 }).notNull(),
+    views: integer("views").notNull(),
+    visitors: integer("visitors").notNull(),
+  },
+  (table) => [primaryKey({ columns: [table.day, table.module] })]
+);
+
+export const userActivity = pgTable("user_activity", {
+  userId: integer("user_id")
+    .primaryKey()
+    .references(() => users.id, { onDelete: "cascade" }),
+  lastSeenAt: timestamp("last_seen_at", { withTimezone: true }),
+  loginCount: integer("login_count").default(0).notNull(),
+  suspendedAt: timestamp("suspended_at", { withTimezone: true }),
+});
+
+export const loginEvents = pgTable(
+  "login_events",
+  {
+    id: serial("id").primaryKey(),
+    userId: integer("user_id")
+      .notNull()
+      .references(() => users.id, { onDelete: "cascade" }),
+    method: varchar("method", { length: 16 }).notNull(),
+    device: varchar("device", { length: 16 }).notNull(),
+    browser: varchar("browser", { length: 24 }).notNull(),
+    os: varchar("os", { length: 24 }).notNull(),
+    createdAt: timestamp("created_at", { withTimezone: true }).defaultNow().notNull(),
+  },
+  (table) => [
+    index("login_events_created_at_idx").on(table.createdAt),
+    index("login_events_user_created_idx").on(table.userId, table.createdAt),
+  ]
+);
+
+/** Append-only: the migration installs a trigger rejecting UPDATE and DELETE. */
+export const adminAuditLogs = pgTable(
+  "admin_audit_logs",
+  {
+    id: serial("id").primaryKey(),
+    actorEmail: varchar("actor_email", { length: 320 }).notNull(),
+    action: varchar("action", { length: 64 }).notNull(),
+    targetType: varchar("target_type", { length: 64 }).notNull(),
+    targetId: varchar("target_id", { length: 255 }),
+    metadata: jsonb("metadata").$type<Record<string, unknown>>().default(sql`'{}'::jsonb`).notNull(),
+    createdAt: timestamp("created_at", { withTimezone: true }).defaultNow().notNull(),
+  },
+  (table) => [index("admin_audit_logs_created_at_idx").on(table.createdAt)]
+);
+
+export const announcementSyncRuns = pgTable(
+  "announcement_sync_runs",
+  {
+    id: serial("id").primaryKey(),
+    trigger: varchar("trigger", { length: 16 }).notNull(),
+    ok: boolean("ok").notNull(),
+    durationMs: integer("duration_ms").notNull(),
+    fetched: integer("fetched").default(0).notNull(),
+    inserted: integer("inserted").default(0).notNull(),
+    updated: integer("updated").default(0).notNull(),
+    removed: integer("removed").default(0).notNull(),
+    retryAfterMs: integer("retry_after_ms"),
+    message: text("message"),
+    createdAt: timestamp("created_at", { withTimezone: true }).defaultNow().notNull(),
+  },
+  (table) => [index("announcement_sync_runs_created_at_idx").on(table.createdAt)]
+);
+
+/** Hiding survives re-syncs, unlike deleting the announcement row. */
+export const hiddenAnnouncements = pgTable("hidden_announcements", {
+  discordMessageId: varchar("discord_message_id", { length: 64 }).primaryKey(),
+  hiddenAt: timestamp("hidden_at", { withTimezone: true }).defaultNow().notNull(),
+});
+
+export const errorLogs = pgTable(
+  "error_logs",
+  {
+    id: serial("id").primaryKey(),
+    source: varchar("source", { length: 120 }).notNull(),
+    message: text("message").notNull(),
+    createdAt: timestamp("created_at", { withTimezone: true }).defaultNow().notNull(),
+  },
+  (table) => [index("error_logs_created_at_idx").on(table.createdAt)]
+);

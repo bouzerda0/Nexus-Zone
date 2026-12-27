@@ -43,7 +43,11 @@ export default function Login() {
   const [identifier, setIdentifier] = useState("");
   const [password, setPassword] = useState("");
   const [showPassword, setShowPassword] = useState(false);
-  const [errorMsg, setErrorMsg] = useState("");
+  const [errorMsg, setErrorMsg] = useState(() =>
+    new URLSearchParams(window.location.search).get("error") === "suspended"
+      ? "This account is suspended. Contact an administrator."
+      : ""
+  );
   const [isPending, setIsPending] = useState(false);
 
   // Confirm active HttpOnly session with server (handles cached/client navigations to /login).

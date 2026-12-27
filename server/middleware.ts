@@ -3,6 +3,9 @@ import { initTRPC, TRPCError } from "@trpc/server";
 import superjson from "superjson";
 import type { TrpcContext } from "./context.js";
 import { getAdminEmails } from "./lib/env.js";
+import { verifyAdminSessionCookie } from "./lib/auth-helpers.js";
+import { blockedReason, getAppStatus, isUserSuspended } from "./lib/app-status.js";
+import { isMissingTable } from "./lib/pg-errors.js";
 
 const t = initTRPC.context<TrpcContext>().create({
   transformer: superjson,
@@ -11,8 +14,13 @@ const t = initTRPC.context<TrpcContext>().create({
 export const createRouter = t.router;
 export const publicQuery = t.procedure;
 
+async function isAdminRequest(ctx: TrpcContext): Promise<boolean> {
+  const session = await verifyAdminSessionCookie(ctx.req.headers.get("cookie"));
+  return Boolean(session?.email && getAdminEmails().includes(session.email));
+}
+
 const requireAuth = t.middleware(async (opts) => {
-  const { ctx, next } = opts;
+  const { ctx, next, path } = opts;
 
   if (!ctx.user) {
     throw new TRPCError({
@@ -21,42 +29,57 @@ const requireAuth = t.middleware(async (opts) => {
     });
   }
 
+  const reason = blockedReason(await getAppStatus(), { trpcPath: path });
+  if (reason && !(await isAdminRequest(ctx))) {
+    throw new TRPCError({ code: "SERVICE_UNAVAILABLE", message: reason });
+  }
+  if (await isUserSuspended(ctx.user.id)) {
+    throw new TRPCError({ code: "FORBIDDEN", message: "This account is suspended." });
+  }
+
   return next({ ctx: { ...ctx, user: ctx.user } });
 });
 
-function requireRole(role: string) {
-  return t.middleware(async (opts) => {
-    const { ctx, next } = opts;
+// Admin access is decided solely by the server-signed nexus_session cookie.
+// ctx.user is deliberately ignored (and cleared) here because it can be derived
+// from a Zone01 token whose signature this server cannot verify.
+const requireAdmin = t.middleware(async (opts) => {
+  const { ctx, next } = opts;
 
-    if (!ctx.user) {
-      throw new TRPCError({
-        code: "UNAUTHORIZED",
-        message: ErrorMessages.unauthenticated,
-      });
-    }
+  const adminSession = await verifyAdminSessionCookie(ctx.req.headers.get("cookie"));
+  if (!adminSession) {
+    throw new TRPCError({
+      code: "UNAUTHORIZED",
+      message: ErrorMessages.unauthenticated,
+    });
+  }
 
-    if (role === "admin") {
-      const adminEmails = getAdminEmails();
-      const userEmail = ctx.user.email?.trim().toLowerCase() ?? "";
-      if (!userEmail || adminEmails.length === 0 || !adminEmails.includes(userEmail)) {
-        throw new TRPCError({
-          code: "UNAUTHORIZED",
-          message: "Unauthorized: Access denied.",
-        });
-      }
-    } else if (ctx.user.role !== role) {
-      throw new TRPCError({
-        code: "FORBIDDEN",
-        message: ErrorMessages.insufficientRole,
-      });
-    }
+  if (!adminSession.email || !getAdminEmails().includes(adminSession.email)) {
+    throw new TRPCError({
+      code: "FORBIDDEN",
+      message: ErrorMessages.insufficientRole,
+    });
+  }
 
-    return next({ ctx: { ...ctx, user: ctx.user } });
+  const result = await next({
+    ctx: {
+      ...ctx,
+      user: undefined,
+      intraToken: undefined,
+      adminSession: { login: adminSession.login, email: adminSession.email },
+    },
   });
-}
+  if (!result.ok && isMissingTable(result.error)) {
+    throw new TRPCError({
+      code: "PRECONDITION_FAILED",
+      message: "Admin tables are missing. Run: npm run db:migrate:admin",
+    });
+  }
+  return result;
+});
 
 export const authedQuery = t.procedure.use(requireAuth);
-export const adminQuery = authedQuery.use(requireRole("admin"));
+export const adminQuery = t.procedure.use(requireAdmin);
 
 // ─── Rate Limiting Middleware ─────────────────────────────────────
 interface RateLimitOptions {

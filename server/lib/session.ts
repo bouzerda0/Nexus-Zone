@@ -34,7 +34,7 @@ const STATIC_EXTENSION_RE =
 
 export interface SessionCookieOptions {
   httpOnly: true;
-  sameSite: "Lax" | "None";
+  sameSite: "Lax";
   path: "/";
   secure: boolean;
   partitioned?: boolean;
@@ -198,10 +198,10 @@ export function getSessionCookieOptionsForRequest(
   maxAgeSeconds: number = SESSION_COOKIE_MAX_AGE_FALLBACK_SEC,
   requestUrl?: string
 ): SessionCookieOptions {
-  const secure = isHttpsRequest(headers, requestUrl);
+  const secure = process.env.NODE_ENV === "production" || isHttpsRequest(headers, requestUrl);
   return {
     httpOnly: true,
-    sameSite: secure ? "None" : "Lax",
+    sameSite: "Lax",
     path: "/",
     secure,
     partitioned: secure,
@@ -231,15 +231,11 @@ export function serializeClearSessionCookie(
   requestUrl?: string,
   name: string = NEXUS_SESSION_COOKIE_NAME
 ): string {
-  const secure = isHttpsRequest(headers, requestUrl);
-  return serializeSessionCookie(name, "", {
-    httpOnly: true,
-    sameSite: secure ? "None" : "Lax",
-    path: "/",
-    secure,
-    partitioned: secure,
-    maxAge: 0,
-  });
+  return serializeSessionCookie(
+    name,
+    "",
+    getSessionCookieOptionsForRequest(headers, 0, requestUrl)
+  );
 }
 
 export function parseCookieHeader(

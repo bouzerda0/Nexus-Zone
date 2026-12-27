@@ -1,7 +1,9 @@
-import { desc, eq, inArray } from "drizzle-orm";
+import { and, desc, eq, inArray, isNull, lte, gte } from "drizzle-orm";
 import {
   announcements,
   announcementsMeta,
+  announcementSyncRuns,
+  hiddenAnnouncements,
   systemConfig,
   type AnnouncementAttachment,
   type AnnouncementEmbed,
@@ -9,6 +11,7 @@ import {
 import { env } from "./env.js";
 import { ensureStartupSchema, getDb } from "../queries/connection.js";
 import { insertAnnouncementNotificationsIdempotent } from "./audit-notifications.js";
+import { ifMigrated } from "./pg-errors.js";
 
 export const DISCORD_API_BASE = "https://discord.com/api/v10";
 export const ANNOUNCEMENT_SYNC_THROTTLE_MS = 60_000;
@@ -105,6 +108,10 @@ export interface SyncDiscordAnnouncementsResult {
   retryAfterMs?: number;
   syncedCount: number;
   newlyInsertedCount: number;
+  /** Stored announcements whose Discord message was edited since the last sync. */
+  updatedCount?: number;
+  /** Stored announcements no longer present on Discord; reported, never deleted. */
+  removedCount?: number;
   lastSyncedAt: string | null;
   error?: string;
 }
@@ -158,7 +165,7 @@ function applyCredentialChange(botToken: string, channelId: string): void {
   activeChannelId = channelId;
 }
 
-function hasRealDatabase(): boolean {
+export function hasRealDatabase(): boolean {
   return (
     Boolean(env.databaseUrl) &&
     (env.databaseUrl.startsWith("postgres://") ||
@@ -750,15 +757,18 @@ async function setLastSyncedAtMs(syncedAtMs: number): Promise<void> {
 
 async function upsertNormalizedAnnouncements(
   items: NormalizedAnnouncementInput[]
-): Promise<NormalizedAnnouncementInput[]> {
-  if (items.length === 0) return [];
+): Promise<{ inserted: NormalizedAnnouncementInput[]; updatedCount: number }> {
+  if (items.length === 0) return { inserted: [], updatedCount: 0 };
 
   if (!hasRealDatabase()) {
     const newlyInserted: NormalizedAnnouncementInput[] = [];
+    let updatedCount = 0;
     for (const item of items) {
       const existing = memoryAnnouncements.get(item.discordMessageId);
       if (!existing) {
         newlyInserted.push(item);
+      } else if (existing.content !== item.content) {
+        updatedCount++;
       }
       memoryAnnouncements.set(item.discordMessageId, {
         id: existing ? existing.id : memoryNextId++,
@@ -772,18 +782,26 @@ async function upsertNormalizedAnnouncements(
         createdAt: existing ? existing.createdAt : new Date().toISOString(),
       });
     }
-    return newlyInserted;
+    return { inserted: newlyInserted, updatedCount };
   }
 
   await ensureStartupSchema();
   const db = getDb();
   const messageIds = items.map((i) => i.discordMessageId);
   const existingRows = await db
-    .select({ discordMessageId: announcements.discordMessageId })
+    .select({
+      discordMessageId: announcements.discordMessageId,
+      content: announcements.content,
+    })
     .from(announcements)
     .where(inArray(announcements.discordMessageId, messageIds));
 
-  const existingSet = new Set(existingRows.map((r) => r.discordMessageId));
+  const existingSet = new Map(existingRows.map((r) => [r.discordMessageId, r.content]));
+  const updatedCount = items.filter(
+    (item) =>
+      existingSet.has(item.discordMessageId) &&
+      existingSet.get(item.discordMessageId) !== item.content
+  ).length;
   const newlyInserted = items.filter(
     (item) => !existingSet.has(item.discordMessageId)
   );
@@ -813,16 +831,84 @@ async function upsertNormalizedAnnouncements(
       });
   }
 
-  return newlyInserted;
+  return { inserted: newlyInserted, updatedCount };
 }
 
-export async function syncDiscordAnnouncements(options?: {
+/** Stored messages inside the fetched time window that Discord no longer returns. */
+async function countRemovedFromDiscord(
+  fetchedIds: string[],
+  items: NormalizedAnnouncementInput[]
+): Promise<number> {
+  if (!hasRealDatabase() || items.length === 0) return 0;
+  const times = items.map((item) => item.publishedAt.getTime());
+  const rows = await getDb()
+    .select({ id: announcements.discordMessageId })
+    .from(announcements)
+    .where(
+      and(
+        gte(announcements.publishedAt, new Date(Math.min(...times))),
+        lte(announcements.publishedAt, new Date(Math.max(...times)))
+      )
+    );
+  const present = new Set(fetchedIds);
+  return rows.filter((row) => !present.has(row.id)).length;
+}
+
+export function getDiscordRetryAfterMs(nowMs = Date.now()): number {
+  return Math.max(0, rateLimitedUntilMs - nowMs);
+}
+
+/** Logs a sync that did something notable; routine no-op refreshes are skipped. */
+async function recordSyncRun(
+  trigger: "admin" | "auto",
+  startedMs: number,
+  result: SyncDiscordAnnouncementsResult
+): Promise<void> {
+  if (!hasRealDatabase()) return;
+  const notable = result.newlyInsertedCount > 0 || (result.updatedCount ?? 0) > 0;
+  const freshFailure = Boolean(result.error) && !result.throttled && !result.skipped;
+  if (trigger === "auto" && !notable && !freshFailure) return;
+  try {
+    await getDb().insert(announcementSyncRuns).values({
+      trigger,
+      ok: result.ok && !result.error,
+      durationMs: Date.now() - startedMs,
+      fetched: result.syncedCount,
+      inserted: result.newlyInsertedCount,
+      updated: result.updatedCount ?? 0,
+      removed: result.removedCount ?? 0,
+      retryAfterMs: result.retryAfterMs ?? null,
+      message: result.error ?? null,
+    });
+  } catch {
+    // Sync history is best-effort.
+  }
+}
+
+export async function syncDiscordAnnouncements(
+  options?: SyncDiscordAnnouncementsOptions
+): Promise<SyncDiscordAnnouncementsResult> {
+  const startedMs = Date.now();
+  const joined = inFlightSyncPromise !== null && !options?.fetchImpl;
+  const result = await runDiscordSync(options);
+  if (!joined && !options?.fetchImpl) {
+    await recordSyncRun(options?.trigger ?? "auto", startedMs, result);
+  }
+  return result;
+}
+
+export interface SyncDiscordAnnouncementsOptions {
+  trigger?: "admin" | "auto";
   force?: boolean;
   fetchImpl?: typeof fetch;
   botTokenOverride?: string;
   channelIdOverride?: string;
   nowMs?: number;
-}): Promise<SyncDiscordAnnouncementsResult> {
+}
+
+async function runDiscordSync(
+  options?: SyncDiscordAnnouncementsOptions
+): Promise<SyncDiscordAnnouncementsResult> {
   if (inFlightSyncPromise && !options?.fetchImpl) {
     return inFlightSyncPromise;
   }
@@ -928,7 +1014,12 @@ export async function syncDiscordAnnouncements(options?: {
       .map((msg) => normalizeDiscordMessage(msg))
       .filter((item): item is NormalizedAnnouncementInput => item !== null);
 
-    const newlyInserted = await upsertNormalizedAnnouncements(normalized);
+    const { inserted: newlyInserted, updatedCount } =
+      await upsertNormalizedAnnouncements(normalized);
+    const removedCount = await countRemovedFromDiscord(
+      fetched.messages.flatMap((msg) => (msg.id ? [msg.id.trim()] : [])),
+      normalized
+    );
     await setLastSyncedAtMs(nowMs);
     lastSuccessfulSyncChannelId = channelId;
 
@@ -949,6 +1040,8 @@ export async function syncDiscordAnnouncements(options?: {
       skipped: false,
       syncedCount: normalized.length,
       newlyInsertedCount: newlyInserted.length,
+      updatedCount,
+      removedCount,
       lastSyncedAt: new Date(nowMs).toISOString(),
     };
   };
@@ -994,11 +1087,23 @@ export async function listAnnouncements(options?: {
 
   await ensureStartupSchema();
   const db = getDb();
-  const rows = await db
-    .select()
-    .from(announcements)
-    .orderBy(desc(announcements.publishedAt), desc(announcements.id))
-    .limit(limit);
+  const newest = [desc(announcements.publishedAt), desc(announcements.id)];
+  const visible = await ifMigrated(
+    db
+      .select({ row: announcements })
+      .from(announcements)
+      .leftJoin(
+        hiddenAnnouncements,
+        eq(hiddenAnnouncements.discordMessageId, announcements.discordMessageId)
+      )
+      .where(isNull(hiddenAnnouncements.discordMessageId))
+      .orderBy(...newest)
+      .limit(limit),
+    null
+  );
+  const rows = visible
+    ? visible.map(({ row }) => row)
+    : await db.select().from(announcements).orderBy(...newest).limit(limit);
 
   return {
     announcements: rows.map((r) => ({

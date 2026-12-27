@@ -55,14 +55,14 @@ test("isHttpsRequest and cookie options gate Secure on actual HTTPS protocol", (
   const httpsOpts = getSessionCookieOptionsForRequest({ "x-forwarded-proto": "https" }, 1800);
   assert.equal(httpsOpts.secure, true);
   assert.equal(httpsOpts.httpOnly, true);
-  assert.equal(httpsOpts.sameSite, "None");
+  assert.equal(httpsOpts.sameSite, "Lax");
   assert.equal(httpsOpts.partitioned, true);
   assert.equal(httpsOpts.path, "/");
   assert.equal(httpsOpts.maxAge, 1800);
 
   const httpsHeader = serializeSessionCookie("nexus_session", "tok.en.val", httpsOpts);
   assert.match(httpsHeader, /HttpOnly/);
-  assert.match(httpsHeader, /SameSite=None/);
+  assert.match(httpsHeader, /SameSite=Lax/);
   assert.match(httpsHeader, /Secure/);
   assert.match(httpsHeader, /Partitioned/);
 
@@ -80,7 +80,7 @@ test("isHttpsRequest and cookie options gate Secure on actual HTTPS protocol", (
 
   const cleared = serializeClearSessionCookie({ "x-forwarded-proto": "https" });
   assert.match(cleared, /Max-Age=0/);
-  assert.match(cleared, /SameSite=None/);
+  assert.match(cleared, /SameSite=Lax/);
   assert.match(cleared, /Secure/);
   assert.match(cleared, /Partitioned/);
 

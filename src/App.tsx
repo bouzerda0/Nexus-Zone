@@ -1,4 +1,4 @@
-import { Routes, Route, Navigate } from "react-router";
+import { Routes, Route, Navigate, useLocation } from "react-router";
 import { lazy, Suspense } from "react";
 import { useAuth } from "@/hooks/useAuth";
 import { LOGIN_PATH } from "@/const";
@@ -6,6 +6,9 @@ import { DEFAULT_AUTH_REDIRECT } from "@/lib/navigation";
 import InteractiveBackground from "@/components/InteractiveBackground";
 import Header from "@/components/Header";
 import NotificationPermissionPrompt from "@/components/notifications/NotificationPermissionPrompt";
+import AppStatusGate from "@/components/AppStatusGate";
+import { Toaster } from "@/components/ui/sonner";
+import { usePageTracking } from "@/hooks/usePageTracking";
 import Login from "@/pages/Login";
 import NotFound from "@/pages/NotFound";
 
@@ -49,7 +52,7 @@ function ProtectedRoute({ children }: { children: React.ReactNode }) {
       <div className="relative z-10 min-h-screen transition-colors duration-500 bg-transparent">
         <Header />
         <div className="pt-16">
-          {children}
+          <AppStatusGate>{children}</AppStatusGate>
         </div>
       </div>
     </>
@@ -57,6 +60,9 @@ function ProtectedRoute({ children }: { children: React.ReactNode }) {
 }
 
 export default function App() {
+  const { pathname } = useLocation();
+  usePageTracking();
+
   return (
     <>
       <Routes>
@@ -301,7 +307,8 @@ export default function App() {
       <Route path="/" element={<Navigate to={DEFAULT_AUTH_REDIRECT} replace />} />
       <Route path="*" element={<NotFound />} />
       </Routes>
-      <NotificationPermissionPrompt />
+      {pathname !== "/admin" && <NotificationPermissionPrompt />}
+      <Toaster position="bottom-right" />
     </>
   );
 }

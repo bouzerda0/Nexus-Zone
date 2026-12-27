@@ -3,7 +3,7 @@ import { sql } from "drizzle-orm";
 import { SignJWT, jwtVerify } from "jose";
 import { ensureStartupSchema, getDb } from "../queries/connection.js";
 import { env } from "./env.js";
-import { decodeJwtExpSeconds } from "./session.js";
+import { decodeJwtExpSeconds, readSessionTokenFromCookieHeader } from "./session.js";
 
 export const NEXUS_SESSION_COOKIE_NAME = "nexus_session";
 
@@ -95,6 +95,42 @@ export async function verifyNexusSessionCookie(
         ? payload.intraId
         : undefined;
     return { login, email, intraId };
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * Admin sessions only trust an explicitly configured JWT_SECRET. Unlike
+ * getSessionSigningSecret() there is no default, CRON_SECRET or ephemeral
+ * fallback: when it is missing, admin access fails closed.
+ */
+export function isAdminSessionSigningConfigured(): boolean {
+  return Boolean(process.env.JWT_SECRET?.trim());
+}
+
+/**
+ * Strictly verify the server-signed nexus_session cookie for admin access.
+ * Reads the Cookie header only (never Authorization), so Zone01 tokens are
+ * rejected. Returns null when missing, expired, malformed or wrongly signed.
+ */
+export async function verifyAdminSessionCookie(
+  cookieHeader: string | null | undefined
+): Promise<{ login: string; email: string | null } | null> {
+  const secret = process.env.JWT_SECRET?.trim();
+  const token = readSessionTokenFromCookieHeader(cookieHeader);
+  if (!secret || !token) return null;
+  try {
+    const { payload } = await jwtVerify(token, new TextEncoder().encode(secret), {
+      algorithms: ["HS256"],
+      requiredClaims: ["exp"],
+    });
+    if (payload.scope !== "nexus-session") return null;
+    const login = typeof payload.login === "string" ? payload.login.trim() : "";
+    if (!login) return null;
+    const email =
+      typeof payload.email === "string" ? payload.email.trim().toLowerCase() : "";
+    return { login, email: email || null };
   } catch {
     return null;
   }
