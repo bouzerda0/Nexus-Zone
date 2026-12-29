@@ -15,6 +15,7 @@ import { createContext } from "./context.js";
 import { env } from "./lib/env.js";
 import { checkDatabaseHealth, signNexusSessionCookie } from "./lib/auth-helpers.js";
 import { saveUserIntraToken } from "./lib/audit-notifications.js";
+import { scheduleProjectOutcomesSync } from "./lib/project-outcomes-cache.js";
 import { recordLogin } from "./lib/analytics.js";
 import { recordError } from "./lib/admin-log.js";
 import { isLoginSuspended, isUserSuspended } from "./lib/app-status.js";
@@ -202,6 +203,12 @@ app.get("/api/auth/callback", async (c) => {
       // Non-fatal: OAuth access token may not always be a GraphQL JWT
     }
 
+    scheduleProjectOutcomesSync({
+      intraJwt: tokenData.access_token,
+      login: localUser.login,
+      userId: localUser.intraId,
+    });
+
     if (await isUserSuspended(localUser.id)) {
       return c.redirect(`${env.domain}/login?error=suspended`);
     }
@@ -254,7 +261,19 @@ const corsPolicy = cors({
 app.use("/api/*", corsPolicy);
 app.use("/health", corsPolicy);
 
-app.use(bodyLimit({ maxSize: 50 * 1024 * 1024 }));
+const requestBodyLimit = bodyLimit({ maxSize: 50 * 1024 * 1024 });
+app.use("*", async (c, next) => {
+  const method = c.req.method;
+  if (method === "GET" || method === "HEAD" || method === "OPTIONS") {
+    return next();
+  }
+  const contentLength = c.req.header("content-length");
+  const transferEncoding = c.req.header("transfer-encoding");
+  if (!transferEncoding && (!contentLength || contentLength === "0")) {
+    return next();
+  }
+  return requestBodyLimit(c, next);
+});
 
 app.onError(async (err, c) => {
   console.error("[api] Unhandled error:", err.message);
@@ -308,12 +327,19 @@ app.post("/api/auth/login", async (c) => {
         Authorization: `Basic ${credentials}`,
       },
       cache: "no-store",
+      signal: AbortSignal.timeout(10_000),
     });
   } catch {
     return c.json({ error: "Unable to reach Zone01 authentication server" }, 502);
   }
 
   if (!signinRes.ok) {
+    if (signinRes.status === 429 || signinRes.status >= 500) {
+      return c.json(
+        { error: "Zone01 authentication server is temporarily unavailable. Please try again." },
+        503
+      );
+    }
     return c.json({ error: "Invalid username or password" }, 401);
   }
 
@@ -357,6 +383,7 @@ app.post("/api/auth/login", async (c) => {
       },
       body: JSON.stringify({ query: "query { user { id login } }" }),
       cache: "no-store",
+      signal: AbortSignal.timeout(5_000),
     });
     if (gqlRes.ok) {
       const gqlJson = (await gqlRes.json()) as {
@@ -381,6 +408,12 @@ app.post("/api/auth/login", async (c) => {
   } catch {
     // Non-fatal when DB is unavailable in dev/preview.
   }
+
+  scheduleProjectOutcomesSync({
+    intraJwt: token,
+    login: resolvedLogin,
+    userId: resolvedIntraId,
+  });
   if (await isLoginSuspended(resolvedLogin)) {
     return c.json({ error: "This account is suspended" }, 403);
   }

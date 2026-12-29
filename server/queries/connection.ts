@@ -209,6 +209,31 @@ export function getDb(): DbInstance {
               "final_updated_at" timestamptz,
               "is_locked" boolean NOT NULL DEFAULT false
             );
+            CREATE TABLE IF NOT EXISTS "user_project_outcomes" (
+              "user_login" text NOT NULL,
+              "user_id" integer NOT NULL,
+              "path" text NOT NULL,
+              "object_name" text NOT NULL,
+              "grade" real,
+              "is_done" boolean NOT NULL DEFAULT false,
+              "outcome" text NOT NULL CHECK ("outcome" IN ('validated', 'failed', 'pending')),
+              "source" text NOT NULL CHECK ("source" IN ('latest_progress', 'audit')),
+              "synced_at" timestamptz NOT NULL DEFAULT now(),
+              PRIMARY KEY ("user_login", "path")
+            );
+            CREATE INDEX IF NOT EXISTS "user_project_outcomes_object_name_idx"
+              ON "user_project_outcomes" ("object_name");
+            CREATE TABLE IF NOT EXISTS "group_audit_cache" (
+              "audit_id" integer PRIMARY KEY,
+              "group_id" integer NOT NULL,
+              "path" text NOT NULL,
+              "auditor_login" text NOT NULL,
+              "grade" real,
+              "end_at" timestamptz,
+              "synced_at" timestamptz NOT NULL DEFAULT now()
+            );
+            CREATE INDEX IF NOT EXISTS "group_audit_cache_group_id_idx"
+              ON "group_audit_cache" ("group_id");
           `);
         } catch (err) {
           console.error("[DB] Startup system_config migration error:", err);

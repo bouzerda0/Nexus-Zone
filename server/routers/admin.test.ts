@@ -189,8 +189,9 @@ test("admin login issues a hardened cookie that opens the dashboard", async (t) 
   const setCookie = login.headers.get("set-cookie") ?? "";
   assert.match(setCookie, /^nexus_session=/);
   assert.match(setCookie, /; HttpOnly/);
-  assert.match(setCookie, /; SameSite=Lax/);
+  assert.match(setCookie, /; SameSite=None/);
   assert.match(setCookie, /; Secure/);
+  assert.match(setCookie, /; Partitioned/);
 
   // The browser also sends the Zone01 bearer token; the cookie must still win.
   const headers = {

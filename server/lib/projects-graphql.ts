@@ -161,7 +161,7 @@ async function runIntraGql<T>(params: {
   }
 }
 
-async function runIntraGqlSafe<T>(params: Parameters<typeof runIntraGql<T>>[0]): Promise<{
+export async function runIntraGqlSafe<T>(params: Parameters<typeof runIntraGql<T>>[0]): Promise<{
   data: T | null;
   errors: Array<{ message?: string }>;
   unauthorized: boolean;
@@ -425,13 +425,13 @@ function deriveProgrammeFromObjectParents(
   return { key: "module", label: "Cursus Module" };
 }
 
-interface PublicProfileEntry {
+export interface PublicProfileEntry {
   login: string;
   displayName: string | null;
   avatarUrl: string | null;
 }
 
-async function fetchPublicProfilesByLogins(params: {
+export async function fetchPublicProfilesByLogins(params: {
   logins: string[];
   intraJwt: string;
   endpoint: string;

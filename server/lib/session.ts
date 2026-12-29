@@ -34,7 +34,7 @@ const STATIC_EXTENSION_RE =
 
 export interface SessionCookieOptions {
   httpOnly: true;
-  sameSite: "Lax";
+  sameSite: "Lax" | "None";
   path: "/";
   secure: boolean;
   partitioned?: boolean;
@@ -190,6 +190,10 @@ export function isHttpsRequest(
   if (origin.startsWith("https://")) return true;
   if (origin.startsWith("http://")) return false;
 
+  const referer = getHeaderValue(headers, "referer").trim().toLowerCase();
+  if (referer.startsWith("https://")) return true;
+  if (referer.startsWith("http://")) return false;
+
   return false;
 }
 
@@ -201,7 +205,7 @@ export function getSessionCookieOptionsForRequest(
   const secure = process.env.NODE_ENV === "production" || isHttpsRequest(headers, requestUrl);
   return {
     httpOnly: true,
-    sameSite: "Lax",
+    sameSite: secure ? "None" : "Lax",
     path: "/",
     secure,
     partitioned: secure,

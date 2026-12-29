@@ -648,6 +648,45 @@ export const piscineSnapshotState = pgTable("piscine_snapshot_state", {
 export type PiscineSnapshotStateRecord = typeof piscineSnapshotState.$inferSelect;
 export type InsertPiscineSnapshotStateRecord = typeof piscineSnapshotState.$inferInsert;
 
+export const userProjectOutcomes = pgTable(
+  "user_project_outcomes",
+  {
+    userLogin: text("user_login").notNull(),
+    userId: integer("user_id").notNull(),
+    path: text("path").notNull(),
+    objectName: text("object_name").notNull(),
+    grade: real("grade"),
+    isDone: boolean("is_done").default(false).notNull(),
+    outcome: text("outcome").notNull(),
+    source: text("source").notNull(),
+    syncedAt: timestamp("synced_at", { withTimezone: true }).defaultNow().notNull(),
+  },
+  (table) => [
+    primaryKey({ columns: [table.userLogin, table.path] }),
+    index("user_project_outcomes_object_name_idx").on(table.objectName),
+  ]
+);
+
+export type UserProjectOutcomeRecord = typeof userProjectOutcomes.$inferSelect;
+export type InsertUserProjectOutcomeRecord = typeof userProjectOutcomes.$inferInsert;
+
+export const groupAuditCache = pgTable(
+  "group_audit_cache",
+  {
+    auditId: integer("audit_id").primaryKey(),
+    groupId: integer("group_id").notNull(),
+    path: text("path").notNull(),
+    auditorLogin: text("auditor_login").notNull(),
+    grade: real("grade"),
+    endAt: timestamp("end_at", { withTimezone: true }),
+    syncedAt: timestamp("synced_at", { withTimezone: true }).defaultNow().notNull(),
+  },
+  (table) => [index("group_audit_cache_group_id_idx").on(table.groupId)]
+);
+
+export type GroupAuditCacheRecord = typeof groupAuditCache.$inferSelect;
+export type InsertGroupAuditCacheRecord = typeof groupAuditCache.$inferInsert;
+
 // ─── Module 14: Admin Command Center (analytics, audit, operations) ───
 
 export const pageViews = pgTable(

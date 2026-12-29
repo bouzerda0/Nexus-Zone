@@ -5,6 +5,35 @@ import { getDb } from "../queries/connection.js";
 import { squadPosts, squadRequests, users, notifications } from "../../db/schema.js";
 import { eq, and, desc, sql } from "drizzle-orm";
 import { env } from "../lib/env.js";
+import {
+  fetchPublicProfilesByLogins,
+  pickAuthoritativeProjectObject,
+  runIntraGqlSafe,
+} from "../lib/projects-graphql.js";
+import { publicUserColumns } from "../lib/public-user.js";
+import {
+  collectGroupLogins,
+  deriveSquadAuditSummary,
+  findMissingProfileLogins,
+  normalizeLogin,
+  normalizeProjectSlug,
+  parseGroupMaxSize,
+  parseSquadAttrs,
+  resolveSquadLeaderAndMembers,
+  resolveSquadLifecycle,
+  type ProfileLookupEntry,
+  type RawGroupAudit,
+  type RawSquadGroup,
+  type SquadAuditorEntry,
+  type SquadLifecycleStage,
+} from "../../src/lib/squads.js";
+import {
+  loadCachedAuditsForGroupIds,
+  loadCachedOutcomesForGroups,
+  resolveOutcomeFromCache,
+  syncUserProjectOutcomesAndAudits,
+  upsertGroupAuditCache,
+} from "../lib/project-outcomes-cache.js";
 
 // ─── Language Detection Constants ────────────────────────────────────
 
@@ -37,29 +66,33 @@ const JAVA_PROJECT_NAMES = new Set([
   "java-piscine", "java-checkpoint",
 ]);
 
-type SquadLanguage = "Golang" | "JavaScript" | "Rust" | "Java" | "Other";
+const SHELL_PROJECT_NAMES = new Set([
+  "0-shell", "mini-shell",
+]);
+
+type SquadLanguage = "Golang" | "JavaScript" | "Rust" | "Java" | "Shell" | "Other";
 
 function detectLanguage(path: string, name: string): SquadLanguage {
   const lowerPath = (path || "").toLowerCase();
-  const lowerName = (name || "").toLowerCase().replace(/\s+/g, "-");
+  const pathSlug = normalizeProjectSlug(lowerPath.replace(/^\/+|\/+$/g, "").split("/").filter(Boolean).pop());
+  const nameSlug = normalizeProjectSlug(name);
 
-  // Path-based detection (most reliable)
   if (lowerPath.includes("/golang/") || lowerPath.includes("/go/") || lowerPath.includes("/piscine-go/")) return "Golang";
   if (lowerPath.includes("/javascript/") || lowerPath.includes("/js/") || lowerPath.includes("/piscine-js/")) return "JavaScript";
   if (lowerPath.includes("/rust/") || lowerPath.includes("/piscine-rust/")) return "Rust";
   if (lowerPath.includes("/java/") || lowerPath.includes("/piscine-java/")) return "Java";
 
-  // Name-based detection (fallback)
-  if (GO_PROJECT_NAMES.has(lowerName)) return "Golang";
-  if (JS_PROJECT_NAMES.has(lowerName)) return "JavaScript";
-  if (RUST_PROJECT_NAMES.has(lowerName)) return "Rust";
-  if (JAVA_PROJECT_NAMES.has(lowerName)) return "Java";
+  const matches = (set: Set<string>) => set.has(pathSlug) || set.has(nameSlug);
+  if (matches(SHELL_PROJECT_NAMES) || pathSlug.endsWith("-shell") || nameSlug.endsWith("-shell")) return "Shell";
+  if (matches(GO_PROJECT_NAMES)) return "Golang";
+  if (matches(JS_PROJECT_NAMES)) return "JavaScript";
+  if (matches(RUST_PROJECT_NAMES)) return "Rust";
+  if (matches(JAVA_PROJECT_NAMES)) return "Java";
 
-  // Keyword heuristics
-  if (lowerName.includes("go-") || lowerName.startsWith("go ")) return "Golang";
-  if (lowerName.includes("js-") || lowerName.includes("javascript")) return "JavaScript";
-  if (lowerName.includes("rust")) return "Rust";
-  if (lowerName.includes("java")) return "Java";
+  if (nameSlug.startsWith("go-")) return "Golang";
+  if (nameSlug.startsWith("js-") || nameSlug.includes("javascript")) return "JavaScript";
+  if (nameSlug.includes("rust")) return "Rust";
+  if (nameSlug.includes("java")) return "Java";
 
   return "Other";
 }
@@ -80,88 +113,627 @@ const GO_TRACK_PROJECTS = [
   { id: "forum", name: "Forum", maxMembers: 3 }
 ];
 
+const VERIFIED_PROJECT_MAX_SIZES: ReadonlyArray<{ id: string; name?: string; maxMembers: number }> = [
+  { id: "0-shell", name: "0 Shell", maxMembers: 2 },
+  { id: "bomberman-dom", name: "Bomberman DOM", maxMembers: 4 },
+  { id: "groupie-tracker", name: "Groupie Tracker", maxMembers: 3 },
+  { id: "ascii-art-web", name: "Ascii Art Web", maxMembers: 3 },
+  { id: "smart-road", name: "Smart Road", maxMembers: 2 },
+  { id: "road-intersection", name: "Road Intersection", maxMembers: 2 },
+  { id: "push-swap", name: "Push Swap", maxMembers: 2 },
+  { id: "tetris-optimizer", name: "Tetris Optimizer", maxMembers: 2 },
+  { id: "my-ls", name: "My LS", maxMembers: 2 },
+  { id: "graphql", name: "GraphQL", maxMembers: 2 },
+];
+
 const MOCK_GUEST_POSTS: any[] = [];
 const MOCK_GUEST_REQUESTS: any[] = [];
 
-export const squadsRouter = createRouter({
-  // 0. Fetch all project squads from Zone01 API (Project Squads Hub)
-  getAllSquads: authedQuery.query(async ({ ctx }) => {
-    if (!ctx.intraToken) {
-      throw new TRPCError({
-        code: "UNAUTHORIZED",
-        message: "Missing Intra token. Cannot fetch squad data.",
-      });
+const PROJECT_MAX_SIZE_FALLBACK = new Map<string, number>(
+  [...JS_TRACK_PROJECTS, ...GO_TRACK_PROJECTS, ...VERIFIED_PROJECT_MAX_SIZES].flatMap((project) => {
+    const entries: Array<readonly [string, number]> = [
+      [normalizeProjectSlug(project.id), project.maxMembers] as const,
+    ];
+    if (project.name) {
+      entries.push([normalizeProjectSlug(project.name), project.maxMembers] as const);
     }
+    return entries;
+  })
+);
 
-    const SQUADS_GQL_QUERY = `
-      query GetProjectSquads {
-        group(
-          where: { object: { type: { _eq: "project" } } }
-          limit: 100
-          order_by: { createdAt: desc }
-        ) {
-          id
-          status
-          createdAt
-          captainLogin
-          path
-          object { name }
-          members { userLogin }
-        }
-      }
-    `;
+export interface EnrichedSquadDto {
+  id: number;
+  projectName: string;
+  projectId: string;
+  path: string;
+  language: SquadLanguage;
+  maxMembers: number | null;
+  status: "active" | "finished" | "working";
+  groupStatus?: string | null;
+  startedWorkingAt?: string | null;
+  lifecycleStage: SquadLifecycleStage;
+  grade: number | null;
+  validatedAt: string | null;
+  createdAt: string;
+  captainLogin: string | null;
+  viewerIsMember: boolean;
+  members: Array<{
+    userLogin: string;
+    avatarUrl: string | null;
+    displayName: string | null;
+    isLeader: boolean;
+    accepted: boolean | null;
+  }>;
+  auditors: SquadAuditorEntry[];
+  auditsDone: number;
+  auditsTotal: number;
+  auditsUnavailable: boolean;
+  auditsFromCache?: boolean;
+  outcomeSource?: "latest_progress" | "audit" | null;
+  upstreamWarning: string | null;
+}
 
-    try {
-      const gqlRes = await fetch(`${env.intraDomain}/api/graphql-engine/v1/graphql`, {
-        method: "POST",
-        headers: {
-          "Content-Type": "application/json",
-          Authorization: `Bearer ${ctx.intraToken}`,
-        },
-        body: JSON.stringify({ query: SQUADS_GQL_QUERY }),
-      });
+interface RawProgressRow {
+  objectId?: number | null;
+  userLogin?: string | null;
+  isDone?: boolean | null;
+  grade?: number | null;
+  updatedAt?: string | null;
+  object?: { id?: number | string | null; name?: string | null } | null;
+}
 
-      if (!gqlRes.ok) {
-        throw new Error(`Zone01 API returned status ${gqlRes.status}`);
-      }
+const SQUADS_CACHE_TTL_MS = 45_000;
+const SQUADS_CACHE_MAX_ENTRIES = 100;
+const squadsResponseCache = new Map<
+  string,
+  { data: EnrichedSquadDto[]; expiresAtMs: number }
+>();
 
-      const gqlData = (await gqlRes.json()) as any;
+export function resetSquadsCacheForTesting(): void {
+  squadsResponseCache.clear();
+}
 
-      if (gqlData.errors) {
-        console.error("[getAllSquads] GraphQL errors:", gqlData.errors);
-        throw new Error("GraphQL query returned errors");
-      }
+function pruneSquadsCache(nowMs: number): void {
+  if (squadsResponseCache.size < SQUADS_CACHE_MAX_ENTRIES) return;
+  for (const [key, value] of squadsResponseCache.entries()) {
+    if (value.expiresAtMs <= nowMs) squadsResponseCache.delete(key);
+  }
+  while (squadsResponseCache.size >= SQUADS_CACHE_MAX_ENTRIES) {
+    const oldest = squadsResponseCache.keys().next().value;
+    if (!oldest) break;
+    squadsResponseCache.delete(oldest);
+  }
+}
 
-      const groups = gqlData?.data?.group;
-      if (!Array.isArray(groups) || groups.length === 0) {
-        return [];
-      }
+const SQUAD_GROUP_FIELDS_WITH_AUDITS = `
+  id
+  status
+  createdAt
+  startedWorkingAt
+  captainLogin
+  path
+  object { id name attrs }
+  members { userLogin accepted }
+  audits(order_by: { createdAt: desc }, limit: 20) {
+    id
+    auditorLogin
+    grade
+    closureType
+    createdAt
+    endAt
+  }
+`;
 
-      // Collect all unique userLogins (including captains) case-insensitively
-      const loginByKey = new Map<string, string>();
-      const registerLogin = (raw: unknown) => {
-        if (typeof raw !== "string") return;
-        const trimmed = raw.trim();
-        const key = trimmed.toLowerCase();
-        if (key && !loginByKey.has(key)) loginByKey.set(key, trimmed);
-      };
-      for (const group of groups) {
-        registerLogin(group.captainLogin);
-        if (Array.isArray(group.members)) {
-          for (const member of group.members) {
-            registerLogin(member?.userLogin);
+const SQUAD_GROUP_FIELDS_WITH_AUDITS_NO_STARTED = `
+  id
+  status
+  createdAt
+  captainLogin
+  path
+  object { id name attrs }
+  members { userLogin accepted }
+  audits(order_by: { createdAt: desc }, limit: 20) {
+    id
+    auditorLogin
+    grade
+    closureType
+    createdAt
+    endAt
+  }
+`;
+
+const SQUAD_GROUP_FIELDS_SIMPLE = `
+  id
+  status
+  createdAt
+  captainLogin
+  path
+  object { id name attrs }
+  members { userLogin }
+`;
+
+function shouldRetryWithoutStartedWorkingAt(errors: Array<{ message?: string }>): boolean {
+  return errors.some((err) => String(err?.message ?? "").toLowerCase().includes("startedworkingat"));
+}
+
+function shouldRetryWithoutAudits(errors: Array<{ message?: string }>): boolean {
+  return errors.some((err) => {
+    const msg = String(err?.message ?? "").toLowerCase();
+    return (
+      msg.includes("audit") ||
+      msg.includes("accepted") ||
+      msg.includes("closuretype") ||
+      msg.includes("field")
+    );
+  });
+}
+
+function parseGroupMax(attrs: unknown, projectName: string, path: string): number | null {
+  return parseGroupMaxSize(attrs, PROJECT_MAX_SIZE_FALLBACK, projectName, path);
+}
+
+function parseGroupLanguage(path: string, name: string, attrs: unknown): SquadLanguage {
+  const parsed = parseSquadAttrs(attrs);
+  const rawLang = parsed?.language;
+  if (typeof rawLang === "string") {
+    const normalized = rawLang.trim().toLowerCase();
+    if (normalized === "go" || normalized === "golang") return "Golang";
+    if (normalized === "js" || normalized === "javascript") return "JavaScript";
+    if (normalized === "rust") return "Rust";
+    if (normalized === "java") return "Java";
+    if (normalized === "shell" || normalized === "bash" || normalized === "sh" || normalized === "unix") return "Shell";
+  }
+  return detectLanguage(path, name);
+}
+
+function resolveGroupProgress(
+  group: RawSquadGroup,
+  progressByObjectAndLogin: Map<string, RawProgressRow>,
+  myProgressByProjectName: Map<string, RawProgressRow>,
+  viewerLoginKey: string
+): { grade: number | null; isDone: boolean | null; updatedAt: string | null } {
+  const objectId = Number(group.object?.id);
+  const hasObjectId = Number.isFinite(objectId) && objectId > 0;
+  const candidateLogins = new Set<string>();
+  const captainKey = normalizeLogin(group.captainLogin);
+  if (captainKey) candidateLogins.add(captainKey);
+  if (Array.isArray(group.members)) {
+    for (const member of group.members) {
+      const key = normalizeLogin(member?.userLogin);
+      if (key) candidateLogins.add(key);
+    }
+  }
+
+  let best: RawProgressRow | null = null;
+  const consider = (row: RawProgressRow | undefined) => {
+    if (!row) return;
+    if (!best) {
+      best = row;
+      return;
+    }
+    const bestGrade = typeof best.grade === "number" && Number.isFinite(best.grade) ? best.grade : null;
+    const rowGrade = typeof row.grade === "number" && Number.isFinite(row.grade) ? row.grade : null;
+    if (rowGrade !== null && bestGrade === null) {
+      best = row;
+      return;
+    }
+    if (rowGrade !== null && bestGrade !== null && rowGrade > bestGrade) {
+      best = row;
+      return;
+    }
+    const bestTs = Date.parse(best.updatedAt || "") || 0;
+    const rowTs = Date.parse(row.updatedAt || "") || 0;
+    if (rowTs > bestTs && rowGrade === bestGrade) {
+      best = row;
+    }
+  };
+
+  if (hasObjectId) {
+    for (const loginKey of candidateLogins) {
+      consider(progressByObjectAndLogin.get(`${objectId}:${loginKey}`));
+    }
+  }
+
+  if (viewerLoginKey && candidateLogins.has(viewerLoginKey)) {
+    const projNameKey = (group.object?.name || "").trim().toLowerCase();
+    if (projNameKey) {
+      consider(myProgressByProjectName.get(projNameKey));
+    }
+  }
+
+  if (!best) {
+    return { grade: null, isDone: null, updatedAt: null };
+  }
+  const chosen: RawProgressRow = best;
+  return {
+    grade: typeof chosen.grade === "number" && Number.isFinite(chosen.grade) ? chosen.grade : null,
+    isDone: typeof chosen.isDone === "boolean" ? chosen.isDone : null,
+    updatedAt: typeof chosen.updatedAt === "string" && chosen.updatedAt.trim() ? chosen.updatedAt : null,
+  };
+}
+
+function resolveValidatedAt(
+  stage: SquadLifecycleStage,
+  progressUpdatedAt: string | null,
+  auditors: SquadAuditorEntry[]
+): string | null {
+  if (stage !== "validated" && stage !== "failed") return null;
+  if (progressUpdatedAt) return progressUpdatedAt;
+  let latestMs = 0;
+  let latestIso: string | null = null;
+  for (const audit of auditors) {
+    if (audit.outcome === "pending" || !audit.endAt) continue;
+    const ts = Date.parse(audit.endAt);
+    if (Number.isFinite(ts) && ts > latestMs) {
+      latestMs = ts;
+      latestIso = audit.endAt;
+    }
+  }
+  return latestIso;
+}
+
+export async function fetchEnrichedSquadsFromIntra(params: {
+  intraJwt: string;
+  viewerLogin?: string | null;
+  intraDomain?: string;
+  fetchImpl?: typeof fetch;
+  skipDbFallback?: boolean;
+  useOutcomesCache?: boolean;
+}): Promise<EnrichedSquadDto[]> {
+  const baseDomain = (
+    params.intraDomain ||
+    process.env.INTRA_DOMAIN ||
+    env.intraDomain ||
+    "https://learn.zone01oujda.ma"
+  ).replace(/\/$/, "");
+  const endpoint = `${baseDomain}/api/graphql-engine/v1/graphql`;
+  const viewerLogin = (params.viewerLogin ?? "").trim();
+  const viewerLoginKey = normalizeLogin(viewerLogin);
+  const useCache = !params.fetchImpl;
+  const cacheKey = `${baseDomain}:${viewerLoginKey || "anon"}`;
+  const nowMs = Date.now();
+  const cached = useCache ? squadsResponseCache.get(cacheKey) : undefined;
+  if (cached && cached.expiresAtMs > nowMs) {
+    return cached.data;
+  }
+
+  const runGroupsQuery = (mode: "full" | "no_started" | "simple") =>
+    runIntraGqlSafe<{ group?: RawSquadGroup[] }>({
+      endpoint,
+      intraJwt: params.intraJwt,
+      query: `
+        query GetProjectSquads {
+          group(
+            where: { object: { type: { _eq: "project" } } }
+            limit: 100
+            order_by: { createdAt: desc }
+          ) {
+            ${mode === "full" ? SQUAD_GROUP_FIELDS_WITH_AUDITS : mode === "no_started" ? SQUAD_GROUP_FIELDS_WITH_AUDITS_NO_STARTED : SQUAD_GROUP_FIELDS_SIMPLE}
           }
         }
-      }
+      `,
+      fetchImpl: params.fetchImpl,
+      timeoutMs: 9000,
+    });
 
-      // Batch-query local users table case-insensitively for leader & member avatar URLs
-      const avatarMap = new Map<string, string | null>();
-      if (loginByKey.size > 0) {
-        try {
-          const db = getDb();
-          const lowerKeys = Array.from(loginByKey.keys());
+  const runMineQuery = (mode: "full" | "no_started" | "simple") =>
+    viewerLogin
+      ? runIntraGqlSafe<{
+          myGroups?: RawSquadGroup[];
+          myProgress?: RawProgressRow[];
+        }>({
+          endpoint,
+          intraJwt: params.intraJwt,
+          query: `
+            query GetMyProjectSquads($login: String!) {
+              myGroups: group(
+                where: {
+                  object: { type: { _eq: "project" } }
+                  members: { userLogin: { _eq: $login } }
+                }
+                limit: 50
+                order_by: { createdAt: desc }
+              ) {
+                ${mode === "full" ? SQUAD_GROUP_FIELDS_WITH_AUDITS : mode === "no_started" ? SQUAD_GROUP_FIELDS_WITH_AUDITS_NO_STARTED : SQUAD_GROUP_FIELDS_SIMPLE}
+              }
+              myProgress: progress(
+                where: {
+                  object: { type: { _eq: "project" } }
+                  userLogin: { _eq: $login }
+                }
+              ) {
+                objectId
+                userLogin
+                isDone
+                grade
+                updatedAt
+                object { id name }
+              }
+            }
+          `,
+          variables: { login: viewerLogin },
+          fetchImpl: params.fetchImpl,
+          timeoutMs: 7000,
+        })
+      : Promise.resolve({ data: null, errors: [], unauthorized: false });
+
+  const runFinishedGroupsQuery = (mode: "full" | "no_started" | "simple") =>
+    runIntraGqlSafe<{ finishedGroups?: RawSquadGroup[] }>({
+      endpoint,
+      intraJwt: params.intraJwt,
+      query: `
+        query GetFinishedProjectSquads {
+          finishedGroups: group(
+            where: {
+              object: { type: { _eq: "project" } }
+              status: { _eq: finished }
+            }
+            limit: 50
+            order_by: { createdAt: desc }
+          ) {
+            ${mode === "full" ? SQUAD_GROUP_FIELDS_WITH_AUDITS : mode === "no_started" ? SQUAD_GROUP_FIELDS_WITH_AUDITS_NO_STARTED : SQUAD_GROUP_FIELDS_SIMPLE}
+          }
+        }
+      `,
+      fetchImpl: params.fetchImpl,
+      timeoutMs: 8000,
+    });
+
+  let auditsUnavailable = false;
+  const warnings: string[] = [];
+
+  let [recentRes, finishedRes, mineRes] = await Promise.all([
+    runGroupsQuery("full"),
+    runFinishedGroupsQuery("full"),
+    runMineQuery("full"),
+  ]);
+
+  if (recentRes.unauthorized) {
+    if (cached) {
+      return cached.data.map((item) => ({
+        ...item,
+        upstreamWarning: "Zone01 session expired; showing last synced squad state.",
+      }));
+    }
+    throw new TRPCError({
+      code: "UNAUTHORIZED",
+      message: "Zone01 session expired or unauthorized.",
+    });
+  }
+
+  if (recentRes.errors.length > 0 && shouldRetryWithoutStartedWorkingAt(recentRes.errors)) {
+    [recentRes, finishedRes, mineRes] = await Promise.all([
+      runGroupsQuery("no_started"),
+      runFinishedGroupsQuery("no_started"),
+      runMineQuery("no_started"),
+    ]);
+  }
+
+  if (
+    recentRes.errors.length > 0 &&
+    shouldRetryWithoutAudits(recentRes.errors)
+  ) {
+    auditsUnavailable = true;
+    warnings.push("Auditor details are temporarily unavailable from Zone01.");
+    [recentRes, finishedRes, mineRes] = await Promise.all([
+      runGroupsQuery("simple"),
+      runFinishedGroupsQuery("simple"),
+      runMineQuery("simple"),
+    ]);
+  } else {
+    if (finishedRes.errors.length > 0 && shouldRetryWithoutStartedWorkingAt(finishedRes.errors)) {
+      finishedRes = await runFinishedGroupsQuery("no_started");
+    }
+    if (finishedRes.errors.length > 0 && shouldRetryWithoutAudits(finishedRes.errors)) {
+      finishedRes = await runFinishedGroupsQuery("simple");
+    }
+    if (mineRes.errors.length > 0 && shouldRetryWithoutStartedWorkingAt(mineRes.errors)) {
+      mineRes = await runMineQuery("no_started");
+    }
+    if (mineRes.errors.length > 0 && shouldRetryWithoutAudits(mineRes.errors)) {
+      mineRes = await runMineQuery("simple");
+    }
+  }
+
+  if (!recentRes.data || !Array.isArray(recentRes.data.group)) {
+    if (cached) {
+      return cached.data.map((item) => ({
+        ...item,
+        upstreamWarning: "Zone01 is temporarily unreachable; showing last synced squad state.",
+      }));
+    }
+    if (recentRes.errors.length > 0) {
+      console.error("[getAllSquads] GraphQL errors:", recentRes.errors);
+    }
+    throw new TRPCError({
+      code: "BAD_GATEWAY",
+      message: "Failed to fetch project squads from Zone01 API",
+    });
+  }
+
+  const combinedGroups = [
+    ...recentRes.data.group,
+    ...(Array.isArray(finishedRes.data?.finishedGroups) ? finishedRes.data.finishedGroups : []),
+    ...(Array.isArray(mineRes.data?.myGroups) ? mineRes.data.myGroups : []),
+  ];
+
+  const uniqueMap = new Map<number, RawSquadGroup>();
+  for (const group of combinedGroups) {
+    const id = Number(group?.id);
+    if (!Number.isFinite(id) || id <= 0 || uniqueMap.has(id)) continue;
+    const nameLower = (group.object?.name || "").toLowerCase();
+    if (nameLower.includes("piscine") || nameLower.includes("quest-08-project")) continue;
+    uniqueMap.set(id, group);
+  }
+
+  const groups = Array.from(uniqueMap.values()).sort(
+    (a, b) => (Date.parse(b.createdAt || "") || 0) - (Date.parse(a.createdAt || "") || 0)
+  );
+
+  if (groups.length === 0) {
+    return [];
+  }
+
+  const allLogins = collectGroupLogins(groups);
+
+  const progressByObjectAndLogin = new Map<string, RawProgressRow>();
+  const myProgressByProjectName = new Map<string, RawProgressRow>();
+
+  for (const row of mineRes.data?.myProgress ?? []) {
+    const oid = Number(row.objectId ?? row.object?.id);
+    const loginKey = normalizeLogin(row.userLogin || viewerLogin);
+    if (Number.isFinite(oid) && oid > 0 && loginKey) {
+      progressByObjectAndLogin.set(`${oid}:${loginKey}`, row);
+    }
+    const nameKey = (row.object?.name || "").trim().toLowerCase();
+    if (nameKey) {
+      const existing = myProgressByProjectName.get(nameKey);
+      const existingGrade = typeof existing?.grade === "number" ? existing.grade : -Infinity;
+      const rowGrade = typeof row.grade === "number" ? row.grade : -Infinity;
+      if (!existing || rowGrade >= existingGrade) {
+        myProgressByProjectName.set(nameKey, row);
+      }
+    }
+  }
+
+  const readOutcomesCache = params.useOutcomesCache ?? !params.skipDbFallback;
+  const groupIds = groups
+    .map((g) => Number(g.id))
+    .filter((id) => Number.isFinite(id) && id > 0);
+
+  const [cachedOutcomes, cachedAudits] = readOutcomesCache
+    ? await Promise.all([
+        loadCachedOutcomesForGroups(
+          groups.map((g) => ({ path: g.path, objectName: g.object?.name }))
+        ),
+        loadCachedAuditsForGroupIds(groupIds),
+      ])
+    : [[], []];
+
+  const cachedAuditsByGroupId = new Map<number, RawGroupAudit[]>();
+  for (const row of cachedAudits) {
+    const bucket = cachedAuditsByGroupId.get(row.groupId) ?? [];
+    bucket.push({
+      id: row.auditId,
+      auditorLogin: row.auditorLogin,
+      grade: row.grade,
+      endAt: row.endAt,
+      createdAt: row.syncedAt,
+    });
+    cachedAuditsByGroupId.set(row.groupId, bucket);
+  }
+
+  const allProfileLogins = Array.from(
+    new Set([
+      ...allLogins,
+      ...cachedAudits.map((a) => a.auditorLogin),
+    ])
+  );
+
+  const projectNamesNeedingAttrs = Array.from(
+    new Set(
+      groups
+        .filter((g) => parseGroupMaxSize(g.object?.attrs) === null)
+        .map((g) => (g.object?.name ?? "").trim())
+        .filter(Boolean)
+    )
+  );
+
+  const authoritativeObjectsPromise =
+    projectNamesNeedingAttrs.length > 0
+      ? runIntraGqlSafe<{
+          object?: Array<{ id?: number | null; name?: string | null; attrs?: unknown }>;
+        }>({
+          endpoint,
+          intraJwt: params.intraJwt,
+          query: `
+            query GetAuthoritativeProjectObjects($names: [String!]!) {
+              object(where: { type: { _eq: "project" }, name: { _in: $names } }) {
+                id
+                name
+                attrs
+              }
+            }
+          `,
+          variables: { names: projectNamesNeedingAttrs },
+          fetchImpl: params.fetchImpl,
+          timeoutMs: 6000,
+        })
+      : Promise.resolve({ data: null, errors: [], unauthorized: false });
+
+  const [publicProfiles, authObjectsRes] = await Promise.all([
+    fetchPublicProfilesByLogins({
+      logins: allProfileLogins,
+      intraJwt: params.intraJwt,
+      endpoint,
+      baseDomain,
+      fetchImpl: params.fetchImpl,
+    }),
+    authoritativeObjectsPromise,
+  ]);
+
+  const authAttrsBySlug = new Map<string, unknown>();
+  if (Array.isArray(authObjectsRes.data?.object)) {
+    const bySlug = new Map<string, Array<{ id?: number | null; name?: string | null; attrs?: unknown }>>();
+    for (const obj of authObjectsRes.data.object) {
+      const slug = normalizeProjectSlug(obj?.name);
+      if (!slug) continue;
+      const list = bySlug.get(slug) ?? [];
+      list.push(obj);
+      bySlug.set(slug, list);
+    }
+    for (const [slug, candidates] of bySlug.entries()) {
+      const withMax = candidates.filter((c) => parseGroupMaxSize(c.attrs) !== null);
+      const chosen = pickAuthoritativeProjectObject(withMax.length > 0 ? withMax : candidates);
+      if (chosen?.attrs) {
+        authAttrsBySlug.set(slug, chosen.attrs);
+      }
+    }
+  }
+
+  if (readOutcomesCache) {
+    const liveAuditsToCache: Parameters<typeof upsertGroupAuditCache>[0] = [];
+    for (const group of groups) {
+      const gid = Number(group.id);
+      if (!Number.isFinite(gid) || gid <= 0 || !Array.isArray(group.audits)) continue;
+      for (const audit of group.audits) {
+        const auditId = Number(audit?.id);
+        const auditorLogin = normalizeLogin(audit?.auditorLogin);
+        if (!Number.isFinite(auditId) || auditId <= 0 || !auditorLogin) continue;
+        liveAuditsToCache.push({
+          auditId: Math.trunc(auditId),
+          groupId: Math.trunc(gid),
+          path: group.path || "",
+          auditorLogin,
+          grade: typeof audit?.grade === "number" && Number.isFinite(audit.grade) ? audit.grade : null,
+          endAt: audit?.endAt ?? null,
+        });
+      }
+    }
+    if (liveAuditsToCache.length > 0) {
+      void upsertGroupAuditCache(liveAuditsToCache).catch(() => {});
+    }
+  }
+
+  const profileMap = new Map<string, ProfileLookupEntry>();
+  for (const [key, entry] of publicProfiles.entries()) {
+    profileMap.set(key, entry);
+  }
+
+  if (!params.skipDbFallback) {
+    const missingLogins = findMissingProfileLogins(groups, profileMap);
+    if (missingLogins.length > 0) {
+      try {
+        const db = getDb();
+        const lowerKeys = Array.from(
+          new Set(missingLogins.map((l) => l.trim().toLowerCase()).filter(Boolean))
+        );
+        if (lowerKeys.length > 0) {
           const dbUsers = await db
-            .select({ login: users.login, avatarUrl: users.avatarUrl })
+            .select({
+              login: publicUserColumns.login,
+              avatarUrl: publicUserColumns.avatarUrl,
+            })
             .from(users)
             .where(
               sql`lower(${users.login}) IN (${sql.join(
@@ -171,79 +743,207 @@ export const squadsRouter = createRouter({
             );
 
           for (const u of dbUsers) {
-            avatarMap.set(u.login.trim().toLowerCase(), u.avatarUrl);
+            const key = normalizeLogin(u.login);
+            if (!key) continue;
+            const existing = profileMap.get(key);
+            if (!existing) {
+              profileMap.set(key, {
+                login: u.login,
+                avatarUrl: u.avatarUrl,
+                displayName: null,
+              });
+            } else if (!existing.avatarUrl && u.avatarUrl) {
+              profileMap.set(key, {
+                ...existing,
+                avatarUrl: u.avatarUrl,
+              });
+            }
           }
-        } catch (dbErr) {
-          console.error("[getAllSquads] Failed to fetch user avatars from DB:", dbErr);
         }
+      } catch (dbErr) {
+        console.error("[getAllSquads] Failed to fetch user avatars from DB:", dbErr);
       }
+    }
+  }
 
-      // Map groups into categorized squad objects
-      const squads = groups.map((group: any) => {
-        const projectName = group.object?.name || "Unknown Project";
-        const path = group.path || "";
-        const language = detectLanguage(path, projectName);
+  const upstreamWarning = warnings.length > 0 ? warnings.join(" ") : null;
 
-        const captainLogin = typeof group.captainLogin === "string" && group.captainLogin.trim()
-          ? group.captainLogin.trim()
-          : null;
-        const captainKey = captainLogin ? captainLogin.toLowerCase() : null;
+  const squads: EnrichedSquadDto[] = groups.map((group) => {
+    const groupIdNum = Number(group.id);
+    const projectName = group.object?.name || "Unknown Project";
+    const path = group.path || "";
+    const authAttrs = authAttrsBySlug.get(normalizeProjectSlug(projectName));
+    const language =
+      parseGroupLanguage(path, projectName, group.object?.attrs) !== "Other"
+        ? parseGroupLanguage(path, projectName, group.object?.attrs)
+        : parseGroupLanguage(path, projectName, authAttrs);
+    const maxMembers =
+      parseGroupMaxSize(group.object?.attrs) ??
+      parseGroupMaxSize(authAttrs) ??
+      parseGroupMax(null, projectName, path);
 
-        const memberByKey = new Map<string, string>();
-        for (const m of group.members || []) {
-          const login = typeof m?.userLogin === "string" ? m.userLogin.trim() : "";
-          const key = login.toLowerCase();
-          if (key && !memberByKey.has(key)) memberByKey.set(key, login);
-        }
-        if (captainKey && captainLogin && !memberByKey.has(captainKey)) {
-          memberByKey.set(captainKey, captainLogin);
-        }
+    const { captainLogin, members } = resolveSquadLeaderAndMembers(group, profileMap);
+    const viewerIsMember =
+      Boolean(viewerLoginKey) &&
+      (normalizeLogin(captainLogin) === viewerLoginKey ||
+        members.some((m) => normalizeLogin(m.login) === viewerLoginKey));
 
-        const orderedKeys = captainKey
-          ? [captainKey, ...Array.from(memberByKey.keys()).filter((k) => k !== captainKey)]
-          : Array.from(memberByKey.keys());
+    const liveAudits = Array.isArray(group.audits) ? group.audits : [];
+    const fallbackCachedAudits = cachedAuditsByGroupId.get(groupIdNum) ?? [];
+    const auditsFromCache = liveAudits.length === 0 && fallbackCachedAudits.length > 0;
+    const effectiveRawAudits = liveAudits.length > 0 ? liveAudits : fallbackCachedAudits;
 
-        const members = orderedKeys.map((key) => {
-          const userLogin = memberByKey.get(key)!;
-          return {
-            userLogin,
-            avatarUrl: avatarMap.get(key) || null,
-            isLeader: Boolean(captainKey && key === captainKey),
-          };
-        });
+    const groupAuditsMissing =
+      !auditsFromCache && (auditsUnavailable || !Array.isArray(group.audits));
+    const auditSummary = deriveSquadAuditSummary(effectiveRawAudits, profileMap, {
+      unavailable: groupAuditsMissing,
+    });
 
-        // Determine status label
-        let statusLabel: "active" | "finished" | "working" = "active";
-        const rawStatus = (group.status || "").toLowerCase();
-        if (rawStatus === "finished" || rawStatus === "complete" || rawStatus === "done") {
-          statusLabel = "finished";
-        } else if (rawStatus === "working" || rawStatus === "in progress") {
-          statusLabel = "working";
-        }
+    const ownProgress = resolveGroupProgress(
+      group,
+      progressByObjectAndLogin,
+      myProgressByProjectName,
+      viewerLoginKey
+    );
 
-        return {
-          id: group.id,
-          projectName,
-          path,
-          language,
-          status: statusLabel,
-          createdAt: group.createdAt,
-          captainLogin: captainKey ? memberByKey.get(captainKey) || captainLogin : null,
-          members,
-        };
+    const cachedOutcome = resolveOutcomeFromCache({
+      memberLogins: members.map((m) => m.login),
+      captainLogin,
+      path,
+      projectName,
+      outcomes: cachedOutcomes,
+    });
+
+    const resolvedGrade =
+      ownProgress.grade !== null ? ownProgress.grade : cachedOutcome.grade;
+    const resolvedIsDone =
+      ownProgress.isDone !== null
+        ? ownProgress.isDone
+        : cachedOutcome.outcome === "validated" || cachedOutcome.outcome === "failed"
+        ? true
+        : null;
+    const resolvedUpdatedAt = ownProgress.updatedAt ?? cachedOutcome.syncedAt;
+    const outcomeSource =
+      ownProgress.grade !== null
+        ? "latest_progress"
+        : cachedOutcome.source;
+
+    const lifecycleStage = resolveSquadLifecycle({
+      groupStatus: group.status,
+      grade: resolvedGrade,
+      isDone: resolvedIsDone,
+      auditors: auditSummary.auditors,
+    });
+
+    const validatedAt = resolveValidatedAt(
+      lifecycleStage,
+      resolvedUpdatedAt,
+      auditSummary.auditors
+    );
+
+    const rawGroupStatus = (group.status ?? "").trim().toLowerCase();
+    const isFinishedGroup =
+      rawGroupStatus === "finished" ||
+      rawGroupStatus === "complete" ||
+      rawGroupStatus === "done";
+
+    let statusLabel: "active" | "finished" | "working" = "active";
+    if (lifecycleStage === "validated" || lifecycleStage === "failed" || isFinishedGroup) {
+      statusLabel = "finished";
+    } else if (lifecycleStage === "working") {
+      statusLabel = "working";
+    }
+
+    const showAuditors =
+      lifecycleStage === "submitted" ||
+      lifecycleStage === "validated" ||
+      lifecycleStage === "failed" ||
+      isFinishedGroup;
+    const auditsRestrictedForViewer =
+      showAuditors && !viewerIsMember && auditSummary.auditors.length === 0;
+
+    const startedWorkingAt =
+      typeof group.startedWorkingAt === "string" && group.startedWorkingAt.trim()
+        ? group.startedWorkingAt.trim()
+        : null;
+
+    return {
+      id: groupIdNum,
+      projectName,
+      projectId: String(group.object?.id ?? group.id ?? ""),
+      path,
+      language,
+      maxMembers: maxMembers !== null ? Math.max(maxMembers, members.length || 1) : null,
+      status: statusLabel,
+      groupStatus: rawGroupStatus || null,
+      startedWorkingAt,
+      lifecycleStage,
+      grade: resolvedGrade,
+      validatedAt,
+      createdAt: group.createdAt || new Date().toISOString(),
+      captainLogin,
+      viewerIsMember,
+      members: members.map((m) => ({
+        userLogin: m.login,
+        avatarUrl: m.avatarUrl,
+        displayName: m.displayName ?? null,
+        isLeader: m.isLeader,
+        accepted: m.accepted ?? null,
+      })),
+      auditors: showAuditors ? auditSummary.auditors : [],
+      auditsDone: showAuditors ? auditSummary.auditsDone : 0,
+      auditsTotal: showAuditors ? auditSummary.auditsTotal : 0,
+      auditsUnavailable: showAuditors ? groupAuditsMissing || auditsRestrictedForViewer : false,
+      auditsFromCache: showAuditors ? auditsFromCache : false,
+      outcomeSource,
+      upstreamWarning,
+    };
+  });
+
+  if (useCache) {
+    pruneSquadsCache(nowMs);
+    squadsResponseCache.set(cacheKey, {
+      data: squads,
+      expiresAtMs: nowMs + SQUADS_CACHE_TTL_MS,
+    });
+  }
+
+  return squads;
+}
+
+export const squadsRouter = createRouter({
+  syncOutcomes: rateLimitedAuthedMutation.mutation(async ({ ctx }) => {
+    if (!ctx.intraToken) {
+      throw new TRPCError({
+        code: "UNAUTHORIZED",
+        message: "Missing Intra token. Cannot sync project outcomes.",
       });
+    }
+    const result = await syncUserProjectOutcomesAndAudits({
+      intraJwt: ctx.intraToken,
+      login: ctx.user.login,
+      userId: ctx.user.intraId,
+      force: true,
+    });
+    squadsResponseCache.clear();
+    return result;
+  }),
 
-      return squads as Array<{
-        id: number;
-        projectName: string;
-        path: string;
-        language: SquadLanguage;
-        status: "active" | "finished" | "working";
-        createdAt: string;
-        captainLogin: string | null;
-        members: Array<{ userLogin: string; avatarUrl: string | null; isLeader: boolean }>;
-      }>;
+  getAllSquads: authedQuery.query(async ({ ctx }): Promise<EnrichedSquadDto[]> => {
+    if (!ctx.intraToken) {
+      throw new TRPCError({
+        code: "UNAUTHORIZED",
+        message: "Missing Intra token. Cannot fetch squad data.",
+      });
+    }
+
+    try {
+      return await fetchEnrichedSquadsFromIntra({
+        intraJwt: ctx.intraToken,
+        viewerLogin: ctx.user.login,
+      });
     } catch (err) {
+      if (err instanceof TRPCError) throw err;
       console.error("[getAllSquads] Error fetching project squads:", err);
       throw new TRPCError({
         code: "INTERNAL_SERVER_ERROR",
